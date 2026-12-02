@@ -111,6 +111,8 @@ enum class ASTNodeKind : uint16_t {
     ComptimeExpr,
     UnsafeExpr,
     GenericInstExpr,  // Box<int>(42)
+    AwaitExpr,
+    YieldExpr,
 
     // ── Types ─────────────────────────────────────────────────────────────────
     NamedType,       // int str bool etc.

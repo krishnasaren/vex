@@ -273,6 +273,7 @@ private:
     // True if we are currently inside an import statement context
     // Used to determine if :: is valid (only valid inside import)
     bool inImportContext_ = false;
+    bool parsingFromImport_ = false;
 
     // True if we are currently inside an async fn context
     bool inAsyncContext_  = false;

@@ -26,6 +26,7 @@ private:
     ModuleDecl* parseHeader(const uint8_t* data, size_t size, ASTContext& ctx);
     ModuleDecl* parseAST(const uint8_t* data, size_t size, ASTContext& ctx);
     bool parseExports(const uint8_t* data, size_t size, ModuleDecl* mod);
-    bool parseImports(const uint8_t* data, size_t size, ModuleDecl* mod);
+    bool parseImports(const uint8_t* data, size_t size, ModuleDecl* mod,
+                      ASTContext& ctx);
 };
 } // namespace vex

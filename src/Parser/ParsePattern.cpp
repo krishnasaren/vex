@@ -120,24 +120,29 @@ ParseResult<PatternNode*> Parser::parsePatternAtom() {
         // Enum variant no data: just a name — could be EnumPattern or binding
         // Sema resolves whether it's a variant or a new binding
         // For now treat as binding unless it starts with uppercase
-        // Consume qualified path segments: Direction::North, std::Option::Some, etc.
-        // We build a full qualified name from all `::` segments.
+        // Enum variants use dot qualification (Direction.North).  `::` is
+        // reserved for import paths and must not be accepted in patterns.
         std::string qualName(name);
-        while (check(TokenKind::ColonColon)) {
-            advance();  // consume '::'
+        while (check(TokenKind::Dot)) {
+            advance();  // consume '.'
             if (!check(TokenKind::Identifier) && !isKeyword(current().kind())) break;
-            qualName += "::";
+            qualName += ".";
             qualName += std::string(current().text());
             advance();
         }
+        if (check(TokenKind::ColonColon)) {
+            diags_.report(DiagID::SEMA_ColonColonOutsideImport, currentLoc(),
+                          "'::' is only valid in import/from paths; use '.' for enum variants");
+            return ParseResult<PatternNode*>::error();
+        }
         // Determine the short name (last segment) for the EnumPattern
         std::string_view lastName = ctx_.intern(qualName);
-        size_t lastSep = qualName.rfind("::");
-        if (lastSep != std::string::npos)
-            name = ctx_.intern(qualName.substr(lastSep + 2));
+        size_t lastDot = qualName.rfind('.');
+        if (lastDot != std::string::npos)
+            name = ctx_.intern(qualName.substr(lastDot + 1));
 
         bool looksLikeVariant = (!name.empty() && (name[0] >= 'A' && name[0] <= 'Z'))
-                               || lastSep != std::string::npos;
+                               || lastDot != std::string::npos;
         if (looksLikeVariant) {
             // Check for enum data: Variant(fields)  or  Variant { fields }
             if (check(TokenKind::LParen)) {

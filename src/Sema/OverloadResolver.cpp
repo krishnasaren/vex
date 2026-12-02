@@ -1,6 +1,13 @@
 #include "vex/Sema/OverloadResolver.h"
+#include "vex/AST/Type.h"
 #include "vex/Core/DiagnosticIDs.h"
 namespace vex {
+static std::string typeName(TypeNode* t) {
+    if (!t) return {};
+    if (t->isa<NamedType>()) return std::string(t->as<NamedType>()->name);
+    if (t->isa<QualifiedType>()) { auto* q=t->as<QualifiedType>(); return q->segments.empty()?std::string{}:std::string(q->segments.back()); }
+    return {};
+}
 
 FnDecl* OverloadResolver::resolve(std::string_view name,
                                    const std::vector<TypeNode*>& argTypes,
@@ -36,16 +43,23 @@ FnDecl* OverloadResolver::resolve(std::string_view name,
 int OverloadResolver::scoreCandidate(FnDecl* fn,
                                       const std::vector<TypeNode*>& argTypes) {
     if (fn->params.size() != argTypes.size()) return -1;
-    int score = 100;
+    int score = 0;
     for (size_t i = 0; i < argTypes.size(); ++i) {
-        if (!argTypes[i]) continue;  // unknown type — skip check
+        if (!argTypes[i] || !fn->params[i]->type) { score += 1; continue; }
         if (!isConvertible(argTypes[i], fn->params[i]->type)) return -1;
+        score += typeName(argTypes[i]) == typeName(fn->params[i]->type) ? 10 : 1;
     }
     return score;
 }
 
-bool OverloadResolver::isConvertible(TypeNode* /*from*/, TypeNode* /*to*/) {
-    return true; // permissive until unification is complete
+bool OverloadResolver::isConvertible(TypeNode* from, TypeNode* to) {
+    if (!from || !to) return true;
+    const auto a=typeName(from), b=typeName(to);
+    if (a==b) return true;
+    const bool integer=a=="i8"||a=="i16"||a=="i32"||a=="i64"||a=="u8"||a=="u16"||a=="u32"||a=="u64";
+    if (integer && (b=="i64"||b=="u64"||b=="f64")) return true;
+    if ((a=="f32"||a=="i32"||a=="u32") && b=="f64") return true;
+    return false;
 }
 
 } // namespace vex

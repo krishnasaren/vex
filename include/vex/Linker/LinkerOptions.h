@@ -11,6 +11,7 @@ struct LinkerOptions {
     std::string              outputPath;
     std::string              flavor;       // "lld-elf", "lld-coff", "lld-wasm"
     std::string              target;       // LLVM triple
+    std::string              sysroot;      // project/target sysroot
     std::vector<std::string> inputObjects;
     std::vector<std::string> libraryPaths;
     std::vector<std::string> libraries;

@@ -10,6 +10,7 @@
 #include "vex/Core/DiagnosticEngine.h"
 #include "vex/Core/FileManager.h"
 #include "vex/AST/ASTContext.h"
+#include "vex/Core/SourceManager.h"
 #include <memory>
 
 namespace vex {
@@ -35,6 +36,8 @@ private:
     FileManager&      files_;
     ImportResolver&   resolver_;
     ModuleCache       cache_;
+    ASTContext        astContext_;
+    SourceManager     sourceManager_;
 
     ModuleDecl* parseVexSource(const std::string& path);
     ModuleDecl* loadVxl(const std::string& path);

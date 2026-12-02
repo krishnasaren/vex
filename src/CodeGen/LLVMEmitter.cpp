@@ -7,6 +7,7 @@
 #include "llvm/IR/GlobalVariable.h"
 #include "llvm/IR/Instructions.h"
 #include "llvm/IR/Verifier.h"
+#include <algorithm>
 
 namespace vex {
 
@@ -114,12 +115,17 @@ llvm::Value* LLVMEmitter::emitInstr(const IRInstr& i) {
     case IRInstrKind::Load:      return emitMemory(i);
     case IRInstrKind::Store:     return emitMemory(i);
     case IRInstrKind::Gep:       return emitMemory(i);
+    case IRInstrKind::Index:     return emitMemory(i);
     case IRInstrKind::Call:      return emitCall(i);
     case IRInstrKind::BinOp:     return emitArith(i);
     case IRInstrKind::UnaryOp:   return emitArith(i);
     case IRInstrKind::Cmp:       return emitCmp(i);
     case IRInstrKind::Cast:      return emitConvert(i);
     case IRInstrKind::Phi:       return emitPhi(i);
+    case IRInstrKind::Range:
+    case IRInstrKind::NullCoalesce:
+    case IRInstrKind::Tuple:
+    case IRInstrKind::List:      return emitAggregate(i);
     case IRInstrKind::IntConst:
     case IRInstrKind::FloatConst:
     case IRInstrKind::BoolConst:
@@ -234,6 +240,20 @@ llvm::Value* LLVMEmitter::emitMemory(const IRInstr& i) {
         llvm::Value* zero = llvm::ConstantInt::get(typeMap_.i32Ty(), 0);
         return builder_.CreateGEP(typeMap_.i8Ty(), base, {zero}, "gep");
     }
+    case IRInstrKind::Index: {
+        const auto& index = static_cast<const IRIndexInstr&>(i);
+        auto* base = lookup(index.base());
+        auto* idx = lookup(index.idx());
+        if (!base || !idx) return llvm::UndefValue::get(typeMap_.i64Ty());
+        auto* fty = llvm::FunctionType::get(typeMap_.i64Ty(),
+                                             {typeMap_.ptrTy(), typeMap_.i64Ty()}, false);
+        auto callee = llvmMod_.getOrInsertFunction("__index", fty).getCallee();
+        if (base->getType() != typeMap_.ptrTy())
+            base = builder_.CreateIntToPtr(base, typeMap_.ptrTy());
+        if (idx->getType() != typeMap_.i64Ty())
+            idx = builder_.CreateIntCast(idx, typeMap_.i64Ty(), true);
+        return builder_.CreateCall(fty, callee, {base, idx});
+    }
     default: return nullptr;
     }
 }
@@ -324,7 +344,34 @@ llvm::Value* LLVMEmitter::emitPhi(const IRInstr& i) {
     return phi;
 }
 
-llvm::Value* LLVMEmitter::emitAggregate(const IRInstr&) { return nullptr; }
+llvm::Value* LLVMEmitter::emitAggregate(const IRInstr& instr) {
+    std::string name;
+    std::vector<llvm::Value*> args;
+    if (instr.kind() == IRInstrKind::Range) {
+        const auto& r = static_cast<const IRRangeInstr&>(instr);
+        name = "__range";
+        args = {lookup(r.lo()), lookup(r.hi()),
+                llvm::ConstantInt::get(typeMap_.i64Ty(), r.inclusive() ? 1 : 0)};
+    } else if (instr.kind() == IRInstrKind::NullCoalesce) {
+        const auto& n = static_cast<const IRNullCoalesceInstr&>(instr);
+        name = "__null_coalesce"; args = {lookup(n.lhs()), lookup(n.rhs())};
+    } else if (instr.kind() == IRInstrKind::Tuple) {
+        name = "__tuple_new";
+        for (auto* e : static_cast<const IRTupleInstr&>(instr).elems()) args.push_back(lookup(e));
+    } else if (instr.kind() == IRInstrKind::List) {
+        name = "__list_new";
+        for (auto* e : static_cast<const IRListInstr&>(instr).elems()) args.push_back(lookup(e));
+    } else return nullptr;
+    args.erase(std::remove(args.begin(), args.end(), nullptr), args.end());
+    auto* fty = llvm::FunctionType::get(typeMap_.i64Ty(),
+                                        std::vector<llvm::Type*>(args.size(), typeMap_.i64Ty()), true);
+    auto callee = llvmMod_.getOrInsertFunction(name, fty).getCallee();
+    for (auto*& arg : args) {
+        if (arg->getType()->isPointerTy()) arg = builder_.CreatePtrToInt(arg, typeMap_.i64Ty());
+        else if (arg->getType() != typeMap_.i64Ty()) arg = builder_.CreateIntCast(arg, typeMap_.i64Ty(), true);
+    }
+    return builder_.CreateCall(fty, callee, args);
+}
 llvm::Value* LLVMEmitter::emitAtomic(const IRInstr&)    { return nullptr; }
 
 llvm::Value* LLVMEmitter::lookup(const IRValue* v) {

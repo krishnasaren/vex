@@ -5,14 +5,28 @@ include(CMakePackageConfigHelpers)
 set(VEX_INSTALL_PREFIX "VEX-${PROJECT_VERSION}-linux-x86_64")
 
 # ── Binaries ──────────────────────────────────────────────────────────────────
-install(TARGETS vexc
-  RUNTIME DESTINATION "${VEX_INSTALL_PREFIX}/bin"
-)
+set(_vex_runtime_targets)
+foreach(_target vexc vexl vexb vpm)
+  if(TARGET ${_target})
+    list(APPEND _vex_runtime_targets ${_target})
+  endif()
+endforeach()
+if(_vex_runtime_targets)
+  install(TARGETS ${_vex_runtime_targets}
+    RUNTIME DESTINATION "${VEX_INSTALL_PREFIX}/bin")
+endif()
 
-install(TARGETS vexcompiler
-  LIBRARY DESTINATION "${VEX_INSTALL_PREFIX}/lib"
-  ARCHIVE DESTINATION "${VEX_INSTALL_PREFIX}/lib"
-)
+set(_vex_library_targets)
+foreach(_target vexcore vexcompiler vexlinker vexbuild)
+  if(TARGET ${_target})
+    list(APPEND _vex_library_targets ${_target})
+  endif()
+endforeach()
+if(_vex_library_targets)
+  install(TARGETS ${_vex_library_targets}
+    LIBRARY DESTINATION "${VEX_INSTALL_PREFIX}/lib"
+    ARCHIVE DESTINATION "${VEX_INSTALL_PREFIX}/lib")
+endif()
 
 if(VEX_BUILD_RUNTIME)
   install(TARGETS vex_rt
@@ -46,8 +60,8 @@ if(VEX_HAS_POLLY AND _polly_lib)
 endif()
 
 # ── Compiler-RT builtins ──────────────────────────────────────────────────────
-if(VEX_RT_BUILTINS)
-  install(FILES "${VEX_RT_BUILTINS}"
+if(VEX_COMPILER_RT_BUILTINS)
+  install(FILES "${VEX_COMPILER_RT_BUILTINS}"
     DESTINATION "${VEX_INSTALL_PREFIX}/runtime/builtins"
   )
 endif()

@@ -155,8 +155,16 @@ public:
     bool isAbstract  = false;  // no body (trait/interface)
     bool isFinal     = false;  // final fn (no override)
     bool isInline    = false;  // @inline
+    bool isNoInline  = false;  // @noinline
     bool isPure      = false;  // @pure
     bool isOverride  = false;  // @override
+    bool isExtern    = false;  // @extern
+    bool isTest      = false;  // @test
+    bool isCold      = false;  // @cold
+    bool isHot       = false;  // @hot
+    bool isNoReturn  = false;  // @noreturn
+    bool isUnsafe    = false;  // @unsafe
+    std::string_view linkName; // @link("native_name")
 };
 
 // ── InitDecl (constructor) ────────────────────────────────────────────────────

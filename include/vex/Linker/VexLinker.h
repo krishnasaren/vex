@@ -8,6 +8,7 @@
 // ============================================================================
 #include "vex/Linker/LinkerOptions.h"
 #include "vex/Core/DiagnosticEngine.h"
+#include <string_view>
 
 namespace vex {
 
@@ -29,6 +30,6 @@ private:
     bool linkMachO(const LinkerOptions& opts);
     bool linkWasm(const LinkerOptions& opts);
 
-    std::vector<const char*> buildArgs(const LinkerOptions& opts);
+    std::vector<std::string> buildArgs(const LinkerOptions& opts);
 };
 } // namespace vex

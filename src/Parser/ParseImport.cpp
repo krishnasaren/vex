@@ -18,6 +18,7 @@ ParseResult<ImportDecl*> Parser::parseImport() {
     // Parse module path: std::io  or  mylib::shapes
     auto segments = parseImportPath();
     if (segments.empty()) {
+        parsingFromImport_ = false;
         inImportContext_ = false;
         return ParseResult<ImportDecl*>::error();
     }
@@ -28,10 +29,13 @@ ParseResult<ImportDecl*> Parser::parseImport() {
     // Default alias = last segment
     decl->alias = decl->pathSegments.back();
 
-    // Form 1 with alias: import std::io as myio
+    // `from path as alias use {...}` is the selective-import form described
+    // by the language specification.  The alias names the module namespace;
+    // the selected names are additionally introduced into the local scope.
     if (match(TokenKind::KW_as)) {
         if (!check(TokenKind::Identifier)) {
             expectedError("alias name after 'as'");
+            parsingFromImport_ = false;
             inImportContext_ = false;
             return ParseResult<ImportDecl*>::error();
         }
@@ -40,6 +44,7 @@ ParseResult<ImportDecl*> Parser::parseImport() {
             diags_.report(DiagID::SEMA_ColonColonOutsideImport, currentLoc(),
                           "'mod' is a reserved keyword and cannot be used as an import alias");
             advance();
+            parsingFromImport_ = false;
             inImportContext_ = false;
             return ParseResult<ImportDecl*>::error();
         }
@@ -47,8 +52,17 @@ ParseResult<ImportDecl*> Parser::parseImport() {
         decl->hasExplicitAlias = true;
         advance();
     }
-    // Form 2/3: selective import { name1, name2 }
-    else if (check(TokenKind::LBrace)) {
+    if (parsingFromImport_) {
+        if (!expectConsume(TokenKind::KW_use,
+                           "expected 'use' after a from-import path")) {
+            parsingFromImport_ = false;
+            inImportContext_ = false;
+            return ParseResult<ImportDecl*>::error();
+        }
+    }
+
+    // Form 2/3: selective import { name1, name2 } or { * }
+    if (check(TokenKind::LBrace)) {
         auto items = parseSelectiveImportList();
 
         if (!items.empty() && items[0].isWildcard) {
@@ -65,6 +79,7 @@ ParseResult<ImportDecl*> Parser::parseImport() {
         }
     }
 
+    parsingFromImport_ = false;
     inImportContext_ = false;
     return ParseResult<ImportDecl*>(decl);
 }

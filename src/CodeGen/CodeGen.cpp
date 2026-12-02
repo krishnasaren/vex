@@ -2,6 +2,18 @@
 #include "vex/CodeGen/CodeGen.h"
 #include "vex/CodeGen/LLVMEmitter.h"
 #include "vex/Driver/Options.h"
+#include <sys/types.h>
+#if defined(_WIN32) && !defined(__MINGW32__)
+using uid_t = unsigned int;
+using gid_t = unsigned int;
+using nlink_t = unsigned int;
+#elif defined(_WIN32)
+// The Linux LLVM 17 headers expose POSIX metadata types even when they are
+// consumed by a MinGW host compiler.
+using uid_t = unsigned int;
+using gid_t = unsigned int;
+using nlink_t = unsigned int;
+#endif
 #include "llvm/IR/LLVMContext.h"
 #include "llvm/IR/Module.h"
 #include "llvm/IR/Verifier.h"
@@ -88,12 +100,12 @@ createTM(const std::string& triple, int optLevel) {
         return nullptr;
     }
     llvm::TargetOptions topts;
-    llvm::CodeGenOptLevel cgo;
+    llvm::CodeGenOpt::Level cgo;
     switch (optLevel) {
-    case 0: cgo = llvm::CodeGenOptLevel::None;       break;
-    case 1: cgo = llvm::CodeGenOptLevel::Less;       break;
-    case 2: cgo = llvm::CodeGenOptLevel::Default;    break;
-    default:cgo = llvm::CodeGenOptLevel::Aggressive; break;
+    case 0: cgo = llvm::CodeGenOpt::None;       break;
+    case 1: cgo = llvm::CodeGenOpt::Less;       break;
+    case 2: cgo = llvm::CodeGenOpt::Default;    break;
+    default:cgo = llvm::CodeGenOpt::Aggressive; break;
     }
     std::unique_ptr<llvm::TargetMachine> tm(
         tgt->createTargetMachine(triple, "generic", "",
@@ -121,7 +133,7 @@ bool CodeGen::emitObjectFile(llvm::Module& mod, std::string_view path) {
     // LLVM 18: use legacy PM shim for code emission
     llvm::legacy::PassManager pm;
     if (tm->addPassesToEmitFile(pm, out, nullptr,
-            llvm::CodeGenFileType::ObjectFile))
+            llvm::CGFT_ObjectFile))
         return false;
     pm.run(mod);
     return !ec;
@@ -140,7 +152,7 @@ bool CodeGen::emitAssembly(llvm::Module& mod, std::string_view path) {
 
     llvm::legacy::PassManager pm;
     if (tm->addPassesToEmitFile(pm, out, nullptr,
-            llvm::CodeGenFileType::AssemblyFile))
+            llvm::CGFT_AssemblyFile))
         return false;
     pm.run(mod);
     return !ec;

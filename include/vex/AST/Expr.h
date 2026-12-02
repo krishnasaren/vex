@@ -471,4 +471,19 @@ public:
     std::vector<CallArg>   args;      // constructor/call args after type args
 };
 
+class AwaitExpr final : public ExprNode {
+public:
+    AwaitExpr(SourceLocation loc, ExprNode* inner)
+        : ExprNode(ASTNodeKind::AwaitExpr, loc), inner(inner) {}
+    ExprNode* inner;
+};
+
+class YieldExpr final : public ExprNode {
+public:
+    YieldExpr(SourceLocation loc, ExprNode* value = nullptr, bool from = false)
+        : ExprNode(ASTNodeKind::YieldExpr, loc), value(value), isFrom(from) {}
+    ExprNode* value;
+    bool isFrom;
+};
+
 } // namespace vex

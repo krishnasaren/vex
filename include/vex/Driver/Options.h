@@ -56,6 +56,9 @@ struct DriverOptions {
     bool tsan  = false;
     bool msan  = false;
 
+    bool warningsAsErrors = false;
+    bool staticLink = false;
+
     // Optimization level 0-3 (derived from buildMode but overridable)
     int optLevel          = 0;
 

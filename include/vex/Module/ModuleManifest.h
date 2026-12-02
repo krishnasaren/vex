@@ -17,6 +17,20 @@ struct ManifestDependency {
     bool        optional = false;
 };
 
+struct ManifestBuild {
+    std::string entry;
+    std::string output;
+    std::string type = "executable";
+    std::string target = "host";
+    std::string sysroot = ".";
+    std::string buildDir = "build";
+    std::string optimization = "O0";
+    bool debugInfo = false;
+    bool strip = false;
+    bool lto = false;
+    bool staticLink = false;
+};
+
 struct ModuleManifest {
     std::string name;
     std::string version;
@@ -25,6 +39,8 @@ struct ModuleManifest {
     std::string license;
     std::string entryPoint;   // default: "src/main.vex"
     std::string edition;      // language edition "2024"
+
+    ManifestBuild build;
 
     std::vector<ManifestDependency>         dependencies;
     std::vector<ManifestDependency>         devDependencies;

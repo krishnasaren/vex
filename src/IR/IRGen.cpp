@@ -177,9 +177,17 @@ void IRGen::lowerStmt(StmtNode* stmt) {
         case ASTNodeKind::WhileStmt:
             lowerWhileStmt(static_cast<WhileStmt*>(stmt));
             break;
+        case ASTNodeKind::DoWhileStmt:
+            lowerDoWhileStmt(static_cast<DoWhileStmt*>(stmt));
+            break;
         case ASTNodeKind::ForStmt:
+            lowerForStmt(static_cast<ForStmt*>(stmt));
+            break;
         case ASTNodeKind::ForRangeStmt:
             lowerForStmt(static_cast<ForStmt*>(stmt));
+            break;
+        case ASTNodeKind::ForCStmt:
+            lowerForCStmt(static_cast<ForCStmt*>(stmt));
             break;
         case ASTNodeKind::LoopStmt:
             lowerLoopStmt(static_cast<LoopStmt*>(stmt));
@@ -201,6 +209,18 @@ void IRGen::lowerStmt(StmtNode* stmt) {
             break;
         case ASTNodeKind::MatchStmt:
             lowerMatchStmt(static_cast<MatchStmt*>(stmt));
+            break;
+        case ASTNodeKind::UseLetStmt:
+            lowerUseLetStmt(static_cast<UseLetStmt*>(stmt));
+            break;
+        case ASTNodeKind::TryCatchStmt:
+            lowerTryCatchStmt(static_cast<TryCatchStmt*>(stmt));
+            break;
+        case ASTNodeKind::SelectStmt:
+            lowerSelectStmt(static_cast<SelectStmt*>(stmt));
+            break;
+        case ASTNodeKind::LabeledStmt:
+            lowerLabeledStmt(static_cast<LabeledStmt*>(stmt));
             break;
         default:
             // Stmts handled by later lowering passes (defer, select, etc.)
@@ -275,6 +295,46 @@ void IRGen::lowerWhileStmt(WhileStmt* stmt) {
     ctx_.setCurrentBlock(exitBB);
 }
 
+void IRGen::lowerDoWhileStmt(DoWhileStmt* stmt) {
+    auto* fn = ctx_.currentFunction();
+    auto* bodyBB = fn->createBlock("do.body");
+    auto* condBB = fn->createBlock("do.cond");
+    auto* exitBB = fn->createBlock("do.exit");
+    ctx_.emit<IRBrInstr>(bodyBB);
+    ctx_.setCurrentBlock(bodyBB);
+    ctx_.pushLoop(condBB, exitBB);
+    lowerBlock(stmt->body);
+    ctx_.popLoop();
+    if (!ctx_.currentBlock()->hasTerminator()) ctx_.emit<IRBrInstr>(condBB);
+    ctx_.setCurrentBlock(condBB);
+    auto* cond = lowerExpr(stmt->condition);
+    ctx_.emit<IRCondBrInstr>(cond, bodyBB, exitBB);
+    ctx_.setCurrentBlock(exitBB);
+}
+
+void IRGen::lowerForCStmt(ForCStmt* stmt) {
+    auto* fn = ctx_.currentFunction();
+    if (stmt->init) lowerStmt(stmt->init);
+    auto* condBB = fn->createBlock("forc.cond");
+    auto* bodyBB = fn->createBlock("forc.body");
+    auto* stepBB = fn->createBlock("forc.step");
+    auto* exitBB = fn->createBlock("forc.exit");
+    ctx_.emit<IRBrInstr>(condBB);
+    ctx_.setCurrentBlock(condBB);
+    auto* cond = stmt->condition ? lowerExpr(stmt->condition)
+                                 : ctx_.emit<IRBoolConstInstr>(true);
+    ctx_.emit<IRCondBrInstr>(cond, bodyBB, exitBB);
+    ctx_.setCurrentBlock(bodyBB);
+    ctx_.pushLoop(stepBB, exitBB);
+    lowerBlock(stmt->body);
+    ctx_.popLoop();
+    if (!ctx_.currentBlock()->hasTerminator()) ctx_.emit<IRBrInstr>(stepBB);
+    ctx_.setCurrentBlock(stepBB);
+    if (stmt->step) lowerExpr(stmt->step);
+    if (!ctx_.currentBlock()->hasTerminator()) ctx_.emit<IRBrInstr>(condBB);
+    ctx_.setCurrentBlock(exitBB);
+}
+
 void IRGen::lowerForStmt(ForStmt* stmt) {
     auto* fn      = ctx_.currentFunction();
     auto* iterBB  = fn->createBlock("for.iter");
@@ -291,7 +351,9 @@ void IRGen::lowerForStmt(ForStmt* stmt) {
     ctx_.setCurrentBlock(iterBB);
 
     // Call .next() on iterator
-    auto* nextVal = ctx_.emit<IRCallInstr>("__iter_next", std::vector<IRValue*>{iterAlloca});
+    auto* nextVal = ctx_.emit<IRCallInstr>(
+        stmt->isAsync ? "__iter_next_async" : "__iter_next",
+        std::vector<IRValue*>{iterAlloca});
     // Check for null (exhausted)
     auto* nullVal = ctx_.emit<IRConstInstr>(IRConstKind::Null);
     auto* cond    = ctx_.emit<IRCmpInstr>(IRCmpOp::NEq, nextVal, nullVal);
@@ -300,7 +362,9 @@ void IRGen::lowerForStmt(ForStmt* stmt) {
     ctx_.setCurrentBlock(bodyBB);
     ctx_.defineLocal(stmt->valueVar, nextVal);
     if (!stmt->indexVar.empty()) {
-        // TODO: enumerate index tracking
+        auto* index = ctx_.emit<IRCallInstr>("__iter_index",
+                                              std::vector<IRValue*>{iterAlloca});
+        ctx_.defineLocal(stmt->indexVar, index);
     }
     ctx_.pushLoop(iterBB, exitBB);
     lowerBlock(stmt->body);
@@ -367,6 +431,68 @@ void IRGen::lowerMatchStmt(MatchStmt* stmt) {
     ctx_.setCurrentBlock(exitBB);
 }
 
+void IRGen::lowerUseLetStmt(UseLetStmt* stmt) {
+    auto* resource = lowerExpr(stmt->resource);
+    auto* slot = ctx_.emit<IRAllocaInstr>(stmt->name);
+    ctx_.emit<IRStoreInstr>(slot, resource);
+    ctx_.defineLocal(stmt->name, slot);
+    lowerBlock(stmt->body);
+    if (!ctx_.currentBlock()->hasTerminator())
+        ctx_.emit<IRCallInstr>("__resource_close", std::vector<IRValue*>{slot});
+}
+
+void IRGen::lowerTryCatchStmt(TryCatchStmt* stmt) {
+    // Panic handling is represented by the runtime boundary; the runtime
+    // selects the catch continuation when a panic is raised.
+    auto* fn = ctx_.currentFunction();
+    auto* catchBB = fn->createBlock("try.catch");
+    auto* exitBB = fn->createBlock("try.exit");
+    ctx_.emit<IRCallInstr>("__panic_try_begin", std::vector<IRValue*>{});
+    lowerBlock(stmt->tryBlock);
+    if (!ctx_.currentBlock()->hasTerminator()) {
+        ctx_.emit<IRCallInstr>("__panic_try_end", std::vector<IRValue*>{});
+        ctx_.emit<IRBrInstr>(exitBB);
+    }
+    ctx_.setCurrentBlock(catchBB);
+    auto* panic = ctx_.emit<IRCallInstr>("__panic_current", std::vector<IRValue*>{});
+    ctx_.defineLocal(stmt->catchVar, panic);
+    lowerBlock(stmt->catchBlock);
+    if (!ctx_.currentBlock()->hasTerminator()) ctx_.emit<IRBrInstr>(exitBB);
+    ctx_.setCurrentBlock(exitBB);
+}
+
+void IRGen::lowerSelectStmt(SelectStmt* stmt) {
+    // Selection is delegated to the runtime, while each arm remains a normal
+    // VEX block so its expressions and cleanup are still lowered.
+    auto* fn = ctx_.currentFunction();
+    auto* exitBB = fn->createBlock("select.exit");
+    for (auto& arm : stmt->arms) {
+        auto* armBB = fn->createBlock("select.arm");
+        auto* ready = arm.kind == SelectArm::Kind::Recv
+            ? lowerExpr(arm.chanExpr)
+            : (arm.kind == SelectArm::Kind::Timeout
+                ? lowerExpr(arm.timeoutDur)
+                : ctx_.emit<IRBoolConstInstr>(true));
+        auto* nextBB = fn->createBlock("select.next");
+        auto* selected = ctx_.emit<IRCallInstr>("__select_ready", std::vector<IRValue*>{ready});
+        ctx_.emit<IRCondBrInstr>(selected, armBB, nextBB);
+        ctx_.setCurrentBlock(armBB);
+        if (!arm.bindVar.empty() && arm.chanExpr)
+            ctx_.defineLocal(arm.bindVar, ctx_.emit<IRCallInstr>("__select_value", std::vector<IRValue*>{ready}));
+        lowerBlock(arm.body);
+        if (!ctx_.currentBlock()->hasTerminator()) ctx_.emit<IRBrInstr>(exitBB);
+        ctx_.setCurrentBlock(nextBB);
+    }
+    if (!ctx_.currentBlock()->hasTerminator()) ctx_.emit<IRBrInstr>(exitBB);
+    ctx_.setCurrentBlock(exitBB);
+}
+
+void IRGen::lowerLabeledStmt(LabeledStmt* stmt) {
+    // Labels are consumed by the loop stack in a later control-flow pass;
+    // lowering the wrapped statement preserves the actual control flow.
+    if (stmt->inner) lowerStmt(stmt->inner);
+}
+
 // ── Expression lowering ───────────────────────────────────────────────────────
 
 IRValue* IRGen::lowerExpr(ExprNode* expr) {
@@ -384,6 +510,17 @@ IRValue* IRGen::lowerExpr(ExprNode* expr) {
         case ASTNodeKind::StringLitExpr: {
             auto* e = static_cast<StringLitExpr*>(expr);
             return ctx_.emit<IRStringConstInstr>(e->value);
+        }
+        case ASTNodeKind::MultilineStrExpr:
+            return ctx_.emit<IRStringConstInstr>(static_cast<MultilineStrExpr*>(expr)->value);
+        case ASTNodeKind::FmtStringExpr: {
+            auto* e = static_cast<FmtStringExpr*>(expr);
+            std::vector<IRValue*> parts;
+            for (const auto& seg : e->segments)
+                parts.push_back(seg.kind == FmtSegment::Kind::Text
+                    ? static_cast<IRValue*>(ctx_.emit<IRStringConstInstr>(seg.text))
+                    : lowerExpr(seg.expr));
+            return ctx_.emit<IRCallInstr>("__fmt_string", parts);
         }
         case ASTNodeKind::CharLitExpr: {
             auto* e = static_cast<CharLitExpr*>(expr);
@@ -519,6 +656,27 @@ IRValue* IRGen::lowerExpr(ExprNode* expr) {
             auto* val = lowerExpr(e->expr);
             return ctx_.emit<IRCastInstr>(val, e->targetType);
         }
+        case ASTNodeKind::SafeCastExpr: {
+            auto* e = static_cast<SafeCastExpr*>(expr);
+            return ctx_.emit<IRCallInstr>("__safe_cast",
+                std::vector<IRValue*>{lowerExpr(e->expr)});
+        }
+        case ASTNodeKind::TypeCheckExpr: {
+            auto* e = static_cast<TypeCheckExpr*>(expr);
+            return ctx_.emit<IRCallInstr>("__type_check",
+                std::vector<IRValue*>{lowerExpr(e->expr)});
+        }
+        case ASTNodeKind::SafeCallExpr: {
+            auto* e = static_cast<SafeCallExpr*>(expr);
+            std::vector<IRValue*> args{lowerExpr(e->base)};
+            for (const auto& arg : e->args) args.push_back(lowerExpr(arg.value));
+            return ctx_.emit<IRCallInstr>("__safe_call_" + std::string(e->member), args);
+        }
+        case ASTNodeKind::PipeExpr: {
+            auto* e = static_cast<PipeExpr*>(expr);
+            return ctx_.emit<IRCallInstr>("__pipe",
+                std::vector<IRValue*>{lowerExpr(e->left), lowerExpr(e->right)});
+        }
 
         case ASTNodeKind::BlockExpr: {
             auto* e = static_cast<BlockExpr*>(expr);
@@ -556,6 +714,51 @@ IRValue* IRGen::lowerExpr(ExprNode* expr) {
             for (auto* el : e->elements)
                 elems.push_back(lowerExpr(el));
             return ctx_.emit<IRListInstr>(elems);
+        }
+        case ASTNodeKind::MapExpr: {
+            auto* e = static_cast<MapExpr*>(expr);
+            std::vector<IRValue*> elems;
+            for (const auto& entry : e->entries) {
+                elems.push_back(lowerExpr(entry.key));
+                elems.push_back(lowerExpr(entry.value));
+            }
+            return ctx_.emit<IRCallInstr>("__map_new", elems);
+        }
+        case ASTNodeKind::SetExpr: {
+            auto* e = static_cast<SetExpr*>(expr);
+            std::vector<IRValue*> elems;
+            for (auto* item : e->elements) elems.push_back(lowerExpr(item));
+            return ctx_.emit<IRCallInstr>("__set_new", elems);
+        }
+        case ASTNodeKind::StructLitExpr: {
+            auto* e = static_cast<StructLitExpr*>(expr);
+            std::vector<IRValue*> args;
+            for (const auto& field : e->fields) args.push_back(lowerExpr(field.value));
+            if (e->spreadFrom) args.push_back(lowerExpr(e->spreadFrom));
+            return ctx_.emit<IRCallInstr>("__struct_new", args);
+        }
+        case ASTNodeKind::MatchExpr: {
+            auto* e = static_cast<MatchExpr*>(expr);
+            auto* subject = lowerExpr(e->subject);
+            auto* fn = ctx_.currentFunction();
+            auto* exitBB = fn->createBlock("matchexpr.exit");
+            std::vector<std::pair<IRValue*, IRBlock*>> incoming;
+            for (auto* arm : e->arms) {
+                auto* armBB = fn->createBlock("matchexpr.arm");
+                auto* nextBB = fn->createBlock("matchexpr.next");
+                auto* test = ctx_.emitPatternTest(subject, arm->pattern);
+                ctx_.emit<IRCondBrInstr>(test, armBB, nextBB);
+                ctx_.setCurrentBlock(armBB);
+                auto* value = arm->bodyExpr ? lowerExpr(arm->bodyExpr)
+                    : ctx_.emit<IRConstInstr>(IRConstKind::Void);
+                auto* end = ctx_.currentBlock();
+                if (!end->hasTerminator()) ctx_.emit<IRBrInstr>(exitBB);
+                incoming.emplace_back(value, end);
+                ctx_.setCurrentBlock(nextBB);
+            }
+            if (!ctx_.currentBlock()->hasTerminator()) ctx_.emit<IRBrInstr>(exitBB);
+            ctx_.setCurrentBlock(exitBB);
+            return ctx_.emit<IRPhiInstr>(std::move(incoming));
         }
 
         case ASTNodeKind::LambdaExpr: {
@@ -605,6 +808,29 @@ IRValue* IRGen::lowerExpr(ExprNode* expr) {
                 if (name == p->vex) { name = p->rt; break; }
             // Return as a string constant that CallExpr can read as the callee name
             return ctx_.emit<IRStringConstInstr>(name);
+        }
+
+        case ASTNodeKind::ComptimeExpr:
+            return lowerExpr(static_cast<ComptimeExpr*>(expr)->inner);
+        case ASTNodeKind::UnsafeExpr:
+            return lowerExpr(static_cast<UnsafeExpr*>(expr)->inner);
+        case ASTNodeKind::GenericInstExpr: {
+            auto* e = static_cast<GenericInstExpr*>(expr);
+            std::vector<IRValue*> args;
+            for (const auto& arg : e->args) args.push_back(lowerExpr(arg.value));
+            if (e->base && e->base->is(ASTNodeKind::IdentExpr))
+                return ctx_.emit<IRCallInstr>(static_cast<IdentExpr*>(e->base)->name, args);
+            return ctx_.emit<IRCallInstr>(lowerExpr(e->base), args);
+        }
+        case ASTNodeKind::AwaitExpr:
+            return ctx_.emit<IRCallInstr>("__await",
+                std::vector<IRValue*>{lowerExpr(static_cast<AwaitExpr*>(expr)->inner)});
+        case ASTNodeKind::YieldExpr: {
+            auto* e = static_cast<YieldExpr*>(expr);
+            auto* value = e->value ? lowerExpr(e->value)
+                                   : ctx_.emit<IRConstInstr>(IRConstKind::Void);
+            return ctx_.emit<IRCallInstr>(e->isFrom ? "__yield_from" : "__yield",
+                                          std::vector<IRValue*>{value});
         }
 
         case ASTNodeKind::SelfExpr:

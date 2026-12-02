@@ -9,24 +9,39 @@
 //   1. Every symbol has ONE meaning — compiler-friendly, zero ambiguity
 //   2. Shorter code = more readable (not more cryptic)
 //   3. C-level power with Python-level clarity
-//   4. Consistent rules from top to bottom — no exceptions
+//   4. Consistent rules from top to bottom — no exceptions 
 
 // ──────────────────────────────────────────────────────────────────────────────
 // IMPORTS
 // ──────────────────────────────────────────────────────────────────────────────
 //
-// THREE IMPORT FORMS:
-//   import module_path                        ← Form 1: always use moduleName::item
-//   import module_path as alias               ← Form 1: aliased, use alias::item
-//   import module_path { name1, name2 }       ← Form 2: name1 and name2 usable directly
-//   import module_path { name as localName }  ← Form 2: renamed direct access
-//   import module_path { * }                  ← Form 3: all pub names usable directly
+// FOUR IMPORT FORMS — :: is ONLY a module path separator in import/from statements.
+//   After import, ALL member access uses . (dot). Never :: in expressions.
 //
-// Forms 2 and 3: direct name OR qualified moduleName::name — both always work.
-// The last :: segment is ALWAYS a module filename (.vex or .vxl).
-// You never write the extension — the compiler resolves it.
-// NEVER: import std::io::println   ← no println.vex exists → COMPILE ERROR
-// NEVER: import std::math::PI      ← no PI.vex exists → use: import std::math { PI }
+//   Form 1a: import module_path
+//     → access as: moduleName.item   (last path segment becomes alias)
+//     import std::io       → io.println("hello")
+//     import std::math     → math.sqrt(4.0)   math.PI
+//
+//   Form 1b: import module_path as alias
+//     → access as: alias.item
+//     import std::io as sysio   → sysio.println("hello")
+//
+//   Form 2:  from module_path use {name1, name2 as local}
+//     → name1 usable directly OR as moduleName.name  — both always work
+//     from std::io use {println}          → println("hello") or io.println("hello")
+//     from std::io use {println as print} → print("hello") or io.println("hello")
+//                                           println(...) ← ERROR (only `print` in scope)
+//
+//   Form 3:  from module_path use {*}
+//     → all pub names usable directly OR as moduleName.name
+//     from std::io use {*}  → println("hello") or io.println("hello")
+//
+// The last :: segment is ALWAYS a .vex/.vxl filename — never a function or constant.
+// You never write the extension — the compiler resolves it automatically.
+// NEVER: import std::io::println  ← no println.vex → COMPILE ERROR
+// NEVER: import std::math::PI     ← no PI.vex      → use: from std::math use {PI}
+// NEVER: io::println("hello")     ← :: in expression → COMPILE ERROR  use: io.println("hello")
 
 import std::io
 import std::math
@@ -216,7 +231,7 @@ fn typeInferenceDemo() {
         _ => null                // null — auto-lifted to str?
     }                            // maybeLabel: str?
 
-    io::println(f"a={a} b={b} c={c} f={f} doubled={doubled}")
+    io.println(f"a={a} b={b} c={c} f={f} doubled={doubled}")
 }
 
 
@@ -296,87 +311,87 @@ fn formatSpecDemo() {
 
     // ── Integer formatting ────────────────────────────────────────────────────
     let n := 255
-    io::println(f"{n}")           // "255"       default decimal
-    io::println(f"{n:d}")         // "255"       explicit decimal
-    io::println(f"{n:b}")         // "11111111"  binary
-    io::println(f"{n:#b}")        // "0b11111111" binary with prefix
-    io::println(f"{n:o}")         // "377"       octal
-    io::println(f"{n:#o}")        // "0o377"     octal with prefix
-    io::println(f"{n:x}")         // "ff"        hex lowercase
-    io::println(f"{n:#x}")        // "0xff"      hex with prefix
-    io::println(f"{n:X}")         // "FF"        hex uppercase
-    io::println(f"{n:#X}")        // "0XFF"      hex uppercase with prefix
-    io::println(f"{n:08d}")       // "00000255"  zero-pad to width 8
-    io::println(f"{n:>10d}")      // "       255" right-align width 10
-    io::println(f"{n:<10d}")      // "255       " left-align width 10
-    io::println(f"{n:^10d}")      // "   255    " center width 10
-    io::println(f"{n:+d}")        // "+255"      always show sign
-    io::println(f"{ -n:+d}")      // "-255"      sign shown for negative too
+    io.println(f"{n}")           // "255"       default decimal
+    io.println(f"{n:d}")         // "255"       explicit decimal
+    io.println(f"{n:b}")         // "11111111"  binary
+    io.println(f"{n:#b}")        // "0b11111111" binary with prefix
+    io.println(f"{n:o}")         // "377"       octal
+    io.println(f"{n:#o}")        // "0o377"     octal with prefix
+    io.println(f"{n:x}")         // "ff"        hex lowercase
+    io.println(f"{n:#x}")        // "0xff"      hex with prefix
+    io.println(f"{n:X}")         // "FF"        hex uppercase
+    io.println(f"{n:#X}")        // "0XFF"      hex uppercase with prefix
+    io.println(f"{n:08d}")       // "00000255"  zero-pad to width 8
+    io.println(f"{n:>10d}")      // "       255" right-align width 10
+    io.println(f"{n:<10d}")      // "255       " left-align width 10
+    io.println(f"{n:^10d}")      // "   255    " center width 10
+    io.println(f"{n:+d}")        // "+255"      always show sign
+    io.println(f"{ -n:+d}")      // "-255"      sign shown for negative too
 
     // Grouping separators
     let big := 1_234_567
-    io::println(f"{big:_d}")      // "1_234_567"  underscore groups
-    io::println(f"{big:,d}")      // "1,234,567"  comma groups
+    io.println(f"{big:_d}")      // "1_234_567"  underscore groups
+    io.println(f"{big:,d}")      // "1,234,567"  comma groups
 
     // ── Float formatting ──────────────────────────────────────────────────────
     let pi := 3.14159265358979
-    io::println(f"{pi}")          // "3.14159265358979"  default (full precision)
-    io::println(f"{pi:.2f}")      // "3.14"
-    io::println(f"{pi:.4f}")      // "3.1416"     rounds last digit
-    io::println(f"{pi:10.2f}")    // "      3.14"  width 10, 2 decimal places
-    io::println(f"{pi:010.2f}")   // "0000003.14"  zero-padded
-    io::println(f"{pi:+.3f}")     // "+3.142"      sign always shown
-    io::println(f"{pi:e}")        // "3.14159265358979e+00"
-    io::println(f"{pi:.2e}")      // "3.14e+00"
-    io::println(f"{pi:.2E}")      // "3.14E+00"    uppercase E
-    io::println(f"{pi:g}")        // "3.14159"     shortest form
-    io::println(f"{0.00001:g}")   // "1e-05"       switches to sci when shorter
-    io::println(f"{0.5:%}")       // "50%"         percentage
-    io::println(f"{0.1234:_.2%}") // "12.34%"      (underscore grouping + %)
+    io.println(f"{pi}")          // "3.14159265358979"  default (full precision)
+    io.println(f"{pi:.2f}")      // "3.14"
+    io.println(f"{pi:.4f}")      // "3.1416"     rounds last digit
+    io.println(f"{pi:10.2f}")    // "      3.14"  width 10, 2 decimal places
+    io.println(f"{pi:010.2f}")   // "0000003.14"  zero-padded
+    io.println(f"{pi:+.3f}")     // "+3.142"      sign always shown
+    io.println(f"{pi:e}")        // "3.14159265358979e+00"
+    io.println(f"{pi:.2e}")      // "3.14e+00"
+    io.println(f"{pi:.2E}")      // "3.14E+00"    uppercase E
+    io.println(f"{pi:g}")        // "3.14159"     shortest form
+    io.println(f"{0.00001:g}")   // "1e-05"       switches to sci when shorter
+    io.println(f"{0.5:%}")       // "50%"         percentage
+    io.println(f"{0.1234:_.2%}") // "12.34%"      (underscore grouping + %)
 
     // ── String formatting ─────────────────────────────────────────────────────
     let s := "hello"
-    io::println(f"{s}")           // "hello"
-    io::println(f"{s:>10s}")      // "     hello"  right-align
-    io::println(f"{s:<10s}")      // "hello     "  left-align
-    io::println(f"{s:^10s}")      // "  hello   "  center
-    io::println(f"{s:*^10s}")     // "**hello***"  center with * fill
-    io::println(f"{s:.3s}")       // "hel"         truncate to 3 chars
-    io::println(f"{s:->10s}")     // "-----hello"  right-align with - fill
+    io.println(f"{s}")           // "hello"
+    io.println(f"{s:>10s}")      // "     hello"  right-align
+    io.println(f"{s:<10s}")      // "hello     "  left-align
+    io.println(f"{s:^10s}")      // "  hello   "  center
+    io.println(f"{s:*^10s}")     // "**hello***"  center with * fill
+    io.println(f"{s:.3s}")       // "hel"         truncate to 3 chars
+    io.println(f"{s:->10s}")     // "-----hello"  right-align with - fill
 
     // ── Char and pointer formatting ───────────────────────────────────────────
     let c := 'A'
-    io::println(f"{c:c}")         // "A"
-    io::println(f"{65:c}")        // "A"    int → char (Unicode codepoint 65)
+    io.println(f"{c:c}")         // "A"
+    io.println(f"{65:c}")        // "A"    int → char (Unicode codepoint 65)
 
     var x := 42
     let p: &int = &x
-    io::println(f"{p:p}")         // "0x7ffee1234abc"  pointer address
+    io.println(f"{p:p}")         // "0x7ffee1234abc"  pointer address
 
     // ── Dynamic width and precision ───────────────────────────────────────────
     let width     := 12
     let precision := 3
-    io::println(f"{pi:{width}.{precision}f}")   // "       3.142"  dynamic
+    io.println(f"{pi:{width}.{precision}f}")   // "       3.142"  dynamic
 
     // ── Conversion flags ─────────────────────────────────────────────────────
     struct MyType { x: int, y: int, op str() -> str = f"MyType({self.x},{self.y})" }
     let mt := MyType { x: 1, y: 2 }
-    io::println(f"{mt}")          // "MyType(1,2)"   via op str()
-    io::println(f"{mt!s}")        // "MyType(1,2)"   explicit !s conversion
-    io::println(f"{mt!r}")        // repr form (debug output)
+    io.println(f"{mt}")          // "MyType(1,2)"   via op str()
+    io.println(f"{mt!s}")        // "MyType(1,2)"   explicit !s conversion
+    io.println(f"{mt!r}")        // repr form (debug output)
 
     // ── Literal braces ────────────────────────────────────────────────────────
-    io::println(f"{{ and }}")     // "{ and }"
+    io.println(f"{{ and }}")     // "{ and }"
 
     // ── Bool formatting ───────────────────────────────────────────────────────
-    io::println(f"{true}")        // "true"
-    io::println(f"{false}")       // "false"
+    io.println(f"{true}")        // "true"
+    io.println(f"{false}")       // "false"
 
     // ── Nested f-string (expression in {}) ───────────────────────────────────
     let a := 10
     let b := 3
-    io::println(f"sum={a+b} product={a*b:.2f}")   // "sum=13 product=30.00"
-    io::println(f"max={if a>b {a} else {b}}")      // "max=10"
+    io.println(f"sum={a+b} product={a*b:.2f}")   // "sum=13 product=30.00"
+    io.println(f"max={if a>b {a} else {b}}")      // "max=10"
 }
 
 
@@ -493,86 +508,86 @@ fn numericOverflowDemo() {
 
     // ── Wrapping operators +% -% *% (always-defined, any build mode) ─────────
     var x: int8 = 127
-    io::println(x +% 1)    // -128   (wraps: 127 + 1 = -128 in 8-bit signed)
-    io::println(x +% 2)    // -127
-    io::println(x *% 2)    // -2     (127 * 2 = 254 = 0xFE = -2 signed)
+    io.println(x +% 1)    // -128   (wraps: 127 + 1 = -128 in 8-bit signed)
+    io.println(x +% 2)    // -127
+    io.println(x *% 2)    // -2     (127 * 2 = 254 = 0xFE = -2 signed)
 
     var u: uint8 = 255
-    io::println(u +% 1)    // 0      (wraps unsigned: 255 + 1 = 0 mod 256)
-    io::println(u +% 2)    // 1
+    io.println(u +% 1)    // 0      (wraps unsigned: 255 + 1 = 0 mod 256)
+    io.println(u +% 2)    // 1
 
     // Wrapping subtraction
     var y: int8 = -128
-    io::println(y -% 1)    // 127    (wraps: -128 - 1 = -129 wraps to 127)
+    io.println(y -% 1)    // 127    (wraps: -128 - 1 = -129 wraps to 127)
 
     // ── Saturating operators +| -| *| (clamps at MIN/MAX) ────────────────────
     var s: int8 = 100
-    io::println(s +| 50)   // 127    (100+50=150 > 127 → clamped to 127)
-    io::println(s +| 100)  // 127    (clamped)
-    io::println(s *| 3)    // 127    (300 > 127 → clamped to 127)
+    io.println(s +| 50)   // 127    (100+50=150 > 127 → clamped to 127)
+    io.println(s +| 100)  // 127    (clamped)
+    io.println(s *| 3)    // 127    (300 > 127 → clamped to 127)
 
     var neg: int8 = -100
-    io::println(neg -| 50) // -128   (-100-50=-150 < -128 → clamped to -128)
+    io.println(neg -| 50) // -128   (-100-50=-150 < -128 → clamped to -128)
 
     var us: uint8 = 200
-    io::println(us +| 100) // 255    (200+100=300 > 255 → clamped to 255)
-    io::println(us -| 250) // 0      (200-250=-50 < 0 → clamped to 0)
+    io.println(us +| 100) // 255    (200+100=300 > 255 → clamped to 255)
+    io.println(us -| 250) // 0      (200-250=-50 < 0 → clamped to 0)
 
     // ── Checked arithmetic (returns T? — null on overflow) ────────────────────
     let ok1  := int8.checkedAdd(100, 20)   // int8?  → int8(120) (fits)
     let over := int8.checkedAdd(100, 50)   // int8?  → null      (150 overflows)
-    io::println(ok1   ?? -1)     // 120
-    io::println(over  ?? -1)     // -1  (null means overflow)
+    io.println(ok1   ?? -1)     // 120
+    io.println(over  ?? -1)     // -1  (null means overflow)
 
     let divOk  := int.checkedDiv(10, 3)    // int?  → 3
     let divZero := int.checkedDiv(10, 0)   // int?  → null (divide by zero)
-    io::println(divOk   ?? -1)   // 3
-    io::println(divZero ?? -1)   // -1
+    io.println(divOk   ?? -1)   // 3
+    io.println(divZero ?? -1)   // -1
 
     // ── Checked narrowing cast ────────────────────────────────────────────────
     let big: int64  = 999_999_999_999
     let narrow := int32.checked(big)       // int32? → null (doesn't fit)
     let fits   := int32.checked(42L)       // int32? → 42
 
-    io::println(narrow ?? -1)    // -1  (null means didn't fit)
-    io::println(fits   ?? -1)    // 42
+    io.println(narrow ?? -1)    // -1  (null means didn't fit)
+    io.println(fits   ?? -1)    // 42
 
     // Wrapping narrow cast (truncate to low N bits)
     let truncated := int32.wrap(big)       // always succeeds: low 32 bits of big
-    io::println(truncated)       // some value (bitwise truncation)
+    io.println(truncated)       // some value (bitwise truncation)
 
     let wrappedByte := uint8.wrap(-1)      // 255  (-1 as uint8 = 0xFF = 255)
-    io::println(wrappedByte)
+    io.println(wrappedByte)
 
     // ── Float arithmetic (always IEEE 754 — no panic) ─────────────────────────
     let inf  := 1.0 / 0.0          // Infinity  (no panic)
     let ninf := -1.0 / 0.0         // -Infinity
     let nan  := 0.0 / 0.0          // NaN
-    io::println(math::isInf(inf))  // true
-    io::println(math::isNaN(nan))  // true
-    io::println(nan == nan)         // false  (NaN != NaN per IEEE 754)
-    io::println(nan != nan)         // true
+    io.println(math.isInf(inf))  // true
+    io.println(math.isNaN(nan))  // true
+    io.println(nan == nan)         // false  (NaN != NaN per IEEE 754)
+    io.println(nan != nan)         // true
 
     // ── Integer division truncates toward zero ────────────────────────────────
-    io::println(7  /  3)    //  2
-    io::println(-7 /  3)    // -2
-    io::println(7  / -3)    // -2
-    io::println(-7 / -3)    //  2
-    io::println(7  %  3)    //  1
-    io::println(-7 %  3)    // -1  (sign follows dividend)
-    io::println(7  % -3)    //  1
-    io::println(-7 % -3)    // -1
+    io.println(7  /  3)    //  2
+    io.println(-7 /  3)    // -2
+    io.println(7  / -3)    // -2
+    io.println(-7 / -3)    //  2
+    io.println(7  %  3)    //  1
+    io.println(-7 %  3)    // -1  (sign follows dividend)
+    io.println(7  % -3)    //  1
+    io.println(-7 % -3)    // -1
 
     // ── Unsigned arithmetic always wraps (no panic in any build mode) ─────────
     var u2: uint8 = 255
-    io::println(u2 + 1)    // 0   (unsigned always wraps — no panic, no UB)
+    io.println(u2 + 1)    // 0   (unsigned always wraps — no panic, no UB)
     var u3: uint8 = 0
-    io::println(u3 - 1)    // 255 (unsigned underflow wraps to max)
+    io.println(u3 - 1)    // 255 (unsigned underflow wraps to max)
 
     // ── Bit shift safety ──────────────────────────────────────────────────────
     var bits: int32 = 1
-    io::println(bits << 10)   // 1024
-    io::println(bits << 31)   // -2147483648  (sign bit set — valid for int32)
+    io.println(bits << 10)   // 1024
+    io.println(bits << 31)   // -2147483648  (sign bit set — valid for int32)
     // bits << 32             // PANIC: shift >= bit width (all build modes)
     // bits << -1             // PANIC: negative shift (all build modes)
 }
@@ -587,11 +602,11 @@ fn controlFlowDemo() {
 
     // ── if / elif / else ──────────────────────────────────────────────────────
     if x > 100 {
-        io::println("big")
+        io.println("big")
     } elif x > 50 {
-        io::println("medium")
+        io.println("medium")
     } else {
-        io::println("small")
+        io.println("small")
     }
 
     // if as expression
@@ -600,17 +615,17 @@ fn controlFlowDemo() {
     // if-let: unwrap nullable or Result
     var maybeVal: int? = 42
     if let val = maybeVal {
-        io::println(f"Got value: {val}")
+        io.println(f"Got value: {val}")
     }
 
     // ── match ─────────────────────────────────────────────────────────────────
     match x {
-        0           => io::println("zero")
-        1..9        => io::println("1 to 8")
-        1..=9       => io::println("1 to 9")
-        10 | 20     => io::println("ten or twenty")
-        n if n < 0  => io::println(f"negative: {n}")
-        _           => io::println("other")
+        0           => io.println("zero")
+        1..9        => io.println("1 to 8")
+        1..=9       => io.println("1 to 9")
+        10 | 20     => io.println("ten or twenty")
+        n if n < 0  => io.println(f"negative: {n}")
+        _           => io.println("other")
     }
 
     // match as expression
@@ -636,16 +651,16 @@ fn controlFlowDemo() {
     struct Point2 { x: int, y: int }
     let pt := Point2 { x: 3, y: 4 }
     match pt {
-        { x: 0, y: 0 } => io::println("origin")
-        { x: 0, y }    => io::println(f"on y-axis at {y}")
-        { x, y: 0 }    => io::println(f"on x-axis at {x}")
-        { x, y }       => io::println(f"point ({x},{y})")
+        { x: 0, y: 0 } => io.println("origin")
+        { x: 0, y }    => io.println(f"on y-axis at {y}")
+        { x, y: 0 }    => io.println(f"on x-axis at {x}")
+        { x, y }       => io.println(f"point ({x},{y})")
     }
 
     // while-let
     var iter: int? = 0
     while let n = iter {
-        io::print(f"{n} ")
+        io.print(f"{n} ")
         iter = if n < 5 { n + 1 } else { null }
     }
 
@@ -653,33 +668,33 @@ fn controlFlowDemo() {
     let fruits := ["apple", "banana", "cherry"]
 
     for fruit in fruits {
-        io::println(fruit)
+        io.println(fruit)
     }
 
     for i, fruit in fruits {
-        io::println(f"{i}: {fruit}")
+        io.println(f"{i}: {fruit}")
     }
 
     // Map iteration — order is unspecified (see RULE COL2)
     let scoreMap: [str:int] = ["Alice": 95, "Bob": 87]
     for name, score in scoreMap {
-        io::println(f"{name} = {score}")
+        io.println(f"{name} = {score}")
     }
     // To iterate in sorted key order:
     for name, score in scoreMap.entries().sortBy(|(k1,_), (k2,_)| -> k1.compareTo(k2)) {
-        io::println(f"{name} = {score}")
+        io.println(f"{name} = {score}")
     }
 
     // Range loops
-    for i in 0..10         { io::print(f"{i} ") }
-    for i in 0..=10        { io::print(f"{i} ") }
-    for i in 10..0         { io::print(f"{i} ") }
-    for i in 0..10 step 2  { io::print(f"{i} ") }
-    for i in 10..0 step 2  { io::print(f"{i} ") }
+    for i in 0..10         { io.print(f"{i} ") }
+    for i in 0..=10        { io.print(f"{i} ") }
+    for i in 10..0         { io.print(f"{i} ") }
+    for i in 0..10 step 2  { io.print(f"{i} ") }
+    for i in 10..0 step 2  { io.print(f"{i} ") }
 
     // C-style for
     for var i := 0; i < 10; i++ {
-        io::print(f"{i} ")
+        io.print(f"{i} ")
     }
 
     // while
@@ -702,7 +717,7 @@ fn controlFlowDemo() {
     for i in 0..20 {
         if i % 2 == 0 { skip }
         if i > 15     { stop }
-        io::print(f"{i} ")
+        io.print(f"{i} ")
     }
 
     // labeled break/continue
@@ -710,16 +725,269 @@ fn controlFlowDemo() {
         inner: for j in 0..5 {
             if j == 2 { skip outer }
             if i == 3 { stop outer }
-            io::print(f"({i},{j}) ")
+            io.print(f"({i},{j}) ")
         }
     }
 
     // defer: runs when current scope exits
     {
-        let file := fs::open("data.txt", "r").expect("file not found")
+        let file := fs.open("data.txt", "r").expect("file not found")
         defer file.close()
-        defer io::println("scope ending")    // defers run in REVERSE order
+        defer io.println("scope ending")    // defers run in REVERSE order
     }
+}
+
+
+// ──────────────────────────────────────────────────────────────────────────────
+// SECTION 5-A — SCOPING, DEFER & LIFETIME BLOCKS (SC1–SC8)
+// ──────────────────────────────────────────────────────────────────────────────
+//
+//  defer  — runs at END of the CURRENT SCOPE (not function end), LIFO order.
+//  Lifetime block:  use name = expr { body }  — name is live exactly inside body.
+//  Shadowing: inner scope can redeclare same name; outer still accessible via mod.
+
+fn scopingDemo() {
+    // ── SC1–SC3: scope, shadowing, lexical ───────────────────────────────────
+    var x := 10
+    {
+        var x := 20          // inner x shadows outer x
+        io.println(x)        // 20
+        io.println(mod.x)    // ERROR unless x is at module level (not here)
+    }
+    io.println(x)            // 10 — outer x restored
+
+    // ── SC6: defer — runs at CLOSING BRACE of scope it is declared in ────────
+    {
+        defer io.println("3 — last (LIFO)")    // runs 3rd
+        defer io.println("2 — middle (LIFO)")  // runs 2nd
+        io.println("1 — first (eager)")         // runs 1st
+    }
+    // Output order: "1 — first (eager)", "2 — middle (LIFO)", "3 — last (LIFO)"
+
+    // defer is perfect for cleanup — guaranteed even if early return or panic
+    fn processFile(path: str) -> Result<str, str> {
+        let f := fs.open(path, "r")?           // early-return on error
+        defer f.close()                         // ALWAYS runs: normal, panic, early ?
+        let contents := f.readAll()?
+        Ok(contents)
+    }
+
+    // Multiple defers — LIFO (like a stack)
+    {
+        defer io.println("released lock")       // runs LAST (declared first)
+        defer io.println("flushed buffer")      // runs SECOND
+        defer io.println("closed socket")       // runs FIRST (declared last)
+        // ... work ...
+    }
+    // Output: "closed socket", "flushed buffer", "released lock"
+}
+
+// ── SC7: Lifetime block — use name = expr { } ─────────────────────────────────
+//
+//  Syntax: use name = expr { body }
+//  Desugars to: { let name = expr; body; /* name dropped here */ }
+//  The resource `name` is live for exactly the body of the block.
+//  Used for file handles, locks, DB connections — anything RAII.
+
+fn lifetimeBlockDemo() {
+    // File — closed at end of block
+    use f = fs.open("data.txt", "r") {
+        let line := f.readLine()
+        io.println(line ?? "empty file")
+    }   // f.close() called here automatically
+
+    // Lock guard — released at end of block
+    let counter := sync.Mutex<int>(0)
+    use guard = counter.lock() {
+        guard.set(guard.get() + 1)
+    }   // guard released here — no deadlock risk
+
+    // Nested lifetime blocks
+    use outer = fs.open("a.txt", "r") {
+        use inner = fs.open("b.txt", "w") {
+            let data := outer.readAll() ?? ""
+            inner.write(data)
+        }   // b.txt closed
+    }       // a.txt closed
+
+    // Multiple resources in one block (comma-separated)
+    use r = fs.open("in.txt", "r"), w = fs.open("out.txt", "w") {
+        w.write(r.readAll() ?? "")
+    }   // both closed
+}
+
+// ── SC8: Closure capture and lifetime extension ────────────────────────────────
+
+fn closureLifetimeDemo() {
+    var s := "hello"
+
+    // Copy capture — closure gets its own copy, s can outlive closure
+    let greet := || -> io.println(s.upper())    // captures copy of s
+    s = "world"
+    greet()   // "HELLO" — closure has the original copy
+
+    // move capture — closure takes ownership
+    let owned: ^str = mem.new("data")
+    let consumer := move || -> io.println(owned)   // owned moved into closure
+    // owned is no longer accessible here (moved)
+    consumer()   // "data"
+
+    // Borrow capture — closure borrows, cannot outlive the borrowed value
+    var count := 0
+    let inc := || -> { count += 1 }   // borrows count mutably
+    inc()
+    inc()
+    io.println(count)   // 2
+}
+
+// ──────────────────────────────────────────────────────────────────────────────
+// SECTION 5-B — TYPE SYSTEM: never, is, as, as?, Self, mod
+// ──────────────────────────────────────────────────────────────────────────────
+//
+//  never   — return type of functions that never return (panic, infinite loop,
+//             process exit). Bottom type: assignable to any type.
+//  is      — runtime type check. Returns bool. Works on `any` and interface refs.
+//  as      — runtime-checked cast. Panics if wrong type.
+//  as?     — safe cast. Returns T? (null if wrong type). Never panics.
+//  Self    — inside a trait or class: the implementing / concrete type.
+//  mod.x   — access module-level `x` even when shadowed by a local variable.
+
+// ── never return type ─────────────────────────────────────────────────────────
+
+fn abort(msg: str) -> never {
+    io.printErr(f"FATAL: {msg}")
+    process.exit(1)
+}
+
+fn infiniteServer() -> never {
+    loop {
+        // accept connections forever
+    }
+}
+
+fn divide(a: int, b: int) -> int {
+    if b == 0 { abort("division by zero") }   // abort() -> never, so OK here
+    a / b
+}
+
+// never is the BOTTOM TYPE — assignable to any position:
+fn neverDemo() {
+    // In a match, a never arm has no return type constraint (doesn't need to match)
+    let x: int = match someCondition() {
+        true  => 42
+        false => abort("unreachable")   // never — still type-checks as int
+    }
+    io.println(x)
+}
+
+fn someCondition() -> bool = true
+
+// ── is / as / as? — runtime type checks ──────────────────────────────────────
+
+fn typeCheckDemo() {
+    // is — returns bool, non-consuming
+    let v: any = 42
+    if v is int {
+        io.println("it's an int!")
+    }
+    if v is str {
+        io.println("it's a str!")   // not printed
+    }
+
+    // as — checked cast, panics on mismatch
+    let v2: any = "hello"
+    let s := v2 as str              // OK — returns str
+    io.println(s.upper())           // "HELLO"
+    // let n := v2 as int           // PANIC at runtime: "hello" is not int
+
+    // as? — safe cast, returns T? (null on mismatch). Never panics.
+    let safeInt := v2 as? int       // null — "hello" is not int
+    let safeStr := v2 as? str       // "hello"
+    io.println(safeInt ?? -1)       // -1
+    io.println(safeStr ?? "none")   // "hello"
+
+    // Pattern: is + as? together
+    let items: []any = [1, "two", 3.0, true, "four"]
+    for item in items {
+        if item is str {
+            let s2 := item as? str   // guaranteed non-null after is check
+            io.println(f"string: {s2 ?? ""}")
+        }
+    }
+
+    // is on interface/trait reference (dynamic dispatch)
+    interface Animal { fn speak() -> str }
+    class Cat : Animal { fn speak() -> str = "meow" }
+    class Dog : Animal { fn speak() -> str = "woof" }
+
+    let animals: []Animal = [Cat(), Dog(), Cat()]
+    for a in animals {
+        if a is Cat {
+            io.println("Found a cat: " + a.speak())
+        }
+    }
+}
+
+// ── Self type in traits ───────────────────────────────────────────────────────
+
+trait Builder<T> {
+    fn set(self: &mut Self, val: T) -> &mut Self   // returns Self, enables chaining
+    fn build(self: Self) -> T
+}
+
+trait Cloneable {
+    fn clone() -> Self   // returns the CONCRETE type, not just the trait type
+}
+
+@derive(Clone, Debug)
+struct Config {
+    pub host: str = "localhost"
+    pub port: int = 8080
+    pub timeout: int = 30
+}
+
+// @derive(Clone) expands to:
+//   fn clone() -> Self {
+//       Config { host: self.host.clone(), port: self.port, timeout: self.timeout }
+//   }
+
+fn selfTypeDemo() {
+    let cfg  := Config { host: "prod.example.com", port: 443, timeout: 60 }
+    let cfg2 := cfg.clone()   // Self = Config — returns Config, not just Cloneable
+    io.println(cfg2.host)     // "prod.example.com"
+}
+
+// ── mod keyword — access current file's module-level scope ────────────────────
+//
+//  `mod` is a reserved keyword like `self` and `super`.
+//  mod.x always refers to the TOP-LEVEL declaration in this .vex file.
+//  Used when a local variable or field shadows a module-level name.
+
+var globalCounter: int = 0    // module-level
+
+fn incrementGlobal() {
+    var globalCounter := 999   // LOCAL — shadows module-level
+    io.println(globalCounter)  // 999  (local wins by default)
+    mod.globalCounter += 1     // explicitly access module-level (the real global)
+    io.println(mod.globalCounter)  // 1 (module-level was 0, now 1)
+}
+
+class Logger {
+    pub level: int = 0         // instance field — shadows module-level in self.level
+
+    fn log(msg: str) {
+        var level := 5         // local — shadows both self.level and any module-level `level`
+        io.println(level)      // 5 (local)
+        io.println(self.level) // 0 (instance field)
+        // mod.level would be module-level `level` if it existed (compile error if not)
+    }
+}
+
+fn modKeywordDemo() {
+    incrementGlobal()            // sets mod.globalCounter to 1
+    io.println(mod.globalCounter)  // 1
+    incrementGlobal()            // sets to 2
+    io.println(mod.globalCounter)  // 2
 }
 
 // ──────────────────────────────────────────────────────────────────────────────
@@ -733,7 +1001,7 @@ fn add(a: int, b: int) -> int {
 fn square(x: int) -> int = x * x
 
 fn greet(name: str) {
-    io::println(f"Hello, {name}!")
+    io.println(f"Hello, {name}!")
 }
 
 fn connect(host: str, port: int = 8080, tls: bool = false) -> str {
@@ -755,7 +1023,7 @@ fn sum(nums: ...int) -> int {
 }
 
 fn printPoint(p: &Point) {
-    io::println(f"({p.x}, {p.y})")
+    io.println(f"({p.x}, {p.y})")
 }
 
 fn scale(p: &mut Point, factor: float64) {
@@ -788,14 +1056,14 @@ fn maxOf<T: Ord>(a: T, b: T) -> T {
 }
 
 fn zip<A, B>(a: []A, b: []B) -> [](A, B) {
-    let len := math::min(a.len(), b.len())
+    let len := math.min(a.len(), b.len())
     var out: [](A, B) = []
     for i in 0..len { out.append((a[i], b[i])) }
     out
 }
 
 async fn fetchUser(id: int) -> Result<User, str> {
-    let response := await net::get(f"https://api.example.com/users/{id}")?
+    let response := await net.get(f"https://api.example.com/users/{id}")?
     let user     := await response.json<User>()?
     Ok(user)
 }
@@ -879,20 +1147,20 @@ fn makeCounter(start: int, step: int) -> Generator<int> {
 fn generatorDemo() {
     // ── Basic iteration ───────────────────────────────────────────────────────
     for n in range(0, 10, 2) {
-        io::print(f"{n} ")        // 0 2 4 6 8
+        io.print(f"{n} ")        // 0 2 4 6 8
     }
-    io::println("")
+    io.println("")
 
     // ── .collect() materializes into []T ─────────────────────────────────────
     let evens := range(0, 20, 2).collect()   // [0,2,4,...,18]
-    io::println(evens)
+    io.println(evens)
 
     // ── .take(n) safely limits infinite generators ────────────────────────────
     let firstFibs := fibonacci().take(10).collect()
-    io::println(firstFibs)       // [0,1,1,2,3,5,8,13,21,34]
+    io.println(firstFibs)       // [0,1,1,2,3,5,8,13,21,34]
 
     let first5 := naturals().take(5).collect()
-    io::println(first5)          // [0,1,2,3,4]
+    io.println(first5)          // [0,1,2,3,4]
 
     // ── Chaining Generator methods ────────────────────────────────────────────
     let result := naturals()
@@ -900,18 +1168,18 @@ fn generatorDemo() {
         .map(|n| -> n * n)              // square them
         .take(5)                         // first 5
         .collect()                       // materialize
-    io::println(result)          // [0,4,16,36,64]
+    io.println(result)          // [0,4,16,36,64]
 
     // ── .next() manual iteration ──────────────────────────────────────────────
     let gen := range(1, 4)
-    io::println(gen.next() ?? -1)    // 1
-    io::println(gen.next() ?? -1)    // 2
-    io::println(gen.next() ?? -1)    // 3
-    io::println(gen.next() ?? -1)    // null → -1 (exhausted)
+    io.println(gen.next() ?? -1)    // 1
+    io.println(gen.next() ?? -1)    // 2
+    io.println(gen.next() ?? -1)    // 3
+    io.println(gen.next() ?? -1)    // null → -1 (exhausted)
 
     // ── yield* delegation ─────────────────────────────────────────────────────
     let combined := concat(range(1, 4), range(10, 13)).collect()
-    io::println(combined)        // [1,2,3,10,11,12]
+    io.println(combined)        // [1,2,3,10,11,12]
 
     // ── Generator as function argument ────────────────────────────────────────
     fn sumGen(g: Generator<int>) -> int {
@@ -919,30 +1187,30 @@ fn generatorDemo() {
         for v in g { total += v }
         total
     }
-    io::println(sumGen(range(1, 6)))    // 15 (1+2+3+4+5)
+    io.println(sumGen(range(1, 6)))    // 15 (1+2+3+4+5)
 
     // ── Infinite cycle ────────────────────────────────────────────────────────
     let colours := cycle(["red", "green", "blue"]).take(7).collect()
-    io::println(colours)         // ["red","green","blue","red","green","blue","red"]
+    io.println(colours)         // ["red","green","blue","red","green","blue","red"]
 
     // ── Counter closure-style generator ──────────────────────────────────────
     let counter := makeCounter(10, 5)
-    io::println(counter.take(4).collect())   // [10,15,20,25]
+    io.println(counter.take(4).collect())   // [10,15,20,25]
 
     // ── async generator (for async iteration) ────────────────────────────────
     async fn* streamInts(n: int) -> int {
         for i in 0..n {
-            await async::sleep(1ms)    // simulate async I/O between yields
+            await async.sleep(1ms)    // simulate async I/O between yields
             yield i
         }
     }
 
     async fn consumeStream() {
         for await v in streamInts(5) {
-            io::println(f"streamed: {v}")
+            io.println(f"streamed: {v}")
         }
     }
-    async::run(consumeStream())
+    async.run(consumeStream())
 }
 
 
@@ -965,13 +1233,13 @@ fn generatorDemo() {
 //  METHOD REFERENCES (RULE L10):
 //    str.upper   = |s: str| -> s.upper()      (instance method ref on type name)
 //    Point.origin = || -> Point.origin()      (static method ref on type name)
-//    io::println  = |x: any| -> io::println(x) (module fn ref — :: is correct)
+//    io.println  = |x: any| -> io.println(x) (module fn ref — dot on alias)
 //    The dot in `str.upper` is correct because `str` is a TYPE NAME (RULE SYM5).
 
 fn lambdaDemo() {
     let double   := |x: int| -> x * 2
     let addLambda := |a: int, b: int| -> a + b
-    let noArgs   := || -> io::println("called!")
+    let noArgs   := || -> io.println("called!")
     let inferred := |x, y| -> x + y
 
     // Multi-line lambda
@@ -989,16 +1257,16 @@ fn lambdaDemo() {
 
     let addBase  := |x: int| -> x + base           // borrow — sees live base
     base = 200
-    io::println(f"{addBase(5)}")                    // 205
+    io.println(f"{addBase(5)}")                    // 205
 
     let snapshot := copy |x: int| -> x + base      // copy — captured 200
     base = 999
-    io::println(f"{snapshot(5)}")                   // 205
+    io.println(f"{snapshot(5)}")                   // 205
 
     // move capture — transfers ownership
-    var ownedStr: ^str = mem::new("data")
+    var ownedStr: ^str = mem.new("data")
     let consumer := move || -> {
-        io::println(*ownedStr)
+        io.println(*ownedStr)
     }
     // ownedStr is invalid here (moved into lambda)
 
@@ -1032,7 +1300,7 @@ fn lambdaDemo() {
         |a, b| -> a * b,
         |a, b| -> if b != 0 { a / b } else { 0 },
     ]
-    for op in ops { io::print(f"{op(10, 3)} ") }
+    for op in ops { io.print(f"{op(10, 3)} ") }
 }
 
 // ──────────────────────────────────────────────────────────────────────────────
@@ -1051,7 +1319,7 @@ fn lambdaDemo() {
 //    static fieldName: Type = value   ← declaration in struct/class body
 //    TypeName.fieldName               ← access (dot on type name)
 //    TypeName.fieldName = value       ← write
-//    NEVER TypeName::fieldName        ← :: is for modules only
+//    NEVER TypeName.fieldName        ← :: is for modules only
 
 struct Point {
     x: float64
@@ -1066,7 +1334,7 @@ struct Point {
     fn distanceTo(other: Point) -> float64 {
         let dx := self.x - other.x
         let dy := self.y - other.y
-        math::sqrt(dx*dx + dy*dy)
+        math.sqrt(dx*dx + dy*dy)
     }
 
     fn translate(dx: float64, dy: float64) -> Point {
@@ -1078,14 +1346,14 @@ struct Point {
         self.y *= factor
     }
 
-    // Static methods — called as Point.fromAngle(...)  NOT Point::fromAngle(...)
+    // Static methods — called as Point.fromAngle(...)  NOT Point.fromAngle(...)
     static fn fromAngle(angle: float64, radius: float64) -> Point {
-        Point { x: radius * math::cos(angle), y: radius * math::sin(angle) }
+        Point { x: radius * math.cos(angle), y: radius * math.sin(angle) }
     }
 
     static fn origin() -> Point = Point { x: 0.0, y: 0.0 }
 
-    // Static field — accessed as Point.instanceCount  NOT Point::instanceCount
+    // Static field — accessed as Point.instanceCount  NOT Point.instanceCount
     pub static instanceCount: int = 0
 
     // Operator overloading
@@ -1098,11 +1366,11 @@ struct Point {
 
     // Properties
     prop magnitude: float64 {
-        get => math::sqrt(self.x*self.x + self.y*self.y)
+        get => math.sqrt(self.x*self.x + self.y*self.y)
     }
 
     prop angle: float64 {
-        get => math::atan2(self.y, self.x)
+        get => math.atan2(self.y, self.x)
     }
 
     // Property with per-accessor visibility — readable anywhere, write is pub here
@@ -1167,11 +1435,11 @@ struct User {
 //  class = reference type, always heap-allocated.
 //  Fields: priv by default.
 //  Methods: pub by default.
-//  Static fields and methods: accessed as TypeName.field  NOT TypeName::field
+//  Static fields and methods: accessed as TypeName.field  NOT TypeName.field
 //
 //  OBJECT CREATION — call the type name like a function:
 //    let a := Animal("Rex", "Dog", 3)      ← creates object, calls init()
-//  NO `new` keyword. NO `::`. Just the name.
+//  NO `new` keyword. NO `::` path. Just the name.
 
 class Animal {
     priv name:    str
@@ -1179,7 +1447,7 @@ class Animal {
     pub  age:     int
 
     // Static field — shared across all instances
-    // Accessed as Animal.count  NOT Animal::count
+    // Accessed as Animal.count  NOT Animal.count
     pub static count: int = 0
 
     init(name: str, species: str, age: int = 0) {
@@ -1210,7 +1478,7 @@ class Animal {
 
     deinit {
         Animal.count--
-        io::println(f"{self.name} freed")
+        io.println(f"{self.name} freed")
     }
 }
 
@@ -1246,7 +1514,7 @@ abstract class Vehicle {
     pub speed: float64 = 0.0
     pub abstract fn maxSpeed() -> float64
     pub fn accelerate(delta: float64) {
-        self.speed = math::min(self.speed + delta, self.maxSpeed())
+        self.speed = math.min(self.speed + delta, self.maxSpeed())
     }
 }
 
@@ -1255,6 +1523,211 @@ class Car : Vehicle {
 }
 
 // ──────────────────────────────────────────────────────────────────────────────
+
+// ──────────────────────────────────────────────────────────────────────────────
+// SECTION 10-A — STATIC vs INSTANCE CALL RULES (CALL1–CALL5)
+// ──────────────────────────────────────────────────────────────────────────────
+//
+//  static fn   — called on the TYPE NAME (or module alias). No `self`.
+//  instance fn — called on a VALUE. Receives `self` (implicit or explicit).
+//  Compiler determines call type from the left side of `.`:
+//    If left side is a TYPE NAME or MODULE ALIAS → static
+//    If left side is a VALUE (instance) → instance
+
+struct Counter {
+    pub count: int
+
+    // Static: creates a new Counter
+    static fn new() -> Counter = Counter { count: 0 }
+    static fn withStart(n: int) -> Counter = Counter { count: n }
+
+    // Instance: mutates self
+    fn increment(&mut self) { self.count += 1 }
+    fn reset(&mut self)     { self.count = 0  }
+    fn value(self) -> int   = self.count
+    fn double(self) -> Counter = Counter { count: self.count * 2 }
+}
+
+fn staticVsInstanceDemo() {
+    // STATIC call — left side is the TYPE NAME Counter
+    let c1 := Counter.new()           // static fn new() — no instance needed
+    let c2 := Counter.withStart(10)   // static fn withStart
+
+    // INSTANCE call — left side is a VALUE (instance)
+    var c := Counter.new()
+    c.increment()                     // instance fn — has self
+    c.increment()
+    io.println(c.value())             // 2
+
+    // Chain: static then instance
+    let val := Counter.withStart(5).double().value()   // 10
+    io.println(val)
+
+    // COMPILE ERROR examples (shown in comments):
+    // Counter.increment(c)   ← ERROR: increment is instance fn, not static
+    // c.new()                ← ERROR: new is static fn, not instance
+    // Counter.value(c)       ← ERROR in this call form; use c.value() — instance call
+}
+
+// ── CALL5: Enum variants — always TypeName.Variant (like static) ──────────────
+
+enum Direction { North, South, East, West }
+enum Shape {
+    Circle(radius: float64)
+    Rect(w: float64, h: float64)
+    Dot
+}
+
+fn enumCallDemo() {
+    let d := Direction.North        // TypeName.Variant — always correct
+    let s := Shape.Circle(3.0)      // TypeName.DataVariant(args)
+    let r := Shape.Rect(4.0, 5.0)
+    let dot := Shape.Dot
+
+    // NEVER: Direction::North    ← ERROR: :: in expression
+    // NEVER: d.North             ← ERROR: .Variant on instance is wrong (not a method)
+
+    match s {
+        Shape.Circle(r) => io.println(f"circle r={r}")
+        Shape.Rect(w, h) => io.println(f"rect {w}x{h}")
+        Shape.Dot        => io.println("dot")
+    }
+}
+
+// ── op []= (index assignment operator) ───────────────────────────────────────
+//
+//  op []  — read access:  val = container[i]
+//  op []= — write access: container[i] = val
+//  Both must be defined for a fully mutable container.
+
+struct Matrix {
+    priv data: [][]float64
+    pub rows: int
+    pub cols: int
+
+    static fn zeroes(rows: int, cols: int) -> Matrix {
+        var d: [][]float64 = []
+        for _ in 0..rows {
+            var row: []float64 = []
+            for _ in 0..cols { row.push(0.0) }
+            d.push(row)
+        }
+        Matrix { data: d, rows, cols }
+    }
+
+    // Read: mat[row, col]
+    op [](row: int, col: int) -> float64 = self.data[row][col]
+
+    // Write: mat[row, col] = val
+    op []=(row: int, col: int, val: float64) {
+        self.data[row][col] = val
+    }
+
+    op str() -> str {
+        var sb := str.Builder()
+        for row in self.data {
+            for v in row { sb.append(f"{v:5.1f}") }
+            sb.append("\n")
+        }
+        sb.toString()
+    }
+}
+
+fn indexAssignDemo() {
+    var m := Matrix.zeroes(2, 3)
+    m[0, 0] = 1.0    // calls op []=
+    m[0, 1] = 2.0
+    m[1, 2] = 9.9
+    io.println(m[0, 0])   // 1.0  — calls op []
+    io.println(m[1, 2])   // 9.9
+    io.println(str(m))    // formatted matrix
+}
+
+// ── Struct destructuring in let / match ───────────────────────────────────────
+//
+//  let { field1, field2 }       := structVal    — bind by field name
+//  let { field: alias }         := structVal    — bind with rename
+//  let { field1, .. }           := structVal    — ignore remaining fields
+//  match val { Variant { f } => ... }           — destructure in match arm
+
+struct Point3D { x: float64, y: float64, z: float64 }
+struct Person   { name: str, age: int, active: bool }
+
+fn destructuringDemo() {
+    let p := Point3D { x: 1.0, y: 2.5, z: -3.0 }
+
+    // Full destructuring — all fields
+    let { x, y, z } := p
+    io.println(f"x={x} y={y} z={z}")         // x=1.0 y=2.5 z=-3.0
+
+    // Partial — ignore remaining fields with ..
+    let { x: px, y: py, .. } := p
+    io.println(f"px={px} py={py}")            // px=1.0 py=2.5
+
+    // Rename on binding
+    let { x: ax, y: ay, z: az } := p
+    io.println(f"ax={ax} ay={ay} az={az}")
+
+    // Nested struct destructuring
+    struct Line { start: Point3D, end: Point3D }
+    let line := Line {
+        start: Point3D { x: 0.0, y: 0.0, z: 0.0 },
+        end:   Point3D { x: 1.0, y: 1.0, z: 1.0 }
+    }
+    let { start: { x: sx, y: sy, .. }, end: { x: ex, .. }, .. } := line
+    io.println(f"start=({sx},{sy}) end_x={ex}")
+
+    // Destructuring in function parameters
+    fn magnitude({ x, y, z }: Point3D) -> float64 {
+        math.sqrt(x*x + y*y + z*z)
+    }
+    io.println(magnitude(p))   // sqrt(1 + 6.25 + 9) ≈ 4.06
+
+    // Destructuring in match
+    let person := Person { name: "Alice", age: 30, active: true }
+    match person {
+        { name, active: true, .. } => io.println(f"{name} is active")
+        { name, active: false, .. } => io.println(f"{name} is inactive")
+    }
+}
+
+// ── from...use — live code demonstrations ─────────────────────────────────────
+//
+//  from module_path use {name}         — bring name directly into scope
+//  from module_path use {name as alias}— bring with rename
+//  from module_path use {*}            — bring all pub names into scope
+//  Qualified access (io.println) also still works after any form.
+
+// Using selective import — only sqrt and PI from math
+from std::math use {sqrt, PI}
+
+fn fromUseDemo() {
+    // Direct access (no module prefix needed):
+    let r := sqrt(16.0)                     // = 4.0  (from std::math)
+    io.println(r)
+    io.println(PI)                           // 3.14159...
+    io.println(math.sqrt(25.0))             // qualified still works
+
+    // Renamed import
+    from std::math use {sqrt as squareRoot, PI as Pi}
+    let r2 := squareRoot(9.0)               // = 3.0
+    io.println(r2)
+    io.println(Pi)                           // 3.14159...
+    // sqrt(4.0)   ← ERROR: sqrt not in scope, only squareRoot
+    // PI          ← ERROR: PI not in scope, only Pi
+
+    // Open import (all pub names from io directly in scope)
+    from std::io use {*}
+    println("using println directly")        // from std::io
+    io.println("qualified still works")      // both forms valid
+
+    // from...use with as (alias for module AND selective)
+    from std::math as m use {sqrt as sq}
+    let r3 := sq(4.0)                        // direct
+    let r4 := m.sqrt(4.0)                    // via alias m
+    io.println(f"r3={r3} r4={r4}")           // r3=2.0 r4=2.0
+}
+
 // SECTION 11 — INTERFACES & TRAITS
 // ──────────────────────────────────────────────────────────────────────────────
 
@@ -1272,9 +1745,9 @@ interface Serializable {
 trait Printable {
     fn toString() -> str
 
-    fn print()   = io::print(self.toString())
-    fn println() = io::println(self.toString())
-    fn debug()   = io::println(f"[DEBUG] {self.toString()}")
+    fn print()   = io.print(self.toString())
+    fn println() = io.println(self.toString())
+    fn debug()   = io.println(f"[DEBUG] {self.toString()}")
 }
 
 trait Comparable<T> {
@@ -1309,9 +1782,9 @@ class Circle : Drawable, Printable, Comparable<Circle>, Serializable {
 
     init(r: float64) { self.radius = r }
 
-    fn draw()       { io::println(f"○ r={self.radius}") }
-    fn area()       -> float64 = math::PI * self.radius ** 2.0
-    fn perimeter()  -> float64 = 2.0 * math::PI * self.radius
+    fn draw()       { io.println(f"○ r={self.radius}") }
+    fn area()       -> float64 = math.PI * self.radius ** 2.0
+    fn perimeter()  -> float64 = 2.0 * math.PI * self.radius
 
     fn toString()   -> str = f"Circle(r={self.radius})"
 
@@ -1322,17 +1795,214 @@ class Circle : Drawable, Printable, Comparable<Circle>, Serializable {
     }
 
     fn toJson()     -> str = f"{{\"type\":\"circle\",\"radius\":{self.radius}}}"
-    fn toBinary()   -> []byte = mem::asBytes(self.radius)
+    fn toBinary()   -> []byte = mem.asBytes(self.radius)
 }
 
 fn drawAll(shapes: []Drawable) {
     for shape in shapes {
         shape.draw()
-        io::println(f"  area={shape.area():.2f}")
+        io.println(f"  area={shape.area():.2f}")
     }
 }
 
 // ──────────────────────────────────────────────────────────────────────────────
+
+// ──────────────────────────────────────────────────────────────────────────────
+// SECTION 11-A — DIAMOND PROBLEM & MULTIPLE TRAIT INHERITANCE
+// ──────────────────────────────────────────────────────────────────────────────
+//
+//  VEX has SINGLE class inheritance + MULTIPLE trait/interface implementation.
+//  Diamond arises only through shared ancestor traits — never through classes.
+//  Traits have NO instance fields — only method signatures and default impls.
+//  Therefore: NO data diamond (no field duplication). Only method resolution.
+//
+//  DIAMOND SHAPE:
+//          Animal (trait with default fn speak())
+//          /    \
+//       Cat      Dog    (each may override speak() or not)
+//          \    /
+//          Hybrid   (class implementing both Cat and Dog)
+//
+//  RESOLUTION RULES (see MRO6–MRO15 in vex_final_rules.vex):
+//    Case 1: Neither Cat nor Dog overrides speak()  → Animal's default used. No conflict.
+//    Case 2: Only Cat overrides speak()             → Cat's version wins. No conflict.
+//    Case 3: Both Cat and Dog override differently  → COMPILE ERROR. Must override in Hybrid.
+//
+//  INTERFACE DIAMOND (always safe — no default implementations):
+//    Interfaces are purely abstract; any diamond through them is harmless.
+
+// ── Case 1: Shared ancestor, no override in either branch — no conflict ───────
+
+trait Animal {
+    fn speak() -> str = "..."    // default implementation
+    fn breathe() -> str = "O₂"  // another default
+}
+
+trait Swimmer : Animal {
+    fn swim() -> str = "swimming"
+    // speak() NOT overridden here — Animal's default propagates
+}
+
+trait Runner : Animal {
+    fn run() -> str = "running"
+    // speak() NOT overridden here — Animal's default propagates
+}
+
+class Amphibian : Swimmer, Runner {
+    // speak() inherited from Animal (shared ancestor) — included ONCE, no conflict.
+    // swim() from Swimmer, run() from Runner — no overlap.
+    fn identity() -> str = "amphibian"
+}
+
+fn diamondCase1Demo() {
+    let a := Amphibian()
+    io.println(a.speak())     // "..." — from Animal (single copy, no ambiguity)
+    io.println(a.breathe())   // "O₂"  — from Animal
+    io.println(a.swim())      // "swimming" — from Swimmer
+    io.println(a.run())       // "running"  — from Runner
+}
+
+// ── Case 2: One branch overrides, the other doesn't — most-specific wins ──────
+
+trait BarkingAnimal : Animal {
+    fn speak() -> str = "WOOF!"  // overrides Animal.speak
+}
+
+trait QuietAnimal : Animal {
+    // speak() NOT overridden — defers to ancestor
+}
+
+class QuietDog : BarkingAnimal, QuietAnimal {
+    // speak() resolution:
+    //   BarkingAnimal overrides speak() → more specific than Animal
+    //   QuietAnimal does NOT override → defers to Animal's
+    //   BarkingAnimal wins — it is the most specific, no conflict.
+    fn identity() -> str = "quiet dog (but still barks)"
+}
+
+class LoudDog : QuietAnimal, BarkingAnimal {
+    // Order reversed, but specificity — not listing order — decides.
+    // BarkingAnimal still wins (it specializes Animal.speak).
+    fn identity() -> str = "loud dog"
+}
+
+fn diamondCase2Demo() {
+    io.println(QuietDog().speak())   // "WOOF!" — BarkingAnimal wins
+    io.println(LoudDog().speak())    // "WOOF!" — BarkingAnimal wins regardless of order
+}
+
+// ── Case 3: Both branches override differently — conflict, must resolve ────────
+
+trait Cat : Animal {
+    fn speak() -> str = "meow"   // override
+}
+
+trait Dog : Animal {
+    fn speak() -> str = "woof"   // override (different from Cat's)
+}
+
+// class BadHybrid : Cat, Dog { }
+// ↑ COMPILE ERROR:
+//   method `speak` is ambiguous in class `BadHybrid`.
+//   Defined in trait `Cat` (specializes Animal): fn speak() -> str = "meow"
+//   Defined in trait `Dog` (specializes Animal): fn speak() -> str = "woof"
+//   Both are equally specific — neither is a subtrait of the other.
+//   Fix: override `speak` in class `BadHybrid`.
+
+class GoodHybrid : Cat, Dog {
+    // Explicitly resolve the conflict:
+    fn speak() -> str = "meow-woof"
+    fn identity() -> str = "cat-dog hybrid"
+}
+
+fn diamondCase3Demo() {
+    let h := GoodHybrid()
+    io.println(h.speak())     // "meow-woof" — class override wins over all traits
+    io.println(h.identity())  // "cat-dog hybrid"
+
+    // Polymorphism still works:
+    let asAnimal: Animal = h
+    io.println(asAnimal.speak())  // "meow-woof" — runtime dispatch uses GoodHybrid.speak
+}
+
+// ── Interface diamond — always safe ───────────────────────────────────────────
+
+interface Serializable {
+    fn serialize() -> str
+}
+
+interface JsonSerializable : Serializable {
+    fn serialize() -> str    // still abstract — no default body
+    fn toJson() -> str
+}
+
+interface BinarySerializable : Serializable {
+    fn serialize() -> str    // still abstract — no default body
+    fn toBinary() -> []byte
+}
+
+class DataRecord : JsonSerializable, BinarySerializable {
+    pub id: int
+    pub name: str
+
+    init(id, name)
+
+    // ONE implementation satisfies all three interfaces simultaneously:
+    fn serialize() -> str = f"DataRecord({self.id},{self.name})"
+    fn toJson()    -> str = f"{{\"id\":{self.id},\"name\":\"{self.name}\"}}"
+    fn toBinary() -> []byte = mem.asBytes(self.id)
+}
+
+fn interfaceDiamondDemo() {
+    let d := DataRecord(42, "Alice")
+    io.println(d.serialize())  // "DataRecord(42,Alice)"
+
+    // Works as all three interface types (dynamic dispatch):
+    let asSerial: Serializable = d
+    let asJson:   JsonSerializable = d
+    io.println(asSerial.serialize())   // "DataRecord(42,Alice)"
+    io.println(asJson.toJson())        // {"id":42,"name":"Alice"}
+}
+
+// ── Trait with no state — why data diamond doesn't apply ──────────────────────
+//
+// In C++, virtual inheritance solves the data diamond:
+//   class A { int x; };          // ONE copy of x in diamond
+//   class B : virtual A { };
+//   class C : virtual A { };
+//   class D : B, C { };          // ONE x, not two
+//
+// In VEX, traits CANNOT have instance fields at all.
+// Only classes have fields, and classes use single inheritance.
+// Therefore: no field duplication, no virtual inheritance needed, no data diamond.
+// The diamond problem in VEX is PURELY about method resolution — solved by MRO.
+
+// ── super and trait method access ─────────────────────────────────────────────
+
+trait Greeter {
+    fn greet() -> str = "Hello from Greeter"
+}
+
+trait FormalGreeter : Greeter {
+    fn greet() -> str = "Good day, from FormalGreeter"
+}
+
+class Diplomat : FormalGreeter {
+    // Can reach parent CLASS with super.method(), but NOT trait defaults directly.
+    // Workaround: extract logic into a helper free function that the trait default calls.
+
+    fn greet() -> str = f"Ambassador says: {self.formalGreeting()}"
+    fn formalGreeting() -> str = "Good day"  // extracted helper
+}
+
+fn superTraitDemo() {
+    let d := Diplomat()
+    io.println(d.greet())   // "Ambassador says: Good day"
+    // Note: super.greet() inside Diplomat would call Diplomat's own class parent
+    // (which has no class parent here), not FormalGreeter's default.
+    // To reuse trait logic, extract to free functions.
+}
+
 // SECTION 12 — GENERICS
 // ──────────────────────────────────────────────────────────────────────────────
 
@@ -1414,12 +2084,12 @@ fn describeDrawable(shape: Drawable) -> str {
 
 fn dispatchDemo() {
     // Static — monomorphized: one copy for int, one copy for float
-    io::println(clampStatic(15, 0, 10))           // int copy  → 10
-    io::println(clampStatic(3.0, 0.0, 5.0))       // float copy → 3.0
+    io.println(clampStatic(15, 0, 10))           // int copy  → 10
+    io.println(clampStatic(3.0, 0.0, 5.0))       // float copy → 3.0
 
     // Dynamic — single compiled describeDrawable, vtable used
     let c := Circle(4.0)
-    io::println(describeDrawable(c))
+    io.println(describeDrawable(c))
 
     // Heterogeneous collection requires dynamic dispatch
     var shapes: []Drawable = [Circle(1.0), Circle(2.0), Circle(3.0)]
@@ -1430,7 +2100,7 @@ fn dispatchDemo() {
     // Homogeneous — use generics for zero overhead
     var circles: []Circle = [Circle(1.0), Circle(2.0), Circle(3.0)]
     for c2 in circles {
-        io::println(c2.area())                     // direct call, no vtable
+        io.println(c2.area())                     // direct call, no vtable
     }
 
     // Explicit type annotation forces static dispatch even on interface-implementing type
@@ -1439,7 +2109,7 @@ fn dispatchDemo() {
         for s in shapes { total += s.area() }     // direct call — T is monomorphized
         total
     }
-    io::println(sumAreas(circles))                 // static, no boxing
+    io.println(sumAreas(circles))                 // static, no boxing
 }
 
 
@@ -1450,7 +2120,7 @@ fn dispatchDemo() {
 //  VARIANT ACCESS — ALWAYS use . on the enum TYPE NAME:
 //    Color.Red                    ← correct
 //    Color.Custom(255, 0, 128)    ← correct with data
-//    Color::Red                   ← WRONG — :: is modules only
+//    Color.Red                   ← WRONG — :: is modules only
 //
 //  Inside match — bare variant name allowed (type is known from match subject):
 //    match color { Red => ... Green => ... Custom(r,g,b) => ... }
@@ -1559,7 +2229,7 @@ fn distinctTypeDemo() {
 
     // Pattern match — binds inner value
     match oid {
-        OrderId(n) => io::println(f"order number {n}")
+        OrderId(n) => io.println(f"order number {n}")
     }
 }
 
@@ -1602,7 +2272,7 @@ fn parseInt(s: str) -> Result<int, AppError> {
 }
 
 fn readConfig(path: str) -> Result<str, AppError> {
-    match fs::readFile(path) {
+    match fs.readFile(path) {
         Ok(content) => Ok(content)
         Err(e)      => Err(AppError.IoError(path, e))
     }
@@ -1617,12 +2287,12 @@ fn loadAndParse(path: str) -> Result<int, AppError> {
 
 fn errorDemo() {
     match loadAndParse("config.txt") {
-        Ok(v)  => io::println(f"Value: {v}")
-        Err(e) => io::println(f"Failed: {e}")
+        Ok(v)  => io.println(f"Value: {v}")
+        Err(e) => io.println(f"Failed: {e}")
     }
 
     if let Ok(v) = parseInt("42") {
-        io::println(f"Parsed: {v}")
+        io.println(f"Parsed: {v}")
     }
 
     let val := parseInt("abc").orElse(0)
@@ -1637,8 +2307,8 @@ fn errorDemo() {
         let x := riskyCalc()
         x * 2
     } catch e {
-        io::println(f"Panic caught: {e.message}")
-        io::println(f"Stack: {e.stackTrace}")
+        io.println(f"Panic caught: {e.message}")
+        io.println(f"Stack: {e.stackTrace}")
         -1
     }
 
@@ -1747,27 +2417,27 @@ fn loadValue(path: str) -> Result<int, AppError2> {
 
 fn errorConversionDemo() {
     match loadValue("config.txt") {
-        Ok(v)  => io::println(f"loaded value: {v}")
-        Err(e) => io::println(f"failed: {e}")
+        Ok(v)  => io.println(f"loaded value: {v}")
+        Err(e) => io.println(f"failed: {e}")
     }
 
     // Chaining with andThen — stays in same error type
     let doubled := loadValue("a.txt")
         .andThen(|n| -> if n < 1000 { Ok(n * 2) } else { Err(AppError2.Logic("too big")) })
         .orElse(0)
-    io::println(f"doubled: {doubled}")
+    io.println(f"doubled: {doubled}")
 
     // mapErr — transform the error type explicitly
     let asStr := readFile2("x.txt")
         .mapErr(|e| -> e.toString())    // Result<str, IoError> → Result<str, str>
-    io::println(f"asStr err: {asStr}")
+    io.println(f"asStr err: {asStr}")
 
     // Collect multiple Results — fail on first Err
     let paths := ["a.txt", "b.txt", "c.txt"]
     let results: Result<[]int, AppError2> = paths
         .map(|p| -> loadValue(p))
         .collect()                       // []Result<int,E> → Result<[]int,E>
-    io::println(f"all succeeded: {results.isOk()}")
+    io.println(f"all succeeded: {results.isOk()}")
 }
 
 
@@ -1779,8 +2449,8 @@ fn stringDemo() {
     let s := "café au lait"
 
     // Byte count vs char count (differ for non-ASCII)
-    io::println(f"bytes:  {s.len()}")           // byte count (STR1)
-    io::println(f"chars:  {s.charCount()}")     // Unicode codepoint count (STR1)
+    io.println(f"bytes:  {s.len()}")           // byte count (STR1)
+    io.println(f"chars:  {s.charCount()}")     // Unicode codepoint count (STR1)
 
     // Byte indexing — returns byte (uint8) (STR2)
     let firstByte: byte = s[0]                  // 'c' as uint8 = 99
@@ -1809,7 +2479,7 @@ fn stringDemo() {
 
     // Indexed codepoint iteration
     for i, c in s.chars().enumerate() {
-        io::print(f"{i}:{c} ")
+        io.print(f"{i}:{c} ")
     }
 
     // String comparison — ordinal codepoint comparison (STR7)
@@ -1817,7 +2487,7 @@ fn stringDemo() {
     let lt := "abc" < "abd"
 
     // Locale-aware comparison (STR7)
-    let order := text::collate("café", "cafe")
+    let order := text.collate("café", "cafe")
 
     // From []byte — validates UTF-8 (STR6)
     let bytes: []byte = [104, 101, 108, 108, 111]
@@ -1825,7 +2495,7 @@ fn stringDemo() {
     let unsafe_from := str.unsafe(bytes)        // no check, unsafe required
 
     // String builder (STR8)
-    var sb := str::Builder()
+    var sb := str.Builder()
     sb.append("Hello")
     sb.append(", ")
     sb.append("World")
@@ -1916,20 +2586,20 @@ fn collectionsDemo() {
     let keys   := scores.keys()
     let vals   := scores.values()
     let pairs  := scores.entries()
-    scores.forEach(|k, v| -> io::println(f"{k}: {v}"))
+    scores.forEach(|k, v| -> io.println(f"{k}: {v}"))
 
     // Sorted iteration — explicit sort (COL2)
     for k, v in scores.entries().sortBy(|(k1,_), (k2,_)| -> k1.compareTo(k2)) {
-        io::println(f"{k}: {v}")
+        io.println(f"{k}: {v}")
     }
 
     let merged   := scores.mergeWith(["Eve": 77], |old, new| -> new)
     let filtered := scores.filterValues(|v| -> v >= 90)
     let mapped   := scores.mapValues(|v| -> v / 10)
 
-    // OrderedMap — iteration is INSERTION ORDER (COL3), from std::collections
-    var ordered: collections::OrderedMap<str, int> = collections::OrderedMap(["b": 2, "a": 1, "c": 3])
-    for k, v in ordered { io::println(f"{k}: {v}") }    // b, a, c (insertion order)
+    // OrderedMap — iteration is INSERTION ORDER (COL3), from std.collections
+    var ordered: collections.OrderedMap<str, int> = collections.OrderedMap(["b": 2, "a": 1, "c": 3])
+    for k, v in ordered { io.println(f"{k}: {v}") }    // b, a, c (insertion order)
 
     // ── Set {}T ───────────────────────────────────────────────────────────────
     // Iteration order: UNSPECIFIED (see COL4)
@@ -1943,11 +2613,11 @@ fn collectionsDemo() {
     let isSubset  := {"Mumbai"} <= cities
 
     // Sorted iteration (COL4)
-    for city in cities.toList().sorted() { io::println(city) }
+    for city in cities.toList().sorted() { io.println(city) }
 
-    // SortedSet from std::collections — always iterates ascending (COL4)
-    var sortedCities: collections::SortedSet<str> = collections::SortedSet({"Mumbai", "Delhi"})
-    for city in sortedCities { io::println(city) }
+    // SortedSet from std.collections — always iterates ascending (COL4)
+    var sortedCities: collections.SortedSet<str> = collections.SortedSet({"Mumbai", "Delhi"})
+    for city in sortedCities { io.println(city) }
 
     // ── Tuple ─────────────────────────────────────────────────────────────────
     let pair: (int, str)         = (42, "hello")
@@ -1957,23 +2627,23 @@ fn collectionsDemo() {
     let (ta, tb) := pair
     let (tname, tage, _) := triple
 
-    // ── Collections from std::collections ────────────────────────────────────
-    var queue: collections::Queue<int> = collections::Queue()
+    // ── Collections from std.collections ────────────────────────────────────
+    var queue: collections.Queue<int> = collections.Queue()
     queue.push(1); queue.push(2); queue.push(3)
     let front  := queue.peek()
     let popped := queue.pop()
 
-    var stack: collections::Stack<str> = collections::Stack()
+    var stack: collections.Stack<str> = collections.Stack()
     stack.push("a"); stack.push("b")
     let top  := stack.peek()
     let sTop := stack.pop()
 
-    var deque: collections::Deque<int> = collections::Deque()
+    var deque: collections.Deque<int> = collections.Deque()
     deque.pushFront(1); deque.pushBack(2)
     deque.popFront(); deque.popBack()
 
-    var pq: collections::PriorityQueue<int> = collections::PriorityQueue()
-    var pqMax: collections::PriorityQueue<int> = collections::PriorityQueue(|a, b| -> b - a)
+    var pq: collections.PriorityQueue<int> = collections.PriorityQueue()
+    var pqMax: collections.PriorityQueue<int> = collections.PriorityQueue(|a, b| -> b - a)
     pq.push(5); pq.push(1); pq.push(3)
     let min := pq.pop()
 }
@@ -1997,54 +2667,54 @@ fn memoryDemo() {
     var p := Point { x: 1.0, y: 2.0 }
     var q := p                              // COPY (Point fields are all float64=Copy)
     q.x = 99.0
-    io::println(f"p.x={p.x}, q.x={q.x}")   // independent: p.x=1.0, q.x=99.0
+    io.println(f"p.x={p.x}, q.x={q.x}")   // independent: p.x=1.0, q.x=99.0
 
     // Owned heap — assignment requires move
-    var h: ^str = mem::new("hello")
-    io::println(*h)
-    h = mem::new("world")                   // old string freed automatically
+    var h: ^str = mem.new("hello")
+    io.println(*h)
+    h = mem.new("world")                   // old string freed automatically
 
     // Move semantics — explicit `move` required (OWN1)
-    var a: ^str = mem::new("data")
+    var a: ^str = mem.new("data")
     var b := move a                         // ownership transferred to b
-    // io::println(*a)                      // COMPILE ERROR: a was moved
-    io::println(*b)
+    // io.println(*a)                      // COMPILE ERROR: a was moved
+    io.println(*b)
 
     // Clone — creates independent copy
-    var c: ^[]int = mem::new([1, 2, 3])
+    var c: ^[]int = mem.new([1, 2, 3])
     var d := c.clone()
     d.append(4)
-    io::println(f"c={*c}, d={*d}")
+    io.println(f"c={*c}, d={*d}")
 
     // Shared heap — clone increments refcount (cheap)
-    var s1: ~str = mem::share("shared")
+    var s1: ~str = mem.share("shared")
     var s2 := s1.clone()                    // refcount = 2
-    io::println(*s1 + " " + *s2)
+    io.println(*s1 + " " + *s2)
 
     // Borrow reference
     var val := 42
     let r: &int = &val
-    io::println(*r)
+    io.println(*r)
 
-    fn useBorrow(x: &int) { io::println(x) }
+    fn useBorrow(x: &int) { io.println(x) }
     useBorrow(&val)
 
     // Mutable borrow
     fn doubleInPlace(x: &mut int) { x *= 2 }
     doubleInPlace(&mut val)
-    io::println(val)                        // 84
+    io.println(val)                        // 84
 
     // Raw pointer (unsafe only)
     unsafe {
-        let raw: *int = mem::alloc(sizeof(int))
+        let raw: *int = mem.alloc(sizeof(int))
         *raw = 123
-        io::println(*raw)
-        mem::free(raw)
+        io.println(*raw)
+        mem.free(raw)
     }
 
     // Arena allocator
     {
-        let arena := mem::Arena(4096)
+        let arena := mem.Arena(4096)
         let n1: *int   = arena.alloc<int>()
         let n2: *float = arena.alloc<float>()
         *n1 = 42
@@ -2053,14 +2723,14 @@ fn memoryDemo() {
     }
 
     // defer
-    let f := fs::open("x.txt", "r").expect("file not found")
+    let f := fs.open("x.txt", "r").expect("file not found")
     defer f.close()
 
     // use block
-    use let conn := net::connect("localhost", 8080) {
+    use let conn := net.connect("localhost", 8080) {
         conn.send("hello")
         let resp := conn.receive()
-        io::println(resp)
+        io.println(resp)
     }
 }
 
@@ -2093,7 +2763,7 @@ fn memoryDemo() {
 //
 //  ARC INTERNAL LAYOUT (~T):
 //    Heap block: [ strong: atomic<uint64> | weak: atomic<uint64> | value: T ]
-//    ~T::clone()   → atomic increment of strong count. No data copy.
+//    ~T.clone()   → atomic increment of strong count. No data copy.
 //    ~T drop       → atomic decrement. Free block when strong == 0 && weak == 0.
 //    ~weak<T>      → does NOT increment strong. Block kept alive until weak == 0.
 
@@ -2104,79 +2774,79 @@ fn ownershipDeepDemo() {
     var c1 := Rgb { r: 255, g: 0, b: 128 }
     var c2 := c1                                   // COPY — c1 still valid
     c2.r = 0
-    io::println(f"c1.r={c1.r}  c2.r={c2.r}")      // c1.r=255  c2.r=0
+    io.println(f"c1.r={c1.r}  c2.r={c2.r}")      // c1.r=255  c2.r=0
 
     // ── Non-Copy struct — move required ─────────────────────────────────────
     struct Buffer { data: []byte }                 // []byte is non-Copy → Buffer non-Copy
     var buf1 := Buffer { data: [1, 2, 3] }
     var buf2 := move buf1                          // ownership transferred
     // buf1.data.len()                             // COMPILE ERROR: buf1 was moved
-    io::println(buf2.data.len())                   // OK
+    io.println(buf2.data.len())                   // OK
 
     // ── Drop order demo ──────────────────────────────────────────────────────
     {
-        var first: ^str  = mem::new("first")      // dropped LAST (declared first)
-        var second: ^str = mem::new("second")     // dropped SECOND
-        var third: ^str  = mem::new("third")      // dropped FIRST (declared last)
+        var first: ^str  = mem.new("first")      // dropped LAST (declared first)
+        var second: ^str = mem.new("second")     // dropped SECOND
+        var third: ^str  = mem.new("third")      // dropped FIRST (declared last)
         // at scope exit: third freed, then second, then first
     }
 
     // ── NLL borrow ends at last use, not closing brace ───────────────────────
     var data := [10, 20, 30]
     let view: &[]int = &data
-    io::println(view.len())                        // last use of view — borrow ends HERE
+    io.println(view.len())                        // last use of view — borrow ends HERE
     data.append(40)                                // OK: view no longer live after its last use
 
     // ── Simultaneous shared borrows ──────────────────────────────────────────
     var n := 100
     let r1: &int = &n
     let r2: &int = &n                              // OK — multiple &T allowed
-    io::println(*r1 + *r2)                         // 200
+    io.println(*r1 + *r2)                         // 200
 
     // ── Exclusive mutable borrow ─────────────────────────────────────────────
     let rw: &mut int = &mut n
     *rw *= 2
     // let r3: &int = &n                           // COMPILE ERROR: n mutably borrowed
-    io::println(n)                                 // 200 (was 100, doubled in place)
+    io.println(n)                                 // 200 (was 100, doubled in place)
 
     // ── &mut coerces to & at call boundary ──────────────────────────────────
-    fn readOnly(x: &int) { io::println(*x) }
+    fn readOnly(x: &int) { io.println(*x) }
     var m := 42
     let mw: &mut int = &mut m
     readOnly(mw)                                   // &mut automatically coerced to & for this call
 
     // ── ARC: pointer-clone vs value-clone ────────────────────────────────────
-    var s1: ~str = mem::share("shared")
+    var s1: ~str = mem.share("shared")
     var s2 := s1.clone()          // pointer-clone: refcount = 2, same heap data, O(1)
-    var s3 := mem::share((*s1).clone())  // value-clone: new heap allocation, O(n)
-    io::println(*s1 == *s3)       // true — equal content, different heap blocks
+    var s3 := mem.share((*s1).clone())  // value-clone: new heap allocation, O(n)
+    io.println(*s1 == *s3)       // true — equal content, different heap blocks
     // s3, s2, s1 dropped at scope end — refcounts decremented in reverse order
 
     // ── Weak references — break reference cycles ─────────────────────────────
-    var strong: ~str = mem::share("alive")
+    var strong: ~str = mem.share("alive")
     var weak := strong.downgrade()          // ~weak<str>; strong refcount stays 1
 
     if let s = weak.upgrade() {             // ~str? — succeeds while strong is alive
-        io::println(f"weak upgraded: {*s}")
+        io.println(f"weak upgraded: {*s}")
     }
 
-    strong = mem::share("replaced")         // original "alive" string freed (refcount → 0)
+    strong = mem.share("replaced")         // original "alive" string freed (refcount → 0)
     let gone := weak.upgrade()              // null — original value was freed
-    io::println(f"gone = {gone == null}")   // true
+    io.println(f"gone = {gone == null}")   // true
 
     // ── Interior mutability via Mutex (safe shared mutation) ─────────────────
     import std::sync
-    let counter: ~sync::Mutex<int> = mem::share(sync::Mutex<int>(0))
+    let counter: ~sync.Mutex<int> = mem.share(sync.Mutex<int>(0))
     let c2 := counter.clone()              // ~Mutex — refcount 2, same mutex
 
-    let t := thread::spawn(move || -> {
+    let t := thread.spawn(move || -> {
         let g := c2.lock()
         *g += 1
     })                                     // c2 moved into lambda — counter refcount still 2
     t.join()
 
     let final := counter.lock()
-    io::println(f"counter = {*final}")     // 1
+    io.println(f"counter = {*final}")     // 1
 
     // ── Lifetime annotation (explicit, for functions returning borrows) ───────
     // When compiler cannot infer: annotate with tick-prefixed lifetime names
@@ -2186,11 +2856,11 @@ fn ownershipDeepDemo() {
     let s := "hello"
     let t2 := "hi"
     let result := longest(&s, &t2)         // result lifetime tied to shorter of s, t2
-    io::println(result)
+    io.println(result)
 
     // 'static lifetime — valid for the entire program (string literals)
     fn staticStr() -> &'static str = "I live forever"
-    io::println(staticStr())
+    io.println(staticStr())
 }
 
 // ── Ownership with class (reference type — always ~T semantics internally) ───
@@ -2203,16 +2873,16 @@ class Node {
 }
 
 fn linkedListDemo() {
-    var head: ~Node = mem::share(Node(1))
-    var n2:   ~Node = mem::share(Node(2))
-    var n3:   ~Node = mem::share(Node(3))
+    var head: ~Node = mem.share(Node(1))
+    var n2:   ~Node = mem.share(Node(2))
+    var n3:   ~Node = mem.share(Node(3))
 
     head.next = n2.clone()       // head → n2 (refcount 2)
     n2.next   = n3.clone()       // n2   → n3 (refcount 2)
 
     var cur := head.clone()
     while let node = cur {
-        io::println(node.value)
+        io.println(node.value)
         cur = node.next?.clone() ?? null
     }
     // head, n2, n3 freed at scope end in reverse declaration order
@@ -2267,15 +2937,15 @@ fn runtimeVsCompilerDemo() {
     // 1. Borrow safety — caught at compile time, not runtime
     var nums := [1, 2, 3, 4, 5]
     let view: &[]int = &nums
-    io::println(view.len())       // last use of view — NLL ends borrow here
+    io.println(view.len())       // last use of view — NLL ends borrow here
     nums.append(6)                // OK — view no longer live after its last use
     // Without NLL: this would be a compile error. With NLL: this is fine.
 
     // 2. Move tracking — compiler catches misuse
-    var owned: ^str = mem::new("text")
+    var owned: ^str = mem.new("text")
     let moved := move owned
-    // io::println(*owned)        // COMPILE ERROR at compile time (not segfault at runtime)
-    io::println(*moved)
+    // io.println(*owned)        // COMPILE ERROR at compile time (not segfault at runtime)
+    io.println(*moved)
 
     // 3. Exhaustive match — compiler verifies all cases, no runtime "unhandled case"
     enum Traffic { Red, Yellow, Green }
@@ -2286,18 +2956,18 @@ fn runtimeVsCompilerDemo() {
         Traffic.Green  => "go"
         // no _ needed — compiler knows all 3 variants are covered
     }
-    io::println(action)
+    io.println(action)
 
     // 4. Drop point — compiler inserts free call here, not the programmer
     {
-        var tmp: ^[]float64 = mem::new([1.0, 2.0, 3.0])
-        io::println(tmp.len())
+        var tmp: ^[]float64 = mem.new([1.0, 2.0, 3.0])
+        io.println(tmp.len())
     }  // ← compiler inserts vex_free(tmp) exactly here — no programmer action needed
 
     // ── RUNTIME LIBRARY HANDLES ──────────────────────────────────────────────
 
     // 5. ARC refcount — runtime atomic operation, not compile-time
-    var s: ~str = mem::share("arc string")
+    var s: ~str = mem.share("arc string")
     var s2 := s.clone()           // runtime: atomicrmw add on refcount
     // s2 drops at end of scope: runtime: atomicrmw sub; free if 0
 
@@ -2306,28 +2976,28 @@ fn runtimeVsCompilerDemo() {
     // arr[5]                     // runtime panic in debug (-O0 -g)
     //                            // undefined behavior in release (-O2) — bounds removed
     let safe := arr.get(2) ?? -1  // always safe: returns null on out-of-bounds
-    io::println(safe)             // 30
+    io.println(safe)             // 30
 
     // 7. panic — runtime: prints message + stack trace + calls abort()
     let x := -1
     // assert(x > 0, "x must be positive")   // would runtime-abort here
 
     // 8. Async — runtime scheduler picks up the task, compiler generates state machine
-    let result := async::run(async fn() -> int {
-        await async::sleep(1ms)
+    let result := async.run(async fn() -> int {
+        await async.sleep(1ms)
         99
     }())
-    io::println(f"async result: {result}")
+    io.println(f"async result: {result}")
 
     // 9. String formatting — runtime engine handles {x:.2f} format specs
     let pi := 3.14159265
-    io::println(f"pi = {pi:.4f}")             // runtime formatting: "pi = 3.1416"
+    io.println(f"pi = {pi:.4f}")             // runtime formatting: "pi = 3.1416"
 
     // 10. typeid — runtime table lookup for `as` and `as?`
     var val: any = "hello"
     let isStr  := val is str                   // runtime: typeid comparison
     let asStr  := val as? str                  // runtime: typeid check, returns str?
-    io::println(f"isStr={isStr}")
+    io.println(f"isStr={isStr}")
 }
 
 // ── --no-rt mode (bare metal / embedded / WASM without WASI) ─────────────────
@@ -2336,14 +3006,14 @@ fn runtimeVsCompilerDemo() {
 //    async / await   (no scheduler)
 //    channel         (requires OS primitives)
 //    Mutex / RwLock  (requires OS futex)
-//    thread::spawn   (requires OS threads)
-//    fs:: / net::    (require OS syscalls)
+//    thread.spawn   (requires OS threads)
+//    fs. / net.      (require OS syscalls)
 //    panic stack traces (no backtrace library)
 //
 //  Still AVAILABLE with --no-rt:
 //    All comptime features, generics, type system
 //    Stack memory, fixed arrays, tuples, structs, enums
-//    math:: (pure computation)
+//    math.  (pure computation)
 //    unsafe / asm blocks
 //    ~T ARC — IF user provides vex_alloc/vex_free symbols
 //
@@ -2405,21 +3075,21 @@ fn init() {
     // Runs ONCE before fn main(), after all imported modules' init() have run.
     // Must NOT call async functions or blocking I/O.
     _moduleReady = true
-    io::println("module initialized")
+    io.println("module initialized")
 }
 
 fn deinit() {
     // Runs ONCE after fn main() returns, before process exits.
     // Runs in REVERSE init order across all modules.
     _moduleReady = false
-    io::println("module cleaned up")
+    io.println("module cleaned up")
 }
 
 // ── Arena allocator — fast bump allocation ────────────────────────────────────
 
 fn arenaDemo() {
     // Arena: one allocation upfront, O(1) bump alloc, free entire block at once
-    let arena := mem::Arena(1024 * 64)   // 64 KB pre-allocated block
+    let arena := mem.Arena(1024 * 64)   // 64 KB pre-allocated block
 
     unsafe {
         let a: *int    = arena.alloc<int>()
@@ -2430,7 +3100,7 @@ fn arenaDemo() {
         *b = 3.14
         (*c)[0] = 0xFF
 
-        io::println(f"arena alloc: {*a}, {*b}")
+        io.println(f"arena alloc: {*a}, {*b}")
     }
     // arena dropped here: entire 64 KB block freed in one call — O(1)
     // No per-object free. Great for request-scoped temporaries.
@@ -2442,57 +3112,57 @@ fn arenaDemo() {
 //    async fn fetchAndDouble(url: str) -> Result<int, str>
 //
 //  Conceptual state machine (compiler writes this, you never write it manually):
-//    state 0: initiate net::get(url) → suspend (Pending), store waker
-//    state 1: net::get completed → check Result, extract body → initiate parseInt
+//    state 0: initiate net.get(url) → suspend (Pending), store waker
+//    state 1: net.get completed → check Result, extract body → initiate parseInt
 //    state 2: parseInt done → multiply by 2, return Ready(Ok(value))
 //
 //  Each await point = one state transition.
 //  All locals live across await points stored in the StateMachine struct on heap.
 
 async fn fetchAndDouble(url: str) -> Result<int, str> {
-    let resp := await net::get(url)?          // suspend point 0→1
+    let resp := await net.get(url)?          // suspend point 0→1
     let body := resp.body.trim()
     let n    := int?(body) ?? return Err(f"not an int: {body}")
     Ok(n * 2)                                 // Ready
 }
 
 async fn runtimeArchDemo() {
-    // async::run — blocks the calling OS thread until the future completes
+    // async.run — blocks the calling OS thread until the future completes
     // Use at the top level to enter the async world from sync code
-    let v := async::run(fetchAndDouble("https://example.com/num"))
-    io::println(f"result: {v}")
+    let v := async.run(fetchAndDouble("https://example.com/num"))
+    io.println(f"result: {v}")
 
-    // async::spawn — fire-and-forget, does not block
+    // async.spawn — fire-and-forget, does not block
     // Returns a JoinHandle that can be awaited later
-    let handle := async::spawn(async fn() -> int {
-        await async::sleep(50ms)
+    let handle := async.spawn(async fn() -> int {
+        await async.sleep(50ms)
         99
     }())
     let result := await handle               // await the spawned task
 
-    // async::all — run multiple futures CONCURRENTLY, wait for ALL
-    let (a, b, c) := await async::all(
+    // async.all — run multiple futures CONCURRENTLY, wait for ALL
+    let (a, b, c) := await async.all(
         fetchAndDouble("https://api1.example.com/v"),
         fetchAndDouble("https://api2.example.com/v"),
         fetchAndDouble("https://api3.example.com/v"),
     )
-    io::println(f"all: {a} {b} {c}")
+    io.println(f"all: {a} {b} {c}")
 
-    // async::race — run multiple futures CONCURRENTLY, return FIRST to finish
-    let winner := await async::race(
+    // async.race — run multiple futures CONCURRENTLY, return FIRST to finish
+    let winner := await async.race(
         fetchAndDouble("https://fast.example.com/v"),
         fetchAndDouble("https://slow.example.com/v"),
     )
-    io::println(f"winner: {winner}")
+    io.println(f"winner: {winner}")
 
-    // async::timeout — cancel if not done in time
-    let timed := await async::timeout(
+    // async.timeout — cancel if not done in time
+    let timed := await async.timeout(
         fetchAndDouble("https://api.example.com/v"),
         2s,
     )
     match timed {
-        Ok(v2)  => io::println(f"got: {v2}")
-        Err(e)  => io::println(f"timed out or error: {e}")
+        Ok(v2)  => io.println(f"got: {v2}")
+        Err(e)  => io.println(f"timed out or error: {e}")
     }
 }
 
@@ -2502,12 +3172,12 @@ thread_local var requestId: int = 0      // each OS thread has its own copy
 
 fn tlsDemo() {
     requestId = 42                         // sets THIS thread's copy
-    let t := thread::spawn(|| -> {
+    let t := thread.spawn(|| -> {
         requestId = 99                     // different thread — its own copy
-        io::println(f"thread copy: {requestId}")   // 99
+        io.println(f"thread copy: {requestId}")   // 99
     })
     t.join()
-    io::println(f"main thread copy: {requestId}")  // 42 — unchanged
+    io.println(f"main thread copy: {requestId}")  // 42 — unchanged
 }
 
 // ── typeid and runtime type info ─────────────────────────────────────────────
@@ -2520,15 +3190,15 @@ fn typeIdDemo() {
 
     // typeof — runtime str name
     let x := 42
-    io::println(typeof(x))          // "int"
+    io.println(typeof(x))          // "int"
 
     var v: any = 3.14
-    io::println(typeof(v))          // "float64" (runtime — reads typeid table)
+    io.println(typeof(v))          // "float64" (runtime — reads typeid table)
 
     // is / as / as? use the same typeid table
     let isFloat := v is float64         // O(1) typeid comparison
     let asFloat := v as? float64        // O(1) check, returns float64?
-    io::println(f"isFloat={isFloat} val={asFloat ?? 0.0}")
+    io.println(f"isFloat={isFloat} val={asFloat ?? 0.0}")
 }
 
 
@@ -2545,11 +3215,11 @@ fn typeIdDemo() {
 fn concurrencyDemo() {
 
     // ── Threads ───────────────────────────────────────────────────────────────
-    let t1 := thread::spawn(|| -> {
-        io::println(f"Thread {thread::id()} running")
+    let t1 := thread.spawn(|| -> {
+        io.println(f"Thread {thread.id()} running")
     })
 
-    let t2 := thread::spawn(|| -> {
+    let t2 := thread.spawn(|| -> {
         var total := 0L
         for i in 0..1_000_000 { total += int64(i) }
         total
@@ -2560,10 +3230,10 @@ fn concurrencyDemo() {
 
     // ── Channels (see CH1–CH5) ────────────────────────────────────────────────
     // channel<T>() returns (Sender<T>, Receiver<T>) — always destructure (CH1)
-    let (send, recv) := channel::channel<int>()
-    let (sb, rb)     := channel::channel<str>(100)  // buffered
+    let (send, recv) := channel.channel<int>()
+    let (sb, rb)     := channel.channel<str>(100)  // buffered
 
-    thread::spawn(move || -> {
+    thread.spawn(move || -> {
         for i in 0..10 {
             send.push(i * i)
         }
@@ -2571,48 +3241,48 @@ fn concurrencyDemo() {
     })
 
     for val in recv {                       // iterates until channel closed (CH2)
-        io::println(f"Received: {val}")
+        io.println(f"Received: {val}")
     }
 
     // select — complete syntax (CH3, CH4)
-    let (_, r1) := channel::channel<int>()
-    let (_, r2) := channel::channel<str>()
+    let (_, r1) := channel.channel<int>()
+    let (_, r2) := channel.channel<str>()
     select {
-        val := r1.recv()   => io::println(f"int channel: {val}")
-        msg := r2.recv()   => io::println(f"str channel: {msg}")
-        timeout(500ms)     => io::println("timed out after 500ms")
+        val := r1.recv()   => io.println(f"int channel: {val}")
+        msg := r2.recv()   => io.println(f"str channel: {msg}")
+        timeout(500ms)     => io.println("timed out after 500ms")
     }
 
     // select with default (non-blocking — _ fires immediately if none ready)
     select {
-        val := r1.recv()   => io::println(f"got: {val}")
-        _                  => io::println("nothing ready right now")
+        val := r1.recv()   => io.println(f"got: {val}")
+        _                  => io.println("nothing ready right now")
     }
 
     // ── Mutex ─────────────────────────────────────────────────────────────────
-    let counter := sync::Mutex<int>(0)
+    let counter := sync.Mutex<int>(0)
 
     var threads: []Thread = []
     for _ in 0..10 {
-        let t := thread::spawn(copy || -> {
+        let t := thread.spawn(copy || -> {
             let lock := counter.lock()
             lock += 1
         })                                  // lock released when `lock` drops
         threads.append(t)
     }
     for t in threads { t.join() }
-    io::println(f"Counter: {counter.lock()}")
+    io.println(f"Counter: {counter.lock()}")
 
     // RwLock
-    let cache := sync::RwLock<[str:str]>(["key": "val"])
+    let cache := sync.RwLock<[str:str]>(["key": "val"])
     let read  := cache.readLock()
-    io::println(read["key"] ?? "")
+    io.println(read["key"] ?? "")
 
     let write := cache.writeLock()
     write["newKey"] = "newVal"
 
     // ── Atomic ────────────────────────────────────────────────────────────────
-    let atomicInt  := sync::Atomic<int>(0)
+    let atomicInt  := sync.Atomic<int>(0)
     atomicInt.add(1)
     atomicInt.sub(1)
     let old   := atomicInt.swap(42)
@@ -2621,27 +3291,27 @@ fn concurrencyDemo() {
     atomicInt.store(0)
 
     // ── Async / Await ─────────────────────────────────────────────────────────
-    let outcome := async::run(asyncMain())
+    let outcome := async.run(asyncMain())
 }
 
 async fn asyncMain() {
     let data := await fetchSomething()?
-    io::println(f"Got: {data}")
+    io.println(f"Got: {data}")
 
-    let (r1, r2, r3) := await async::all(
+    let (r1, r2, r3) := await async.all(
         fetchData("https://api1.example.com"),
         fetchData("https://api2.example.com"),
         fetchData("https://api3.example.com"),
     )
 
-    let fastest := await async::race(
+    let fastest := await async.race(
         fetchData("https://api1.example.com"),
         fetchData("https://api2.example.com"),
     )
 }
 
 async fn fetchData(url: str) -> Result<str, str> {
-    let resp := await net::get(url)?
+    let resp := await net.get(url)?
     Ok(resp.body)
 }
 
@@ -2664,7 +3334,7 @@ async fn fetchSomething() -> Result<str, str> = Ok("data")
 //    NOT Send: &T, *T, thread_local references
 //
 //  CHANNEL RULES:
-//    CH1: always destructure: let (tx, rx) := channel::channel<T>()
+//    CH1: always destructure: let (tx, rx) := channel.channel<T>()
 //    CH2: for v in rx iterates until channel closed and drained
 //    CH3: select arms: recv, timeout(), or _ (default/non-blocking)
 //    CH4: select evaluates channels before waiting; wrap in loop for repeated select
@@ -2677,45 +3347,45 @@ fn sendSyncDemo() {
     let r: &int = &n
 
     // &int is NOT Send — compiler rejects this
-    // thread::spawn(move || -> { io::println(*r) })   // COMPILE ERROR: &int not Send
+    // thread.spawn(move || -> { io.println(*r) })   // COMPILE ERROR: &int not Send
 
     // ^T is Send — transfer is fine
-    var owned: ^int = mem::new(100)
-    let t := thread::spawn(move || -> {
-        io::println(*owned)    // owned moved into thread — safe
+    var owned: ^int = mem.new(100)
+    let t := thread.spawn(move || -> {
+        io.println(*owned)    // owned moved into thread — safe
     })
     t.join()
 
     // ~T is Send when T: Sync — share across threads via cloning
-    let shared: ~sync::Mutex<int> = mem::share(sync::Mutex<int>(0))
+    let shared: ~sync.Mutex<int> = mem.share(sync.Mutex<int>(0))
     let shared2 := shared.clone()   // ~Mutex is Send + Sync
 
-    let t2 := thread::spawn(move || -> {
+    let t2 := thread.spawn(move || -> {
         let g := shared2.lock().unwrap()
         *g += 10
     })
     t2.join()
-    io::println(*shared.lock().unwrap())   // 10
+    io.println(*shared.lock().unwrap())   // 10
 }
 
 // ── Channel: multi-producer single-consumer (MPSC) ───────────────────────────
 
 fn mpscDemo() {
-    let (tx, rx) := channel::channel<int>(100)   // buffered, capacity 100
+    let (tx, rx) := channel.channel<int>(100)   // buffered, capacity 100
 
     // Sender is Clone — multiple producers
     let tx2 := tx.clone()
     let tx3 := tx.clone()
 
-    let t1 := thread::spawn(move || -> {
+    let t1 := thread.spawn(move || -> {
         for i in 0..5 { tx.push(i) }
         tx.close()
     })
-    let t2 := thread::spawn(move || -> {
+    let t2 := thread.spawn(move || -> {
         for i in 10..15 { tx2.push(i) }
         tx2.close()
     })
-    let t3 := thread::spawn(move || -> {
+    let t3 := thread.spawn(move || -> {
         for i in 20..25 { tx3.push(i) }
         tx3.close()
     })
@@ -2726,23 +3396,23 @@ fn mpscDemo() {
     var received: []int = []
     for v in rx { received.append(v) }
     received.sortBy(|a, b| -> a - b)
-    io::println(f"received {received.len()} values")
+    io.println(f"received {received.len()} values")
 }
 
 // ── select with multiple channels and timeout ─────────────────────────────────
 
 async fn selectDemo() {
-    let (tx1, rx1) := channel::channel<str>(1)
-    let (tx2, rx2) := channel::channel<int>(1)
+    let (tx1, rx1) := channel.channel<str>(1)
+    let (tx2, rx2) := channel.channel<int>(1)
 
     // Produce values asynchronously
-    async::spawn(async fn() {
-        await async::sleep(100ms)
+    async.spawn(async fn() {
+        await async.sleep(100ms)
         tx1.push("hello from ch1")
     }())
 
-    async::spawn(async fn() {
-        await async::sleep(200ms)
+    async.spawn(async fn() {
+        await async.sleep(200ms)
         tx2.push(42)
     }())
 
@@ -2751,15 +3421,15 @@ async fn selectDemo() {
     loop {
         select {
             msg := rx1.recv() => {
-                io::println(f"ch1: {msg}")
+                io.println(f"ch1: {msg}")
                 done++
             }
             num := rx2.recv() => {
-                io::println(f"ch2: {num}")
+                io.println(f"ch2: {num}")
                 done++
             }
             timeout(500ms) => {
-                io::println("timed out waiting")
+                io.println("timed out waiting")
                 stop
             }
         }
@@ -2770,12 +3440,12 @@ async fn selectDemo() {
 // ── select non-blocking (default arm) ────────────────────────────────────────
 
 fn nonBlockingSelect() {
-    let (tx, rx) := channel::channel<int>(10)
+    let (tx, rx) := channel.channel<int>(10)
     tx.push(1); tx.push(2)
 
     loop {
         select {
-            v := rx.recv() => io::println(f"got {v}")
+            v := rx.recv() => io.println(f"got {v}")
             _              => { stop }   // nothing ready — exit
         }
     }
@@ -2784,11 +3454,11 @@ fn nonBlockingSelect() {
 // ── Mutex poisoning handling ──────────────────────────────────────────────────
 
 fn mutexPoisonDemo() {
-    let m := sync::Mutex<int>(0)
+    let m := sync.Mutex<int>(0)
     let m2 := m.clone()       // ~Mutex — shared
 
     // This thread will panic while holding the lock — poisoning the mutex
-    let t := thread::spawn(move || -> {
+    let t := thread.spawn(move || -> {
         let g := m2.lock().unwrap()
         *g = 99
         panic("thread crashed while holding lock")
@@ -2797,11 +3467,11 @@ fn mutexPoisonDemo() {
 
     // Now the mutex is poisoned — lock() returns Result
     match m.lock() {
-        Ok(g)  => io::println(f"value: {*g}")
+        Ok(g)  => io.println(f"value: {*g}")
         Err(e) => {
             // PoisonError gives access to the guard anyway
             let g := e.intoInner()
-            io::println(f"poisoned but value was: {*g}")  // 99
+            io.println(f"poisoned but value was: {*g}")  // 99
         }
     }
 }
@@ -2809,84 +3479,84 @@ fn mutexPoisonDemo() {
 // ── Atomic memory ordering ────────────────────────────────────────────────────
 
 fn atomicOrderingDemo() {
-    let flag  := sync::Atomic<bool>(false)
-    let data  := sync::Atomic<int>(0)
+    let flag  := sync.Atomic<bool>(false)
+    let data  := sync.Atomic<int>(0)
     let flag2 := flag.clone()
 
-    let writer := thread::spawn(move || -> {
+    let writer := thread.spawn(move || -> {
         data.store(42, .Release)        // all prior writes visible after reader's Acquire
         flag2.store(true, .Release)     // release — pairs with reader's Acquire
     })
 
     // Spin until flag is true — then data is guaranteed to be 42
     while !flag.load(.Acquire) { }     // acquire — sees all stores before Release
-    io::println(data.load(.Relaxed))   // 42 — guaranteed by Acquire/Release pair
+    io.println(data.load(.Relaxed))   // 42 — guaranteed by Acquire/Release pair
 
     writer.join()
 
     // Compare-and-swap: lock-free counter increment
-    let counter := sync::Atomic<int>(0)
+    let counter := sync.Atomic<int>(0)
     loop {
         let old := counter.load(.Relaxed)
         let new := old + 1
         if counter.compareSwap(old, new, .AcqRel) { stop }   // retry on failure
     }
-    io::println(counter.load(.SeqCst))  // 1
+    io.println(counter.load(.SeqCst))  // 1
 }
 
 // ── Async: blocking vs non-blocking inside async fn ──────────────────────────
 
 async fn properAsyncIO() -> Result<str, str> {
     // RIGHT: async I/O — yields thread to other tasks while waiting
-    let content := await fs::readFileAsync("data.txt")?
+    let content := await fs.readFileAsync("data.txt")?
 
     // RIGHT: async sleep — yields thread
-    await async::sleep(10ms)
+    await async.sleep(10ms)
 
     // RIGHT: async HTTP — yields thread
-    let resp := await net::get("https://api.example.com/data")?
+    let resp := await net.get("https://api.example.com/data")?
 
     Ok(content + resp.body)
 }
 
 // WRONG pattern (shown as comment — do not do this):
 // async fn wrongAsyncIO() {
-//     thread::sleep(1s)              // WRONG: blocks entire OS thread
-//     let _ := fs::readFile("x.txt") // WRONG: sync blocking I/O in async fn
+//     thread.sleep(1s)              // WRONG: blocks entire OS thread
+//     let _ := fs.readFile("x.txt") // WRONG: sync blocking I/O in async fn
 // }
 
 // ── Structured concurrency: all vs race vs timeout ───────────────────────────
 
 async fn structuredConcurrencyDemo() {
     // all: all must succeed; one failure cancels the rest
-    let results := await async::all(
-        net::get("https://api1.example.com"),
-        net::get("https://api2.example.com"),
-        net::get("https://api3.example.com"),
+    let results := await async.all(
+        net.get("https://api1.example.com"),
+        net.get("https://api2.example.com"),
+        net.get("https://api3.example.com"),
     )
     // results: (Result<Resp,str>, Result<Resp,str>, Result<Resp,str>)
 
     // race: first one wins; others cancelled
-    let fastest := await async::race(
-        net::get("https://api1.example.com"),
-        net::get("https://api2.example.com"),
+    let fastest := await async.race(
+        net.get("https://api1.example.com"),
+        net.get("https://api2.example.com"),
     )
-    io::println(fastest?.body ?? "error")
+    io.println(fastest?.body ?? "error")
 
     // timeout: cancel if not done in time
-    let limited := await async::timeout(net::get("https://slow.example.com"), 1s)
+    let limited := await async.timeout(net.get("https://slow.example.com"), 1s)
     match limited {
-        Ok(resp) => io::println(resp.body)
-        Err(e)   => io::println(f"timed out: {e}")
+        Ok(resp) => io.println(resp.body)
+        Err(e)   => io.println(f"timed out: {e}")
     }
 
     // spawn + join: explicit task handles
-    let h1 := async::spawn(net::get("https://api1.example.com"))
-    let h2 := async::spawn(net::get("https://api2.example.com"))
+    let h1 := async.spawn(net.get("https://api1.example.com"))
+    let h2 := async.spawn(net.get("https://api2.example.com"))
     // do other work here while h1, h2 run concurrently
     let r1 := await h1
     let r2 := await h2
-    io::println(f"both done: {r1.isOk()} {r2.isOk()}")
+    io.println(f"both done: {r1.isOk()} {r2.isOk()}")
 }
 
 
@@ -2922,21 +3592,21 @@ extern "C" link("libsqlite3") {
 }
 
 fn cInteropDemo() {
-    // ffi::withCString — safest pattern (pointer cannot escape lambda)
-    let length := ffi::withCString("hello", |cstr: *byte| -> {
+    // ffi.withCString — safest pattern (pointer cannot escape lambda)
+    let length := ffi.withCString("hello", |cstr: *byte| -> {
         unsafe { strlen(cstr) }
     })
-    io::println(f"C strlen = {length}")
+    io.println(f"C strlen = {length}")
 
-    // ffi::toCString — when pointer must outlive lambda
-    let cstr: ^[]byte = ffi::toCString("hello world")
+    // ffi.toCString — when pointer must outlive lambda
+    let cstr: ^[]byte = ffi.toCString("hello world")
     unsafe { printf("%s\n".bytes().ptr(), cstr.ptr()) }
 
-    // ffi::fromCString — C string into Vex str
+    // ffi.fromCString — C string into Vex str
     unsafe {
         let cptr: *byte = "hello".bytes().ptr()
-        let vexStr := ffi::fromCString(cptr)
-        io::println(vexStr)
+        let vexStr := ffi.fromCString(cptr)
+        io.println(vexStr)
     }
 
     // Raw C memory
@@ -2944,7 +3614,7 @@ fn cInteropDemo() {
         let raw: *int32 = malloc(sizeof(int32)) as *int32
         if raw == null as *int32 { panic("malloc failed") }
         *raw = 99
-        io::println(f"C heap value: {*raw}")
+        io.println(f"C heap value: {*raw}")
         free(raw as *any)
     }
 }
@@ -3131,13 +3801,13 @@ fn abiSizesDemo() {
     comptime const LIST_INT_SIZE   := sizeof([]int)            // 24 (fat pointer)
     comptime const POINT_SIZE      := sizeof(Point)            // 16 (two float64)
 
-    io::println(f"CStructLayout : {CSTRUCT_SIZE} bytes")
-    io::println(f"PaddedCLayout : {PADDED_SIZE} bytes")
-    io::println(f"Vec4f         : {VEC4_SIZE} bytes, align {VEC4_ALIGN}")
-    io::println(f"Message enum  : {MESSAGE_SIZE} bytes")
-    io::println(f"str           : {STR_SIZE} bytes")
-    io::println(f"[]int         : {LIST_INT_SIZE} bytes")
-    io::println(f"Point         : {POINT_SIZE} bytes")
+    io.println(f"CStructLayout : {CSTRUCT_SIZE} bytes")
+    io.println(f"PaddedCLayout : {PADDED_SIZE} bytes")
+    io.println(f"Vec4f         : {VEC4_SIZE} bytes, align {VEC4_ALIGN}")
+    io.println(f"Message enum  : {MESSAGE_SIZE} bytes")
+    io.println(f"str           : {STR_SIZE} bytes")
+    io.println(f"[]int         : {LIST_INT_SIZE} bytes")
+    io.println(f"Point         : {POINT_SIZE} bytes")
 
     // Verify C-layout matches expected (useful for FFI)
     comptime assert(sizeof(CStructLayout) == 12, "CStructLayout size mismatch — FFI will break")
@@ -3149,17 +3819,17 @@ fn abiSizesDemo() {
 fn fatPointerDemo() {
     // str = { ptr: *uint8, len: uint64 }  (16 bytes on 64-bit)
     let s := "hello"
-    io::println(f"str bytes={s.len()}")              // byte length (the `len` field)
-    io::println(f"str size in memory={sizeof(str)}") // 16 bytes (the fat pointer itself)
+    io.println(f"str bytes={s.len()}")              // byte length (the `len` field)
+    io.println(f"str size in memory={sizeof(str)}") // 16 bytes (the fat pointer itself)
 
     // []T = { ptr: *T, len: uint64, cap: uint64 }  (24 bytes on 64-bit)
     var list: []int = [1, 2, 3]
     list.reserve(10)
-    io::println(f"[]int len={list.len()}")           // 3 (live elements)
-    io::println(f"[]int size in memory={sizeof([]int)}") // 24 bytes (the fat pointer)
+    io.println(f"[]int len={list.len()}")           // 3 (live elements)
+    io.println(f"[]int size in memory={sizeof([]int)}") // 24 bytes (the fat pointer)
 
     // A function taking &str receives a pointer to the 16-byte fat pointer — NOT a copy
-    fn printLen(s: &str) { io::println(s.len()) }
+    fn printLen(s: &str) { io.println(s.len()) }
     printLen(&s)
 }
 
@@ -3208,7 +3878,7 @@ fn abiLayoutDemo() {
     struct Padded { a: int8, b: int64, c: int32 }
     // natural layout: a(1) + 7pad + b(8) + c(4) + 4pad = 24 bytes
     // compiler may reorder: b(8) + c(4) + a(1) + 3pad = 16 bytes
-    io::println(f"Padded size: {sizeof(Padded)}")   // 16 (after reorder)
+    io.println(f"Padded size: {sizeof(Padded)}")   // 16 (after reorder)
 
     // C-layout struct — declaration order frozen, predictable offsets
     @derive(C_Layout)
@@ -3230,9 +3900,9 @@ fn abiLayoutDemo() {
     enum Tagged { None, Some(x: float64) }             // tag(4)+pad(4)+data(8) = 16
     enum Big { X(a: float64, b: float64, c: float64) } // tag(4)+pad(4)+data(24) = 32
 
-    io::println(f"Small enum: {sizeof(Small)} bytes")   // 4 (tag only)
-    io::println(f"Tagged enum: {sizeof(Tagged)} bytes") // 16
-    io::println(f"Big enum: {sizeof(Big)} bytes")       // 32
+    io.println(f"Small enum: {sizeof(Small)} bytes")   // 4 (tag only)
+    io.println(f"Tagged enum: {sizeof(Tagged)} bytes") // 16
+    io.println(f"Big enum: {sizeof(Big)} bytes")       // 32
 
     // const enum — backed by integer, no tag overhead
     const enum Flags: uint32 { A = 1, B = 2, C = 4 }
@@ -3310,7 +3980,7 @@ comptime fn retry(times: int) -> fn(fn) -> fn {
 @retry(3)
 @hot
 fn fetchWithRetry(url: str) -> str {
-    net::get(url).unwrap().body
+    net.get(url).unwrap().body
 }
 
 @derive(Clone, Debug, Eq, Hash, Default)
@@ -3387,62 +4057,248 @@ fn deriveDemo() {
     // @derive(Clone) — deep clone, each field cloned
     let c1 := Coord(3.0, 4.0)
     let c2 := c1.clone()         // independent copy
-    io::println(c1 == c2)        // true (same values)
+    io.println(c1 == c2)        // true (same values)
 
     // @derive(Default) — all fields set to declared defaults
     let def := Coord.default()
-    io::println(f"{def.x} {def.y}")    // 0.0 0.0
+    io.println(f"{def.x} {def.y}")    // 0.0 0.0
 
     // @derive(Display) — op str() auto-generated
-    io::println(c1)              // "Coord(x=3.0, y=4.0)"
-    io::println(f"{c1}")         // same via f-string
+    io.println(c1)              // "Coord(x=3.0, y=4.0)"
+    io.println(f"{c1}")         // same via f-string
 
     // @derive(Debug) — toRepr() auto-generated (used by !r)
-    io::println(f"{c1!r}")       // "Coord { x: 3.0, y: 4.0 }"
+    io.println(f"{c1!r}")       // "Coord { x: 3.0, y: 4.0 }"
 
     // @derive(Eq) — == and != auto-generated, field by field
     let c3 := Coord(3.0, 4.0)
     let c4 := Coord(1.0, 2.0)
-    io::println(c1 == c3)        // true
-    io::println(c1 != c4)        // true
+    io.println(c1 == c3)        // true
+    io.println(c1 != c4)        // true
 
     // @derive(Ord) — compareTo and <, >, <=, >= auto-generated
     // Lexicographic: compares x first, then y
-    io::println(c4 < c1)         // true  (1.0 < 3.0 on x)
-    io::println(c1 > c4)         // true
+    io.println(c4 < c1)         // true  (1.0 < 3.0 on x)
+    io.println(c1 > c4)         // true
 
     // Sort a list using derived Ord
     var coords := [Coord(3.0, 0.0), Coord(1.0, 5.0), Coord(1.0, 2.0)]
     let sorted := coords.sortBy(|a, b| -> a.compareTo(b))
-    io::println(sorted)          // Coord(1,2), Coord(1,5), Coord(3,0)
+    io.println(sorted)          // Coord(1,2), Coord(1,5), Coord(3,0)
 
     // @derive(Hash) — hash() auto-generated (for use as map key)
     var map: [Coord: str] = [c1: "origin-ish"]
     map[Coord(1.0, 2.0)] = "low"
-    io::println(map[c1] ?? "missing")
+    io.println(map[c1] ?? "missing")
 
     // @derive on enum
     let s1 := Suit.Hearts
     let s2 := s1.clone()
-    io::println(s1 == s2)        // true
-    io::println(s1)              // "Hearts" (Display)
-    io::println(f"{s1!r}")       // "Hearts" (Debug for unit variant)
+    io.println(s1 == s2)        // true
+    io.println(s1)              // "Hearts" (Display)
+    io.println(f"{s1!r}")       // "Hearts" (Debug for unit variant)
 
     // @derive(Ord) on struct with enum field
     let card1 := Card(1, Suit.Hearts)
     let card2 := Card(2, Suit.Hearts)
     let card3 := Card(1, Suit.Spades)
-    io::println(card1 < card2)   // true  (rank 1 < 2)
+    io.println(card1 < card2)   // true  (rank 1 < 2)
     // card3 vs card1: rank equal (1 == 1), compare suit → Hearts vs Spades (by tag order)
 
     // Collecting into map (requires Hash + Eq on key)
     var cardMap: [Card: str] = [card1: "ace of hearts"]
-    io::println(cardMap[card1] ?? "not found")
+    io.println(cardMap[card1] ?? "not found")
 }
 
 
 
 // ──────────────────────────────────────────────────────────────────────────────
+
+// ──────────────────────────────────────────────────────────────────────────────
+// SECTION 22-B — @derive FULL GENERATED METHOD BODIES (DRV1–DRV10)
+// ──────────────────────────────────────────────────────────────────────────────
+//
+//  @derive(T) generates trait implementations automatically at compile time.
+//  Below: exact code that @derive expands to for each trait.
+//  Compiler generates these; you do NOT write them — shown here for verification.
+
+@derive(Clone, Debug, Display, Eq, Ord, Hash, Default)
+struct Product {
+    pub name:  str
+    pub price: float64
+    pub stock: int = 0
+}
+
+// ── @derive(Clone) expands to: ───────────────────────────────────────────────
+//
+//   impl Clone for Product {
+//       fn clone() -> Self {
+//           Product {
+//               name:  self.name.clone(),    // str implements Clone
+//               price: self.price,           // float64 is Copy — no clone needed
+//               stock: self.stock,           // int is Copy
+//           }
+//       }
+//   }
+
+// ── @derive(Debug) expands to: ───────────────────────────────────────────────
+//
+//   impl Debug for Product {
+//       fn debug_fmt() -> str {
+//           f"Product {{ name: {self.name:?}, price: {self.price:?}, stock: {self.stock:?} }}"
+//       }
+//   }
+//   // {:?} in f-string calls debug_fmt() — shows quotes around strings, etc.
+
+// ── @derive(Display) expands to: ─────────────────────────────────────────────
+//
+//   impl Display for Product {
+//       op str() -> str {
+//           f"Product(name={self.name}, price={self.price}, stock={self.stock})"
+//       }
+//   }
+
+// ── @derive(Eq) expands to (requires all fields to implement Eq): ─────────────
+//
+//   impl Eq for Product {
+//       op ==(other: Product) -> bool {
+//           self.name == other.name &&
+//           self.price == other.price &&
+//           self.stock == other.stock
+//       }
+//       op !=(other: Product) -> bool = !(self == other)
+//   }
+
+// ── @derive(Ord) expands to (requires Eq, compares fields in declaration order): ─
+//
+//   impl Ord for Product {
+//       fn compareTo(other: Product) -> int {
+//           var c := self.name.compareTo(other.name)
+//           if c != 0 { return c }
+//           c = self.price.compareTo(other.price)
+//           if c != 0 { return c }
+//           self.stock.compareTo(other.stock)
+//       }
+//       op <  (other: Product) -> bool = self.compareTo(other) < 0
+//       op <= (other: Product) -> bool = self.compareTo(other) <= 0
+//       op >  (other: Product) -> bool = self.compareTo(other) > 0
+//       op >= (other: Product) -> bool = self.compareTo(other) >= 0
+//   }
+
+// ── @derive(Hash) expands to: ────────────────────────────────────────────────
+//
+//   impl Hash for Product {
+//       fn hash() -> uint64 {
+//           var h: uint64 = 14695981039346656037  // FNV-1a offset basis
+//           h = h.fnvCombine(self.name.hash())
+//           h = h.fnvCombine(self.price.hash())
+//           h = h.fnvCombine(self.stock.hash())
+//           h
+//       }
+//   }
+
+// ── @derive(Default) expands to: ─────────────────────────────────────────────
+//
+//   impl Default for Product {
+//       static fn default() -> Self {
+//           Product {
+//               name:  str.default(),     // ""
+//               price: float64.default(), // 0.0
+//               stock: 0,                 // uses declared default
+//           }
+//       }
+//   }
+
+fn deriveDemo() {
+    // Clone
+    let p1 := Product { name: "Widget", price: 9.99, stock: 100 }
+    let p2 := p1.clone()           // deep copy
+    io.println(p1 == p2)           // true (Eq)
+    io.println(p1 != p2)           // false
+
+    // Debug {:?} and Display {str}
+    io.println(f"{p1:?}")          // Product { name: "Widget", price: 9.99, stock: 100 }
+    io.println(f"{p1}")            // Product(name=Widget, price=9.99, stock=100)
+    io.println(str(p1))            // same as above
+
+    // Ord — sorting
+    var products := [
+        Product { name: "Zapper", price: 1.0, stock: 5  },
+        Product { name: "Alpha",  price: 5.0, stock: 10 },
+        Product { name: "Mango",  price: 2.5, stock: 3  },
+    ]
+    products.sort()                // uses derive(Ord) — sorts by name, then price, then stock
+    for p in products { io.println(p.name) }  // Alpha, Mango, Zapper
+
+    // Hash — usable in maps and sets
+    var seen: [Product: bool] = [:]
+    seen[p1] = true
+    io.println(seen[p1] ?? false)  // true
+
+    // Default
+    let empty := Product.default()
+    io.println(empty.name)         // ""
+    io.println(empty.price)        // 0.0
+    io.println(empty.stock)        // 0
+}
+
+// ── @derive on ENUM ───────────────────────────────────────────────────────────
+
+@derive(Clone, Debug, Eq, Hash)
+enum Color {
+    Red
+    Green
+    Blue
+    Custom(r: uint8, g: uint8, b: uint8)
+}
+
+fn deriveEnumDemo() {
+    let c1 := Color.Custom(255, 128, 0)
+    let c2 := c1.clone()
+    io.println(c1 == c2)      // true
+    io.println(f"{c1:?}")     // Color.Custom { r: 255, g: 128, b: 0 }
+
+    var palette: [Color: str] = [:]
+    palette[Color.Red] = "stop"
+    palette[c1] = "orange"
+    io.println(palette[Color.Red] ?? "?")   // "stop"
+}
+
+// ── @derive(C_Layout) — required for FFI-compatible structs ──────────────────
+//
+//  Normally the compiler may reorder fields to minimize padding.
+//  @derive(C_Layout) locks field order to declaration order (C struct ABI).
+//  Required when passing structs to/from C functions via @extern / ffi.
+
+@derive(C_Layout)
+struct CPoint {
+    pub x: float64    // offset 0
+    pub y: float64    // offset 8
+}
+// Size = 16, align = 8 (matches C struct layout)
+
+@derive(C_Layout)
+struct CHeader {
+    pub magic:   uint32    // offset 0
+    pub version: uint16    // offset 4
+    pub flags:   uint16    // offset 6
+    pub length:  uint64    // offset 8
+}
+// Size = 16, align = 8 — identical to packed C struct
+
+// ── @derive DEPENDENCY CHAIN ─────────────────────────────────────────────────
+//
+//  Some derived traits require others:
+//    Ord    requires Eq
+//    Eq     requires nothing (but all fields must implement Eq)
+//    Hash   requires nothing (but all fields must implement Hash)
+//    Clone  requires all fields to implement Clone or be Copy
+//    Display requires nothing
+//
+//  COMPILE ERROR if dependency missing:
+//    @derive(Ord)   // ERROR: Product must also derive or implement Eq first
+//    struct Bad { name: str, data: *any }  // *any is not Clone — derive(Clone) ERROR
+
 // SECTION 23 — COMPTIME
 // ──────────────────────────────────────────────────────────────────────────────
 
@@ -3501,21 +4357,23 @@ comptime const VEC_SUM := sumAllIntFields(Vec3 { x: 1, y: 2, z: 3 })   // 6
 //    fn, struct, class, enum, trait, interface, const, type → pub
 //    global var → priv
 //
-//  THREE IMPORT FORMS:
-//    import std::io              → io:: prefix (Form 1)
-//    import shapes               → shapes:: prefix (Form 1)
-//    import shapes as geo        → geo:: prefix (Form 1)
-//    import myapp::io as myio    → myio:: prefix (Form 1, alias)
-//    import std::io { println }  → println() direct + io::println() both work (Form 2)
-//    import std::io { * }        → all io names direct + io::name both work (Form 3)
+//  FOUR IMPORT FORMS — :: only in import paths, . (dot) in all expressions:
+//    Form 1a: import std::io              → access: io.println(...)
+//    Form 1b: import shapes as geo        → access: geo.Circle(...)
+//    Form 1b: import myapp::io as myio    → access: myio.someFunction()
+//    Form 2:  from std::io use {println}  → println(...) direct + io.println(...) both work
+//    Form 2:  from std::io use {println as p} → p(...) direct + io.println(...) both work
+//    Form 3:  from std::io use {*}        → all io names direct + io.name both work
 //
-//  CALLING:
-//    io::println("hello")            ← Form 1 qualified (unchanged)
-//    math::sqrt(4.0)                 ← Form 1 qualified (unchanged)
-//    shapes::Circle(3.0)             ← Form 1 qualified (unchanged)
-//    println("hello")                ← Form 2/3 direct (after selective/open import)
-//    sqrt(4.0)                       ← Form 2/3 direct (after selective/open import)
-//    mod.x                           ← module-level variable (when shadowed)
+//  CALLING — always dot after alias, never :: in expressions:
+//    io.println("hello")            ← module alias . function
+//    math.sqrt(4.0)                 ← module alias . function
+//    shapes.Circle(3.0)             ← module alias . Type (constructor)
+//    shapes.Circle.unit()           ← module alias . Type . static method
+//    println("hello")               ← Form 2/3 direct (after selective/open import)
+//    sqrt(4.0)                      ← Form 2/3 direct (after selective/open import)
+//    mod.x                          ← module-level variable (when shadowed by local)
+//    io::println("hello")           ← COMPILE ERROR: :: is not valid in expressions
 //
 //  CONFLICT RULES (see MOD12):
 //    Same module last-segment         → must alias one   (COMPILE ERROR if not)
@@ -3536,7 +4394,7 @@ priv var _initialized: bool = false
 
 fn init() {
     _initialized = true
-    io::println(f"Module vex_spec v{VERSION} loaded")
+    io.println(f"Module vex_spec v{VERSION} loaded")
 }
 
 pub fn publicApi() -> str = "I am public"
@@ -3546,7 +4404,7 @@ priv fn helper()   -> str = "I am private to this file"
 
 // In a different file that imports this module:
 //
-//   import std::math { sqrt, PI, min, max }
+//   from std::math use { sqrt, PI, min, max }
 //
 //   fn circleArea(r: float64) -> float64 {
 //       PI * r * r           // direct — no prefix needed
@@ -3558,50 +4416,50 @@ priv fn helper()   -> str = "I am private to this file"
 //
 //   fn clampedSqrt(x: float64) -> float64 {
 //       sqrt(max(0.0, x))    // direct — both sqrt and max usable directly
-//       // math::sqrt(x)     // qualified form also still works
+//       // math.sqrt(x)     // qualified form also still works
 //   }
 
 // ── Form 2: selective import with rename ──────────────────────────────────────
 
-//   import std::math { sqrt as squareRoot, PI as Pi }
-//   import mem::io as a { println }    // alias + selective: a::println or println
+//   from std::math use { sqrt as squareRoot, PI as Pi }
+//   from mem::io as a use {println}    // alias + selective: a.println or println
 //
 //   fn demo() {
 //       squareRoot(16.0)              // renamed direct
 //       Pi                            // renamed direct
-//       println("via mem::io")        // direct (from mem::io, not std::io)
-//       a::println("qualified")       // qualified via alias
+//       println("via mem.io")        // direct (from mem.io, not std.io)
+//       a.println("qualified")       // qualified via alias
 //   }
 
 // ── Form 3: open import ───────────────────────────────────────────────────────
 
-//   import std::io { * }
+//   from std::io use { * }
 //
 //   fn demo() {
 //       println("hello")       // direct — all of io in scope
 //       printErr("oops")       // direct
-//       io::println("hello")   // qualified — also works
+//       io.println("hello")   // qualified — also works
 //   }
 
 // ── Conflict: same name, different signatures → overload resolves ─────────────
 
-//   import std::io  { println }     // fn println(val: any)
-//   import std::log { println }     // fn println(val: str, level: int)
+//   from std::io use { println }     // fn println(val: any)
+//   from std::log use { println }     // fn println(val: str, level: int)
 //
 //   fn demo() {
-//       println("hello")            // → std::io println    (any matches str)
-//       println("hello", 2)         // → std::log println   (str + int)
+//       println("hello")            // → std.io println    (any matches str)
+//       println("hello", 2)         // → std.log println   (str + int)
 //       // println(3.14)            // COMPILE ERROR: ambiguous
-//       io::println(3.14)           // unambiguous qualified form
+//       io.println(3.14)           // unambiguous qualified form
 //   }
 
 // ── Conflict: same name, same signature → must alias module ───────────────────
 
-//   import std::io   { println }    // fn println(val: any)
-//   import mylib::io { println }    // fn println(val: any) ← identical
+//   from std::io use { println }    // fn println(val: any)
+//   from mylib::io use { println }    // fn println(val: any) ← identical
 //   // COMPILE ERROR: println has identical signature in both modules
 //   // Fix: import mylib::io as myIo
-//   //      myIo::println("hello")
+//   //      myIo.println("hello")
 
 // ── mod keyword: access module scope when shadowed ────────────────────────────
 
@@ -3613,9 +4471,9 @@ class Config {
     fn describe() {
         var appName := "local"     // local — same name again
 
-        io::println(appName)       // "local"          — local wins
-        io::println(self.appName)  // "Config"         — instance field
-        io::println(mod.appName)   // "MyApp"          — module level
+        io.println(appName)       // "local"          — local wins
+        io.println(self.appName)  // "Config"         — instance field
+        io.println(mod.appName)   // "MyApp"          — module level
 
         // modify each independently
         appName      = "new local"
@@ -3647,7 +4505,7 @@ class Config {
 //    3. Lambda capture set
 //    4. Current module top-level (fns, structs, consts, globals in THIS file)
 //    5. Built-in names (true false null self Self super, primitive types)
-//    Bare names NEVER cross module boundaries — always use alias:: prefix.
+//    Bare names NEVER cross module boundaries — always use alias.name (dot) form.
 //
 //  VISIBILITY LEVELS:
 //    pub      — any file in any module
@@ -3671,7 +4529,7 @@ internal fn sharedHelper() -> str = "same dir only"          // same project dir
 pub type Vec2 = Point                              // importers get Vec2 = Point
 
 // Re-export a function as a wrapper
-pub fn mathSqrt(x: float64) -> float64 = math::sqrt(x)
+pub fn mathSqrt(x: float64) -> float64 = math.sqrt(x)
 
 // ── Alias scoping — alias lives only in this file ────────────────────────────
 
@@ -3679,8 +4537,8 @@ import std::math as m                              // alias `m` is FILE-SCOPED
 // other files that import this module do NOT get the `m` alias
 
 fn aliasDemo() {
-    io::println(m::sqrt(9.0))    // 3.0 — using file-local alias
-    io::println(m::PI)           // 3.14159...
+    io.println(m.sqrt(9.0))    // 3.0 — using file-local alias
+    io.println(m.PI)           // 3.14159...
 }
 
 // ── Name resolution: bare name vs qualified name ─────────────────────────────
@@ -3689,13 +4547,13 @@ var moduleLevel: int = 42         // Step 4: resolved as module top-level name
 
 fn nameResolutionShowcase() {
     var moduleLevel := 99         // Step 1: shadows module-level var in this scope
-    io::println(moduleLevel)      // 99 (local shadow wins)
+    io.println(moduleLevel)      // 99 (local shadow wins)
 
     {
         var moduleLevel := 999    // Step 1: shadows again in inner block
-        io::println(moduleLevel)  // 999
+        io.println(moduleLevel)  // 999
     }
-    io::println(moduleLevel)      // 99 (inner shadow gone, outer local restored)
+    io.println(moduleLevel)      // 99 (inner shadow gone, outer local restored)
 
     // Module-level is inaccessible while shadowed — no disambiguation syntax.
     // Fix: don't shadow module-level names; use distinct local names.
@@ -3705,9 +4563,9 @@ fn nameResolutionShowcase() {
     let n: int? = null
     let sz := sizeof(float64)     // 8 — comptime built-in
 
-    // Cross-module access REQUIRES alias:: prefix (Step 4 does NOT cross modules)
-    io::println(math::PI)         // OK — qualified
-    // io::println(PI)            // COMPILE ERROR: undefined name `PI`
+    // Cross-module access REQUIRES alias. prefix (Step 4 does NOT cross modules)
+    io.println(math.PI)         // OK — qualified
+    // io.println(PI)            // COMPILE ERROR: undefined name `PI`
 }
 
 // ── UFCS — Universal Function Call Syntax ────────────────────────────────────
@@ -3724,11 +4582,11 @@ fn ufcsDemo() {
     let a := 5.double()           // UFCS: double(5)  → 10
     let b := 5.triple()           // UFCS: triple(5)  → 15
     let c := "hello".wordCount()  // UFCS: wordCount("hello") — defined in impl str above
-    io::println(f"{a} {b} {c}")
+    io.println(f"{a} {b} {c}")
 
     // Chaining via UFCS — clean pipeline style without pipe operator
     let result := 3.double().triple().double()   // ((3*2)*3)*2 = 36
-    io::println(result)
+    io.println(result)
 }
 
 // ── Conditional platform-specific imports ────────────────────────────────────
@@ -3744,11 +4602,11 @@ fn ufcsDemo() {
 }
 
 // `sys` is available regardless of which platform branch was compiled.
-// The alias is consistent — callers always write sys::fn_name.
+// The alias is consistent — callers always write sys.fn_name.
 
 fn platformDemo() {
-    io::println(f"platform: {#OS}")
-    // sys::platformSpecificFn()   ← would call the right impl per platform
+    io.println(f"platform: {#OS}")
+    // sys.platformSpecificFn()   ← would call the right impl per platform
 }
 
 // ── Import alias conflict resolution ─────────────────────────────────────────
@@ -3760,8 +4618,8 @@ fn platformDemo() {
 // import myapp::io as appIo
 //
 // Then:
-//   io::println(...)        ← std io
-//   appIo::someFunction()   ← myapp io
+//   io.println(...)        ← std io
+//   appIo.someFunction()   ← myapp io
 
 // ── prot visibility (class only) ─────────────────────────────────────────────
 
@@ -3802,47 +4660,47 @@ fn protVisDemo() {
 // ──────────────────────────────────────────────────────────────────────────────
 
 fn fileDemo() {
-    let content := fs::readFile("data.txt")?
-    let lines   := fs::readLines("data.txt")
-    let bytes   := fs::readBytes("img.png")
+    let content := fs.readFile("data.txt")?
+    let lines   := fs.readLines("data.txt")
+    let bytes   := fs.readBytes("img.png")
 
-    fs::writeFile("out.txt", "hello")?
-    fs::writeBytes("out.bin", [0xFF, 0x00, 0xAB])?
-    fs::appendFile("log.txt", "entry\n")?
+    fs.writeFile("out.txt", "hello")?
+    fs.writeBytes("out.bin", [0xFF, 0x00, 0xAB])?
+    fs.appendFile("log.txt", "entry\n")?
 
-    use let f := fs::open("data.txt", "r") {
+    use let f := fs.open("data.txt", "r") {
         let line := f.readLine()
         let buf  := f.readBytes(1024)
         let all  := f.readAll()
         for line in f.lines() {
-            io::println(line)
+            io.println(line)
         }
     }
 
-    use let w := fs::open("output.txt", "w") {
+    use let w := fs.open("output.txt", "w") {
         w.write("Hello\n")
-        w.write(f"Generated at {time::now()}\n")
+        w.write(f"Generated at {time.now()}\n")
         w.flush()
     }
 
-    // fs::Path — static methods called as fs::Path.home()  NOT fs::Path::home()
-    let p    := fs::Path("folder/sub/file.txt")
-    let home := fs::Path.home()        // static method — dot on type name
-    let cwd  := fs::Path.cwd()
-    let tmp  := fs::Path.temp()
+    // fs.Path — static methods called as fs.Path.home()  NOT fs.Path.home()
+    let p    := fs.Path("folder/sub/file.txt")
+    let home := fs.Path.home()        // static method — dot on type name
+    let cwd  := fs.Path.cwd()
+    let tmp  := fs.Path.temp()
 
     p.parent(); p.filename(); p.stem(); p.extension()
     p.exists(); p.isFile(); p.isDir()
     p.join("other"); p.absolute()
 
-    fs::mkdir("new_dir")
-    fs::mkdir("deep/nested/path", recursive: true)
-    fs::copy("src.txt", "dst.txt")
-    fs::move("old.txt", "new.txt")
-    fs::delete("unwanted.txt")
+    fs.mkdir("new_dir")
+    fs.mkdir("deep/nested/path", recursive: true)
+    fs.copy("src.txt", "dst.txt")
+    fs.move("old.txt", "new.txt")
+    fs.delete("unwanted.txt")
 
-    let entries  := fs::listDir(".")
-    let allFiles := fs::walkDir(".", recursive: true)
+    let entries  := fs.listDir(".")
+    let allFiles := fs.walkDir(".", recursive: true)
 }
 
 // ──────────────────────────────────────────────────────────────────────────────
@@ -3853,7 +4711,7 @@ fn regexDemo() {
     let email := regex r"[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}"
     let date  := regex r"(?P<year>\d{4})-(?P<month>\d{2})-(?P<day>\d{2})"
 
-    let pat   := regex::compile(r"\d+")?
+    let pat   := regex.compile(r"\d+")?
 
     let text  := "alice@example.com and bob@test.org"
 
@@ -3865,30 +4723,30 @@ fn regexDemo() {
     email.replaceAllWith(text, |m| -> m.group(0).upper())
 
     if let m = email.find(text) {
-        io::println(m.full())
-        io::println(m.group(1))
-        io::println(m.start())
-        io::println(m.end())
+        io.println(m.full())
+        io.println(m.group(1))
+        io.println(m.start())
+        io.println(m.end())
     }
 
     if let m = date.find("2024-03-15") {
-        io::println(m.named("year"))
-        io::println(m.named("month"))
+        io.println(m.named("year"))
+        io.println(m.named("month"))
     }
 }
 
 // ════════════════════════════════════════════════════════════════════════════════
 // [SPEC FILE] — paste after SECTION 26 (Regex) in vex_spec_final.vex
-// as SECTION 26-A — std::ffi, std::os, std::text, std::str
+// as SECTION 26-A — std.ffi, std.os, std.text, std.str
 // ════════════════════════════════════════════════════════════════════════════════
 
 // ──────────────────────────────────────────────────────────────────────────────
-// SECTION 26-A — std::ffi, std::os, std::text, std::str
+// SECTION 26-A — std.ffi, std.os, std.text, std.str
 // ──────────────────────────────────────────────────────────────────────────────
 
 import std::os
 
-// ── std::ffi — full API demo ──────────────────────────────────────────────────
+// ── std.ffi — full API demo ──────────────────────────────────────────────────
 
 extern "C" {
     fn strlen(s: *byte) -> uint
@@ -3897,229 +4755,229 @@ extern "C" {
 
 fn ffiFullDemo() {
     // withCString — safest: ptr cannot escape the lambda
-    let len := ffi::withCString("hello world", |ptr: *byte| -> {
+    let len := ffi.withCString("hello world", |ptr: *byte| -> {
         unsafe { strlen(ptr) }
     })
-    io::println(f"C strlen: {len}")   // 11
+    io.println(f"C strlen: {len}")   // 11
 
     // toCString — when ptr must outlive the lambda
-    let cstr: ^[]byte = ffi::toCString("hello from vex")
+    let cstr: ^[]byte = ffi.toCString("hello from vex")
     unsafe {
         let raw: *byte = cstr.ptr()
-        io::println(f"first byte: {raw[0]}")    // 104 ('h')
+        io.println(f"first byte: {raw[0]}")    // 104 ('h')
     }
     // cstr freed when it drops at end of scope
 
     // fromCString — C string → Vex str (copies data)
     unsafe {
         let hello: *byte = "statically allocated".bytes().ptr()
-        let vexStr := ffi::fromCString(hello)
-        io::println(vexStr)
+        let vexStr := ffi.fromCString(hello)
+        io.println(vexStr)
     }
 
     // fromCStringLen — known length, no null terminator scan
     unsafe {
         let data: *byte = "hello world".bytes().ptr()
-        let s := ffi::fromCStringLen(data, 5)    // copies "hello" (5 bytes)
-        io::println(s)
+        let s := ffi.fromCStringLen(data, 5)    // copies "hello" (5 bytes)
+        io.println(s)
     }
 
     // dlopen — load library at runtime
-    match ffi::dlopen("libm.so.6") {
+    match ffi.dlopen("libm.so.6") {
         Ok(lib) => {
             // load function symbol
             match lib.symbol<fn(float64)->float64>("sqrt") {
                 Ok(mathSqrt) => {
-                    unsafe { io::println(mathSqrt(16.0)) }   // 4.0
+                    unsafe { io.println(mathSqrt(16.0)) }   // 4.0
                 }
-                Err(e) => io::println(f"symbol not found: {e}")
+                Err(e) => io.println(f"symbol not found: {e}")
             }
             // lib auto-unloaded (dlclose) when it drops here
         }
-        Err(e) => io::println(f"dlopen failed: {e}")
+        Err(e) => io.println(f"dlopen failed: {e}")
     }
 
     // syscall — direct OS call (Linux example: getpid = syscall 39)
     unsafe {
-        let pid := ffi::syscall(39)   // SYS_getpid on Linux x86-64
-        io::println(f"pid via syscall: {pid}")
+        let pid := ffi.syscall(39)   // SYS_getpid on Linux x86-64
+        io.println(f"pid via syscall: {pid}")
     }
 }
 
-// ── std::os — full API demo ───────────────────────────────────────────────────
+// ── std.os — full API demo ───────────────────────────────────────────────────
 
 fn osDemo() {
     // Platform info
-    io::println(f"platform: {os::platform()}")    // "linux" | "windows" | "macos" ...
-    io::println(f"arch:     {os::arch()}")        // "x86_64" | "arm64" ...
-    io::println(f"cpus:     {os::cpuCount()}")
-    io::println(f"pageSize: {os::pageSize()}")    // 4096 typically
+    io.println(f"platform: {os.platform()}")    // "linux" | "windows" | "macos" ...
+    io.println(f"arch:     {os.arch()}")        // "x86_64" | "arm64" ...
+    io.println(f"cpus:     {os.cpuCount()}")
+    io.println(f"pageSize: {os.pageSize()}")    // 4096 typically
 
     // Process info
-    io::println(f"pid:  {os::pid()}")
-    io::println(f"ppid: {os::ppid()}")
-    io::println(f"host: {os::hostname() ?? "unknown"}")
-    io::println(f"user: {os::username() ?? "unknown"}")
+    io.println(f"pid:  {os.pid()}")
+    io.println(f"ppid: {os.ppid()}")
+    io.println(f"host: {os.hostname() ?? "unknown"}")
+    io.println(f"user: {os.username() ?? "unknown"}")
 
     // Signal handling
-    os::signal(os::Signal.SIGTERM, |sig| -> {
-        io::println(f"received signal: {sig}")
-        process::exit(0)
+    os.signal(os.Signal.SIGTERM, |sig| -> {
+        io.println(f"received signal: {sig}")
+        process.exit(0)
     })
 
-    os::signal(os::Signal.SIGINT, |sig| -> {
-        io::println("Ctrl-C caught — shutting down")
-        process::exit(1)
+    os.signal(os.Signal.SIGINT, |sig| -> {
+        io.println("Ctrl-C caught — shutting down")
+        process.exit(1)
     })
 
-    os::ignoreSignal(os::Signal.SIGPIPE)    // ignore broken pipe
+    os.ignoreSignal(os.Signal.SIGPIPE)    // ignore broken pipe
 
     // Resource limits
-    match os::getrlimit(os::RlimitResource.NOFILE) {
-        Ok((soft, hard)) => io::println(f"max open files: soft={soft} hard={hard}")
-        Err(e)           => io::println(f"getrlimit error: {e}")
+    match os.getrlimit(os.RlimitResource.NOFILE) {
+        Ok((soft, hard)) => io.println(f"max open files: soft={soft} hard={hard}")
+        Err(e)           => io.println(f"getrlimit error: {e}")
     }
 
     // Comptime platform check — zero-cost, resolves at compile time
     #if OS == "linux" {
-        io::println("linux-specific code path")
+        io.println("linux-specific code path")
     } elif OS == "windows" {
-        io::println("windows-specific code path")
+        io.println("windows-specific code path")
     } else {
-        io::println("other platform")
+        io.println("other platform")
     }
 }
 
-// ── std::text — full API demo ─────────────────────────────────────────────────
+// ── std.text — full API demo ─────────────────────────────────────────────────
 
 fn textDemo() {
     // Locale-aware comparison (for sorting human-readable text)
     let words := ["banana", "Äpfel", "cherry", "apricot"]
-    let sorted := words.sortBy(|a, b| -> text::collate(a, b))
-    io::println(sorted)    // locale-aware sort order
+    let sorted := words.sortBy(|a, b| -> text.collate(a, b))
+    io.println(sorted)    // locale-aware sort order
 
     // Ordinal comparison (faster, not locale-aware)
-    io::println("cafe" < "café")    // ordinal: 'e'(0x65) < 0xC3(first byte of é)
+    io.println("cafe" < "café")    // ordinal: 'e'(0x65) < 0xC3(first byte of é)
 
     // Unicode normalization
-    let nfc  := text::normalize("café", .NFC)    // canonical composed
-    let nfd  := text::normalize("café", .NFD)    // canonical decomposed
-    io::println(nfc.len())   // may differ from nfd.len()
+    let nfc  := text.normalize("café", .NFC)    // canonical composed
+    let nfd  := text.normalize("café", .NFD)    // canonical decomposed
+    io.println(nfc.len())   // may differ from nfd.len()
 
     // Locale-aware case conversion
-    let upper := text::toUpperLocale("straße", "de")   // "STRASSE" (German: ß → SS)
-    io::println(upper)
+    let upper := text.toUpperLocale("straße", "de")   // "STRASSE" (German: ß → SS)
+    io.println(upper)
 
     // Grapheme clusters (emoji, combining characters)
     let emoji := "Hello 👋🏽"                         // 👋🏽 = 2 code points (emoji + skin tone)
-    io::println(f"chars: {emoji.charCount()}")        // counts code points: 8
-    let graphemes := text::graphemes(emoji)
-    io::println(f"graphemes: {graphemes.len()}")      // counts user chars: 7
+    io.println(f"chars: {emoji.charCount()}")        // counts code points: 8
+    let graphemes := text.graphemes(emoji)
+    io.println(f"graphemes: {graphemes.len()}")      // counts user chars: 7
 
     // Character classification
-    io::println(text::isAlpha('A'))    // true
-    io::println(text::isAlpha('5'))    // false
-    io::println(text::isDigit('9'))    // true
-    io::println(text::isSpace(' '))    // true
-    io::println(text::isUpper('A'))    // true
-    io::println(text::toLower('A'))    // 'a'
-    io::println(text::toUpper('z'))    // 'Z'
+    io.println(text.isAlpha('A'))    // true
+    io.println(text.isAlpha('5'))    // false
+    io.println(text.isDigit('9'))    // true
+    io.println(text.isSpace(' '))    // true
+    io.println(text.isUpper('A'))    // true
+    io.println(text.toLower('A'))    // 'a'
+    io.println(text.toUpper('z'))    // 'Z'
 
     // Encoding conversion
-    let utf16 := text::encode("hello", .UTF16LE)
-    io::println(f"UTF-16LE bytes: {utf16.len()}")   // 10 (5 chars × 2 bytes)
+    let utf16 := text.encode("hello", .UTF16LE)
+    io.println(f"UTF-16LE bytes: {utf16.len()}")   // 10 (5 chars × 2 bytes)
 
-    match text::decode(utf16, .UTF16LE) {
-        Ok(s)  => io::println(f"decoded: {s}")
-        Err(e) => io::println(f"decode error: {e}")
+    match text.decode(utf16, .UTF16LE) {
+        Ok(s)  => io.println(f"decoded: {s}")
+        Err(e) => io.println(f"decode error: {e}")
     }
 
     let latin1bytes: []byte = [72, 101, 108, 108, 111]  // "Hello" in Latin-1
-    match text::decode(latin1bytes, .Latin1) {
-        Ok(s)  => io::println(s)    // "Hello"
-        Err(e) => io::println(e)
+    match text.decode(latin1bytes, .Latin1) {
+        Ok(s)  => io.println(s)    // "Hello"
+        Err(e) => io.println(e)
     }
 }
 
-// ── std::str — full Builder and string method demo ────────────────────────────
+// ── std.str — full Builder and string method demo ────────────────────────────
 
 fn strFullDemo() {
-    // str::Builder — efficient concatenation (avoid + in loops)
-    var sb := str::Builder()
+    // str.Builder — efficient concatenation (avoid + in loops)
+    var sb := str.Builder()
     sb.append("Hello")
     sb.append(", ")
     sb.append("World")
     sb.appendChar('!')
     sb.appendFmt(" Count: {}", 42)    // runtime format
-    io::println(sb.toString())        // "Hello, World! Count: 42"
-    io::println(f"len={sb.len()}")
+    io.println(sb.toString())        // "Hello, World! Count: 42"
+    io.println(f"len={sb.len()}")
 
     sb.clear()                        // reset without freeing allocation
     for i in 0..5 { sb.append(f"item{i} ") }
-    io::println(sb.toString())        // "item0 item1 item2 item3 item4 "
+    io.println(sb.toString())        // "item0 item1 item2 item3 item4 "
 
-    // str::join and str::repeat
-    let joined  := str::join(", ", ["one", "two", "three"])   // "one, two, three"
-    let repeated := str::repeat("ab", 3)                      // "ababab"
-    io::println(joined)
-    io::println(repeated)
+    // str.join and str.repeat
+    let joined  := str.join(", ", ["one", "two", "three"])   // "one, two, three"
+    let repeated := str.repeat("ab", 3)                      // "ababab"
+    io.println(joined)
+    io.println(repeated)
 
-    // str::format — runtime version of f"..."
-    let s := str::format("x={} y={:.2f}", 10, 3.14)
-    io::println(s)    // "x=10 y=3.14"
+    // str.format — runtime version of f"..."
+    let s := str.format("x={} y={:.2f}", 10, 3.14)
+    io.println(s)    // "x=10 y=3.14"
 
     // str methods — complete coverage
     let txt := "  Hello, World!  "
-    io::println(txt.trim())                   // "Hello, World!"
-    io::println(txt.trimStart())              // "Hello, World!  "
-    io::println(txt.trimEnd())                // "  Hello, World!"
-    io::println(txt.trim().upper())           // "HELLO, WORLD!"
-    io::println(txt.trim().lower())           // "hello, world!"
-    io::println(txt.contains("World"))        // true
-    io::println(txt.startsWith("  Hello"))   // true
-    io::println(txt.endsWith("!  "))          // true
-    io::println(txt.indexOf("World") ?? 0)   // 9 (byte offset)
-    io::println(txt.replace("World", "VEX")) // "  Hello, VEX!  "
-    io::println(txt.replaceAll("l", "L"))    // "  HeLLo, WorLd!  "
+    io.println(txt.trim())                   // "Hello, World!"
+    io.println(txt.trimStart())              // "Hello, World!  "
+    io.println(txt.trimEnd())                // "  Hello, World!"
+    io.println(txt.trim().upper())           // "HELLO, WORLD!"
+    io.println(txt.trim().lower())           // "hello, world!"
+    io.println(txt.contains("World"))        // true
+    io.println(txt.startsWith("  Hello"))   // true
+    io.println(txt.endsWith("!  "))          // true
+    io.println(txt.indexOf("World") ?? 0)   // 9 (byte offset)
+    io.println(txt.replace("World", "VEX")) // "  Hello, VEX!  "
+    io.println(txt.replaceAll("l", "L"))    // "  HeLLo, WorLd!  "
 
     let parts := "a,b,,c".split(",")         // ["a","b","","c"]
-    io::println(parts.len())                  // 4
+    io.println(parts.len())                  // 4
     let partsN := "a:b:c:d".splitN(":", 2)  // ["a", "b:c:d"] (max 2 parts)
-    io::println(partsN)
+    io.println(partsN)
 
-    io::println("hello".padStart(8, ' '))    // "   hello"
-    io::println("hello".padEnd(8, '-'))      // "hello---"
-    io::println("hello".repeated(3))         // "hellohellohello"
-    io::println("racecar".isPalindrome())    // true
-    io::println("hello world".count("l"))    // 3
-    io::println("hello".reversed())          // "olleh"
+    io.println("hello".padStart(8, ' '))    // "   hello"
+    io.println("hello".padEnd(8, '-'))      // "hello---"
+    io.println("hello".repeated(3))         // "hellohellohello"
+    io.println("racecar".isPalindrome())    // true
+    io.println("hello world".count("l"))    // 3
+    io.println("hello".reversed())          // "olleh"
 
     // Try-parse
-    io::println("42".toInt() ?? -1)          // 42
-    io::println("abc".toInt() ?? -1)         // -1 (parse failed)
-    io::println("3.14".toFloat() ?? 0.0)     // 3.14
+    io.println("42".toInt() ?? -1)          // 42
+    io.println("abc".toInt() ?? -1)         // -1 (parse failed)
+    io.println("3.14".toFloat() ?? 0.0)     // 3.14
 
     // lines()
     let multiline := "line1\nline2\r\nline3"
-    for l in multiline.lines() { io::println(l) }
+    for l in multiline.lines() { io.println(l) }
 
     // isAscii
-    io::println("hello".isAscii())           // true
-    io::println("café".isAscii())            // false
+    io.println("hello".isAscii())           // true
+    io.println("café".isAscii())            // false
 
     // UTF-8 aware operations
     let utf8 := "café"
-    io::println(utf8.len())                  // 5 bytes ('é' = 2 bytes in UTF-8)
-    io::println(utf8.charCount())            // 4 codepoints
-    io::println(utf8.charAt(3))             // 'é' (codepoint index 3)
-    io::println(utf8.charSlice(0, 3))       // "caf" (first 3 codepoints)
+    io.println(utf8.len())                  // 5 bytes ('é' = 2 bytes in UTF-8)
+    io.println(utf8.charCount())            // 4 codepoints
+    io.println(utf8.charAt(3))             // 'é' (codepoint index 3)
+    io.println(utf8.charSlice(0, 3))       // "caf" (first 3 codepoints)
 
     // Iterate bytes vs codepoints
     var byteCount := 0
     for _ in utf8 { byteCount++ }           // iterates bytes
     var charCount := 0
     for _ in utf8.chars() { charCount++ }   // iterates codepoints
-    io::println(f"bytes={byteCount} chars={charCount}")  // 5  4
+    io.println(f"bytes={byteCount} chars={charCount}")  // 5  4
 }
 
 
@@ -4128,36 +4986,36 @@ fn strFullDemo() {
 // ──────────────────────────────────────────────────────────────────────────────
 
 fn main() {
-    io::println("═══════════════════════════════════")
-    io::println("   VEX LANGUAGE v4.0 — FULL DEMO   ")
-    io::println("═══════════════════════════════════\n")
+    io.println("═══════════════════════════════════")
+    io.println("   VEX LANGUAGE v4.0 — FULL DEMO   ")
+    io.println("═══════════════════════════════════\n")
 
     // ── Variables & types ─────────────────────────────────────────────────────
     var x, y := 10, 20
     x, y = y, x
-    io::println(f"swap: x={x} y={y}")
+    io.println(f"swap: x={x} y={y}")
 
     let maybe: int? = 42
     let safe := maybe ?? 0
-    io::println(f"nullable: {maybe} safe={safe}")
+    io.println(f"nullable: {maybe} safe={safe}")
 
     // ── Integer overflow ──────────────────────────────────────────────────────
     var small: int8 = 100
-    io::println(f"wrapping 100i8 +% 50 = {small +% 50}")     // -106
-    io::println(f"saturating 100i8 +| 50 = {small +| 50}")   // 127
+    io.println(f"wrapping 100i8 +% 50 = {small +% 50}")     // -106
+    io.println(f"saturating 100i8 +| 50 = {small +| 50}")   // 127
 
     // ── Functions ─────────────────────────────────────────────────────────────
-    io::println(f"add(3,4)      = {add(3, 4)}")
-    io::println(f"square(7)     = {square(7)}")
-    io::println(f"maxOf(3,9)    = {maxOf(3, 9)}")
-    io::println(f"10! comptime  = {FACT_10}")
-    io::println(f"10! runtime   = {factorial(10)}")
+    io.println(f"add(3,4)      = {add(3, 4)}")
+    io.println(f"square(7)     = {square(7)}")
+    io.println(f"maxOf(3,9)    = {maxOf(3, 9)}")
+    io.println(f"10! comptime  = {FACT_10}")
+    io.println(f"10! runtime   = {factorial(10)}")
 
     let (q, r) := divmod(17, 5)
-    io::println(f"17÷5 = {q} rem {r}")
+    io.println(f"17÷5 = {q} rem {r}")
 
     let add5 := adder(5)
-    io::println(f"adder(5)(37) = {add5(37)}")
+    io.println(f"adder(5)(37) = {add5(37)}")
 
     // ── Lambdas ───────────────────────────────────────────────────────────────
     let nums := [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
@@ -4165,36 +5023,36 @@ fn main() {
         .filter(|n| -> n % 2 == 0)
         .map(|n| -> n * n)
         .reduce(0, |acc, n| -> acc + n)
-    io::println(f"sum of even squares: {lambdaResult}")
+    io.println(f"sum of even squares: {lambdaResult}")
 
     // ── Strings (UTF-8 aware) ─────────────────────────────────────────────────
     let utf8str := "café"
-    io::println(f"bytes={utf8str.len()} chars={utf8str.charCount()}")
-    io::println(f"charAt(3) = {utf8str.charAt(3)}")            // 'é'
+    io.println(f"bytes={utf8str.len()} chars={utf8str.charCount()}")
+    io.println(f"charAt(3) = {utf8str.charAt(3)}")            // 'é'
     let charSliced := utf8str.charSlice(0, 3)
-    io::println(f"charSlice(0,3) = {charSliced}")              // "caf"
+    io.println(f"charSlice(0,3) = {charSliced}")              // "caf"
 
     // ── Pipe with type-name dot (RULE SYM5) ──────────────────────────────────
     // str is a type name here; dot is correct (CALL4 step 2)
     let piped := "  hello world  " |> str.trim |> str.upper
-    io::println(f"piped: {piped}")
+    io.println(f"piped: {piped}")
 
     // ── Structs ───────────────────────────────────────────────────────────────
     let p1 := Point { x: 3.0, y: 4.0 }
     let p2 := Point { x: 1.0, y: 2.0 }
     let p3 := p1 + p2
-    io::println(f"p1={p1}")
-    io::println(f"p1+p2={p3}")
-    io::println(f"|p1|={p1.magnitude:.4f}")
-    io::println(f"Point.origin()={Point.origin()}")
+    io.println(f"p1={p1}")
+    io.println(f"p1+p2={p3}")
+    io.println(f"|p1|={p1.magnitude:.4f}")
+    io.println(f"Point.origin()={Point.origin()}")
 
     // Static field via type name
-    io::println(f"Point.instanceCount={Point.instanceCount}")
+    io.println(f"Point.instanceCount={Point.instanceCount}")
 
     // ── User struct (used in async demos) ─────────────────────────────────────
     let u := User("Alice", 30)
-    io::println(u.greet())
-    io::println(f"User.maxAge()={User.maxAge()}")
+    io.println(u.greet())
+    io.println(f"User.maxAge()={User.maxAge()}")
 
     // ── Classes & inheritance ─────────────────────────────────────────────────
     let animals: []Animal = [
@@ -4202,49 +5060,49 @@ fn main() {
         GuideDog("Buddy", "Labrador", "Alice"),
     ]
     for a in animals {
-        io::println(a.speak())
-        io::println(f"  identity: {a.identity()}")
+        io.println(a.speak())
+        io.println(f"  identity: {a.identity()}")
     }
-    io::println(f"Animal.count={Animal.count}")
+    io.println(f"Animal.count={Animal.count}")
 
     // ── Generics ──────────────────────────────────────────────────────────────
     let box1 := Box(42)
     let box2 := box1.map(|n| -> f"value={n}")
-    io::println(f"box1={box1}, box2={box2}")
+    io.println(f"box1={box1}, box2={box2}")
 
     var sv := SortedVec<int>()
     sv.push(5); sv.push(1); sv.push(3); sv.push(2); sv.push(4)
-    io::println(f"sorted min={sv.min()} max={sv.max()}")
+    io.println(f"sorted min={sv.min()} max={sv.max()}")
 
     // ── Distinct types ────────────────────────────────────────────────────────
     let oid := OrderId(42)
     let uid := UserId(42)
-    io::println(f"OrderId rawValue={oid.rawValue}")
+    io.println(f"OrderId rawValue={oid.rawValue}")
     // oid == uid  would be a COMPILE ERROR — different distinct types
-    io::println(f"OrderId == OrderId(42): {oid == OrderId(42)}")
+    io.println(f"OrderId == OrderId(42): {oid == OrderId(42)}")
 
     // ── Enums with data ───────────────────────────────────────────────────────
     let exprs: []Expr = [
         Expr.Num(5.0),
-        Expr.Add(mem::new(Expr.Num(2.0)), mem::new(Expr.Num(3.0))),
-        Expr.Mul(mem::new(Expr.Num(4.0)), mem::new(Expr.Num(3.0))),
+        Expr.Add(mem.new(Expr.Num(2.0)), mem.new(Expr.Num(3.0))),
+        Expr.Mul(mem.new(Expr.Num(4.0)), mem.new(Expr.Num(3.0))),
     ]
     let env: [str:float64] = ["x": 10.0, "y": 5.0]
     for e in exprs {
-        io::println(f"{e.toString()} = {e.eval(env)}")
+        io.println(f"{e.toString()} = {e.eval(env)}")
     }
 
     let colors: []Color = [Color.Red, Color.Green, Color.Custom(128, 0, 255)]
-    for c in colors { io::println(c.toHex()) }
+    for c in colors { io.println(c.toHex()) }
 
     // ── Error handling ────────────────────────────────────────────────────────
     match parseInt("42") {
-        Ok(n)  => io::println(f"parsed: {n}")
-        Err(e) => io::println(f"error: {e}")
+        Ok(n)  => io.println(f"parsed: {n}")
+        Err(e) => io.println(f"error: {e}")
     }
     match parseInt("abc") {
-        Ok(n)  => io::println(f"parsed: {n}")
-        Err(e) => io::println(f"error: {e}")
+        Ok(n)  => io.println(f"parsed: {n}")
+        Err(e) => io.println(f"error: {e}")
     }
 
     // ── Pattern matching ──────────────────────────────────────────────────────
@@ -4257,57 +5115,57 @@ fn main() {
             as []int a  => f"[]int len={a.len()}"
             _           => "unknown"
         }
-        io::println(descAny)
+        io.println(descAny)
     }
 
     // ── Collections ───────────────────────────────────────────────────────────
     var scoreMap: [str:int] = ["Alice": 95, "Bob": 87, "Carol": 92]
     // Map iteration order is unspecified (COL2) — sort explicitly if needed
     for name, score in scoreMap.entries().sortBy(|(k1,_), (k2,_)| -> k1.compareTo(k2)) {
-        io::println(f"  {name}: {score}")
+        io.println(f"  {name}: {score}")
     }
 
     let top := scoreMap.entries()
         .filter(|(_, v)| -> v >= 90)
         .map(|(k, _)| -> k)
-    io::println(f"top scorers: {top}")
+    io.println(f"top scorers: {top}")
 
     // ── Sequence generator (renamed from range to avoid conflict with 0..N) ───
     var seqResults: []int = []
     for n in sequence(0, 30, 3) {
         seqResults.append(n)
     }
-    io::println(f"sequence(0,30,3): {seqResults}")
+    io.println(f"sequence(0,30,3): {seqResults}")
 
     // ── Comptime ─────────────────────────────────────────────────────────────
-    io::println(f"10! = {FACT_10}")
-    io::println(f"Platform: {PLATFORM}")
-    io::println(f"64-bit: {IS_64BIT}")
-    io::println(f"Vec3(1,2,3) sum = {VEC_SUM}")
+    io.println(f"10! = {FACT_10}")
+    io.println(f"Platform: {PLATFORM}")
+    io.println(f"64-bit: {IS_64BIT}")
+    io.println(f"Vec3(1,2,3) sum = {VEC_SUM}")
 
     // ── Concurrency ───────────────────────────────────────────────────────────
-    let (sender, receiver) := channel::channel<int>(10)
-    thread::spawn(move || -> {
+    let (sender, receiver) := channel.channel<int>(10)
+    thread.spawn(move || -> {
         for i in 0..5 { sender.push(i * i) }
         sender.close()
     })
     var chResults: []int = []
     for v in receiver { chResults.append(v) }
-    io::println(f"channel squares: {chResults}")
+    io.println(f"channel squares: {chResults}")
 
     // ── Memory ────────────────────────────────────────────────────────────────
     var num := 100
     let ptr  := &mut num
     *ptr = 999
-    io::println(f"via pointer: {num}")
+    io.println(f"via pointer: {num}")
 
-    var heap: ^str = mem::new("heap string")
-    io::println(f"heap: {*heap}")
+    var heap: ^str = mem.new("heap string")
+    io.println(f"heap: {*heap}")
     // heap freed automatically at scope end
 
-    io::println("\n══════════════════════════════════════════════")
-    io::println("  VEX v4.0 COMPLETE — All systems working!")
-    io::println("══════════════════════════════════════════════")
+    io.println("\n══════════════════════════════════════════════")
+    io.println("  VEX v4.0 COMPLETE — All systems working!")
+    io.println("══════════════════════════════════════════════")
 }
 
 // ════════════════════════════════════════════════════════════════════════════════
@@ -4323,279 +5181,279 @@ import std::time
 import std::process
 import std::json
 
-// ── std::io — full API ────────────────────────────────────────────────────────
+// ── std.io — full API ────────────────────────────────────────────────────────
 
 fn ioDemo() {
     // Basic output
-    io::println("hello")             // stdout + newline
-    io::print("no newline")         // stdout, no newline
-    io::printErr("to stderr")       // stderr + newline
-    io::flush()                      // flush stdout buffer
+    io.println("hello")             // stdout + newline
+    io.print("no newline")         // stdout, no newline
+    io.printErr("to stderr")       // stderr + newline
+    io.flush()                      // flush stdout buffer
 
     // Named handles
-    let out := io::stdout()
+    let out := io.stdout()
     out.writeLn("via Writer handle")
     out.flush()
 
-    let err := io::stderr()
+    let err := io.stderr()
     err.writeLn("error message")
 
     // stdin reading
-    let line := io::readLine()       // str? — null on EOF
+    let line := io.readLine()       // str? — null on EOF
     if let l = line {
-        io::println(f"you typed: {l}")
+        io.println(f"you typed: {l}")
     }
 
-    let all := io::readAll()         // read everything from stdin
-    io::println(f"total stdin bytes: {all.len()}")
+    let all := io.readAll()         // read everything from stdin
+    io.println(f"total stdin bytes: {all.len()}")
 }
 
-// ── std::math — full API ──────────────────────────────────────────────────────
+// ── std.math — full API ──────────────────────────────────────────────────────
 
 fn mathDemo() {
     // Constants
-    io::println(f"PI  = {math::PI}")
-    io::println(f"E   = {math::E}")
-    io::println(f"TAU = {math::TAU}")
+    io.println(f"PI  = {math.PI}")
+    io.println(f"E   = {math.E}")
+    io.println(f"TAU = {math.TAU}")
 
     // Basic functions
-    io::println(math::sqrt(2.0))        // 1.4142...
-    io::println(math::cbrt(27.0))       // 3.0
-    io::println(math::abs(-42.0))       // 42.0
-    io::println(math::abs(-42))         // 42 (int overload)
-    io::println(math::floor(3.7))       // 3.0
-    io::println(math::ceil(3.2))        // 4.0
-    io::println(math::round(2.5))       // 2.0 (banker's rounding: half-to-even)
-    io::println(math::round(3.5))       // 4.0
-    io::println(math::trunc(-3.9))      // -3.0
+    io.println(math.sqrt(2.0))        // 1.4142...
+    io.println(math.cbrt(27.0))       // 3.0
+    io.println(math.abs(-42.0))       // 42.0
+    io.println(math.abs(-42))         // 42 (int overload)
+    io.println(math.floor(3.7))       // 3.0
+    io.println(math.ceil(3.2))        // 4.0
+    io.println(math.round(2.5))       // 2.0 (banker's rounding: half-to-even)
+    io.println(math.round(3.5))       // 4.0
+    io.println(math.trunc(-3.9))      // -3.0
 
     // Trig
-    io::println(math::sin(math::PI / 2.0))   // 1.0
-    io::println(math::cos(0.0))              // 1.0
-    io::println(math::atan2(1.0, 1.0))       // PI/4
+    io.println(math.sin(math.PI / 2.0))   // 1.0
+    io.println(math.cos(0.0))              // 1.0
+    io.println(math.atan2(1.0, 1.0))       // PI/4
 
     // Exp / log
-    io::println(math::exp(1.0))         // E
-    io::println(math::log(math::E))     // 1.0
-    io::println(math::log2(8.0))        // 3.0
-    io::println(math::log10(1000.0))    // 3.0
-    io::println(math::pow(2.0, 10.0))   // 1024.0
+    io.println(math.exp(1.0))         // E
+    io.println(math.log(math.E))     // 1.0
+    io.println(math.log2(8.0))        // 3.0
+    io.println(math.log10(1000.0))    // 3.0
+    io.println(math.pow(2.0, 10.0))   // 1024.0
 
     // Min / max / clamp
-    io::println(math::min(3, 7))        // 3
-    io::println(math::max(3.0, 7.0))    // 7.0
-    io::println(math::clamp(15, 0, 10)) // 10
+    io.println(math.min(3, 7))        // 3
+    io.println(math.max(3.0, 7.0))    // 7.0
+    io.println(math.clamp(15, 0, 10)) // 10
 
     // Number theory
-    io::println(math::gcd(48, 36))      // 12
-    io::println(math::lcm(4, 6))        // 12
+    io.println(math.gcd(48, 36))      // 12
+    io.println(math.lcm(4, 6))        // 12
 
     // Special value checks
-    io::println(math::isNaN(math::NAN))         // true
-    io::println(math::isInf(math::INF))         // true
-    io::println(math::isFinite(42.0))           // true
-    io::println(math::hypot(3.0, 4.0))          // 5.0
-    io::println(math::lerp(0.0, 10.0, 0.3))     // 3.0
+    io.println(math.isNaN(math.NAN))         // true
+    io.println(math.isInf(math.INF))         // true
+    io.println(math.isFinite(42.0))           // true
+    io.println(math.hypot(3.0, 4.0))          // 5.0
+    io.println(math.lerp(0.0, 10.0, 0.3))     // 3.0
 }
 
-// ── std::mem — full API ───────────────────────────────────────────────────────
+// ── std.mem — full API ───────────────────────────────────────────────────────
 
 fn memDemo() {
     // Owned heap
-    var h: ^int = mem::new(42)
-    io::println(*h)              // 42
+    var h: ^int = mem.new(42)
+    io.println(*h)              // 42
     *h = 99
-    io::println(*h)              // 99
+    io.println(*h)              // 99
     // h freed at scope exit
 
     // Shared heap (ARC)
-    var s: ~str = mem::share("shared text")
+    var s: ~str = mem.share("shared text")
     var s2 := s.clone()          // refcount = 2
-    io::println(*s == *s2)       // true
+    io.println(*s == *s2)       // true
 
     // Convert owned to shared
-    var o: ^str = mem::new("to be shared")
-    var shared: ~str = mem::intoShared(move o)   // o is now invalid
+    var o: ^str = mem.new("to be shared")
+    var shared: ~str = mem.intoShared(move o)   // o is now invalid
 
     // Raw allocation (unsafe)
     unsafe {
-        let raw: *byte = mem::alloc(256)
-        mem::zero(raw, 256)
+        let raw: *byte = mem.alloc(256)
+        mem.zero(raw, 256)
         raw[0] = 0xFF
-        io::println(raw[0])     // 255
-        mem::free(raw)
+        io.println(raw[0])     // 255
+        mem.free(raw)
     }
 
     // Arena: fast scoped allocation
     {
-        let arena := mem::Arena(4096)
+        let arena := mem.Arena(4096)
         unsafe {
             let a: *int64 = arena.alloc<int64>()
             let b: *float64 = arena.alloc<float64>()
             *a = 123
             *b = 4.56
-            io::println(f"arena values: {*a} {*b}")
+            io.println(f"arena values: {*a} {*b}")
         }
         // arena freed here — one O(1) deallocation for everything inside
     }
 
-    // mem::asBytes — view struct as raw bytes
+    // mem.asBytes — view struct as raw bytes
     struct Header { magic: uint32, version: uint16, flags: uint16 }
     let hdr := Header { magic: 0xDEADBEEF, version: 1, flags: 0 }
-    let bytes := mem::asBytes(hdr)  // []byte view, 8 bytes
-    io::println(f"header bytes: {bytes.len()}")
+    let bytes := mem.asBytes(hdr)  // []byte view, 8 bytes
+    io.println(f"header bytes: {bytes.len()}")
 }
 
-// ── std::time — full API ──────────────────────────────────────────────────────
+// ── std.time — full API ──────────────────────────────────────────────────────
 
 fn timeDemo() {
     // Instant — monotonic clock
-    let start := time::now()
-    thread::sleep(10ms)
+    let start := time.now()
+    thread.sleep(10ms)
     let elapsed := start.elapsed()
-    io::println(f"elapsed: {elapsed.totalMs()}ms")
+    io.println(f"elapsed: {elapsed.totalMs()}ms")
 
     // Instant arithmetic
     let future := start + 5s
     let diff    := future - start
-    io::println(f"diff: {diff.totalSecs():.1f}s")
+    io.println(f"diff: {diff.totalSecs():.1f}s")
 
     // Duration construction
-    let d1 := time::Duration.fromMs(1500)
+    let d1 := time.Duration.fromMs(1500)
     let d2 := 2s                        // duration literal
     let d3 := d1 + d2                   // 3500ms
     let d4 := d3 * 2.0                  // 7000ms
-    io::println(f"d4 = {d4.totalMs()}ms")
+    io.println(f"d4 = {d4.totalMs()}ms")
 
     // Format / parse
-    let formatted := time::format(start, "%Y-%m-%d %H:%M:%S")
-    io::println(formatted)
+    let formatted := time.format(start, "%Y-%m-%d %H:%M:%S")
+    io.println(formatted)
 
-    match time::parse("2024-01-15 09:30:00", "%Y-%m-%d %H:%M:%S") {
-        Ok(t)  => io::println(f"parsed: {time::format(t, \"%Y\")}")
-        Err(e) => io::println(f"parse error: {e}")
+    match time.parse("2024-01-15 09:30:00", "%Y-%m-%d %H:%M:%S") {
+        Ok(t)  => io.println(f"parsed: {time.format(t, \"%Y\")}")
+        Err(e) => io.println(f"parse error: {e}")
     }
 }
 
-// ── std::process — full API ───────────────────────────────────────────────────
+// ── std.process — full API ───────────────────────────────────────────────────
 
 fn processDemo() {
     // Command-line arguments
-    let args := process::args()
-    io::println(f"program: {args[0]}")
-    for i, arg in args { io::println(f"arg[{i}] = {arg}") }
+    let args := process.args()
+    io.println(f"program: {args[0]}")
+    for i, arg in args { io.println(f"arg[{i}] = {arg}") }
 
     // Environment variables
-    let home := process::env("HOME") ?? "/tmp"
-    io::println(f"HOME = {home}")
-    process::setEnv("MY_VAR", "hello")
-    io::println(process::env("MY_VAR") ?? "not set")
+    let home := process.env("HOME") ?? "/tmp"
+    io.println(f"HOME = {home}")
+    process.setEnv("MY_VAR", "hello")
+    io.println(process.env("MY_VAR") ?? "not set")
 
     // Run child process
-    match process::exec("ls", ["-la", "/tmp"]) {
-        Ok(status) => io::println(f"exit code: {status.code}")
-        Err(e)     => io::println(f"exec failed: {e}")
+    match process.exec("ls", ["-la", "/tmp"]) {
+        Ok(status) => io.println(f"exit code: {status.code}")
+        Err(e)     => io.println(f"exec failed: {e}")
     }
 
-    // process::exit terminates immediately — deinit() does NOT run
-    // process::exit(0)
+    // process.exit terminates immediately — deinit() does NOT run
+    // process.exit(0)
 }
 
-// ── std::json — full API ──────────────────────────────────────────────────────
+// ── std.json — full API ──────────────────────────────────────────────────────
 
 struct Person { name: str, age: int, email: str? }
 
 fn jsonDemo() {
     // marshal: struct → JSON string
     let p := Person { name: "Alice", age: 30, email: "alice@example.com" }
-    match json::marshal(p) {
-        Ok(s)  => io::println(s)
-        Err(e) => io::println(f"marshal error: {e}")
+    match json.marshal(p) {
+        Ok(s)  => io.println(s)
+        Err(e) => io.println(f"marshal error: {e}")
     }
 
     // unmarshal: JSON string → struct
     let raw := "{\"name\":\"Bob\",\"age\":25,\"email\":null}"
-    match json::unmarshal<Person>(raw) {
-        Ok(person) => io::println(f"name={person.name} age={person.age}")
-        Err(e)     => io::println(f"unmarshal error: {e}")
+    match json.unmarshal<Person>(raw) {
+        Ok(person) => io.println(f"name={person.name} age={person.age}")
+        Err(e)     => io.println(f"unmarshal error: {e}")
     }
 
     // parse: JSON → JsonValue (dynamic)
-    match json::parse(raw) {
+    match json.parse(raw) {
         Ok(v) => match v {
-            json::JsonValue.Object(obj) => {
+            json.JsonValue.Object(obj) => {
                 let name := obj["name"]
                 match name {
-                    json::JsonValue.Str(s) => io::println(f"name = {s}")
-                    _                      => io::println("unexpected type")
+                    json.JsonValue.Str(s) => io.println(f"name = {s}")
+                    _                      => io.println("unexpected type")
                 }
             }
-            _ => io::println("expected object")
+            _ => io.println("expected object")
         }
-        Err(e) => io::println(f"parse error: {e}")
+        Err(e) => io.println(f"parse error: {e}")
     }
 
     // stringify: JsonValue → string
-    let arr := json::JsonValue.Array([
-        json::JsonValue.Int(1),
-        json::JsonValue.Str("hello"),
-        json::JsonValue.Bool(true),
+    let arr := json.JsonValue.Array([
+        json.JsonValue.Int(1),
+        json.JsonValue.Str("hello"),
+        json.JsonValue.Bool(true),
     ])
-    io::println(json::stringify(arr, pretty: false))    // [1,"hello",true]
-    io::println(json::stringify(arr, pretty: true))     // formatted
+    io.println(json.stringify(arr, pretty: false))    // [1,"hello",true]
+    io.println(json.stringify(arr, pretty: true))     // formatted
 }
 
-// ── std::collections — full API ───────────────────────────────────────────────
+// ── std.collections — full API ───────────────────────────────────────────────
 
 fn collectionsFullDemo() {
     // Queue (FIFO)
-    var q: collections::Queue<int> = collections::Queue()
+    var q: collections.Queue<int> = collections.Queue()
     q.push(1); q.push(2); q.push(3)
-    io::println(q.peek() ?? -1)     // 1 (front, not removed)
-    io::println(q.pop()  ?? -1)     // 1 (removed)
-    io::println(q.len())            // 2
+    io.println(q.peek() ?? -1)     // 1 (front, not removed)
+    io.println(q.pop()  ?? -1)     // 1 (removed)
+    io.println(q.len())            // 2
 
     // Stack (LIFO)
-    var s: collections::Stack<str> = collections::Stack()
+    var s: collections.Stack<str> = collections.Stack()
     s.push("a"); s.push("b"); s.push("c")
-    io::println(s.pop() ?? "")      // "c"
-    io::println(s.peek() ?? "")     // "b"
+    io.println(s.pop() ?? "")      // "c"
+    io.println(s.peek() ?? "")     // "b"
 
     // Deque (double-ended)
-    var d: collections::Deque<int> = collections::Deque()
+    var d: collections.Deque<int> = collections.Deque()
     d.pushFront(1); d.pushBack(2); d.pushFront(0)
-    io::println(d.popFront() ?? -1)   // 0
-    io::println(d.popBack()  ?? -1)   // 2
+    io.println(d.popFront() ?? -1)   // 0
+    io.println(d.popBack()  ?? -1)   // 2
 
     // PriorityQueue (min-heap)
-    var pq: collections::PriorityQueue<int> = collections::PriorityQueue()
+    var pq: collections.PriorityQueue<int> = collections.PriorityQueue()
     pq.push(5); pq.push(1); pq.push(3); pq.push(2)
-    io::println(pq.pop() ?? -1)    // 1 (smallest)
-    io::println(pq.pop() ?? -1)    // 2
+    io.println(pq.pop() ?? -1)    // 1 (smallest)
+    io.println(pq.pop() ?? -1)    // 2
 
     // Max-heap via custom comparator
-    var pqMax: collections::PriorityQueue<int> = collections::PriorityQueue(|a, b| -> b - a)
+    var pqMax: collections.PriorityQueue<int> = collections.PriorityQueue(|a, b| -> b - a)
     pqMax.push(5); pqMax.push(1); pqMax.push(3)
-    io::println(pqMax.pop() ?? -1)  // 5 (largest)
+    io.println(pqMax.pop() ?? -1)  // 5 (largest)
 
     // OrderedMap (insertion-order iteration — COL3)
-    var om: collections::OrderedMap<str, int> = collections::OrderedMap()
+    var om: collections.OrderedMap<str, int> = collections.OrderedMap()
     om.set("banana", 2); om.set("apple", 1); om.set("cherry", 3)
     for k, v in om {
-        io::println(f"{k}: {v}")    // banana, apple, cherry (insertion order)
+        io.println(f"{k}: {v}")    // banana, apple, cherry (insertion order)
     }
-    io::println(om.get("apple") ?? 0)   // 1
+    io.println(om.get("apple") ?? 0)   // 1
 
     // SortedSet (ascending-order iteration — COL4)
-    var ss: collections::SortedSet<int> = collections::SortedSet()
+    var ss: collections.SortedSet<int> = collections.SortedSet()
     ss.add(5); ss.add(1); ss.add(3); ss.add(2); ss.add(4)
     for v in ss {
-        io::print(f"{v} ")          // 1 2 3 4 5 (ascending)
+        io.print(f"{v} ")          // 1 2 3 4 5 (ascending)
     }
-    io::println(f"min={ss.min() ?? 0} max={ss.max() ?? 0}")
+    io.println(f"min={ss.min() ?? 0} max={ss.max() ?? 0}")
 }
 
-// ── std::crypto — full API ────────────────────────────────────────────────────
+// ── std.crypto — full API ────────────────────────────────────────────────────
 
 import std::crypto
 
@@ -4603,37 +5461,37 @@ fn cryptoDemo() {
     let data := "hello world".bytes()
 
     // Hashing
-    let sha256hash := crypto::sha256(data)
-    let sha512hash := crypto::sha512(data)
-    let blake3hash := crypto::blake3(data)
-    io::println(f"sha256: {sha256hash.len()} bytes")  // 32
-    io::println(f"sha512: {sha512hash.len()} bytes")  // 64
-    io::println(f"blake3: {blake3hash.len()} bytes")  // 32
+    let sha256hash := crypto.sha256(data)
+    let sha512hash := crypto.sha512(data)
+    let blake3hash := crypto.blake3(data)
+    io.println(f"sha256: {sha256hash.len()} bytes")  // 32
+    io.println(f"sha512: {sha512hash.len()} bytes")  // 64
+    io.println(f"blake3: {blake3hash.len()} bytes")  // 32
 
     // HMAC
     let key  := "secret-key".bytes()
-    let hmac := crypto::hmacSha256(key, data)
-    io::println(f"hmac: {hmac.len()} bytes")           // 32
+    let hmac := crypto.hmacSha256(key, data)
+    io.println(f"hmac: {hmac.len()} bytes")           // 32
 
     // Secure random bytes
-    let rng := crypto::randomBytes(32)
-    io::println(f"random: {rng.len()} bytes")
+    let rng := crypto.randomBytes(32)
+    io.println(f"random: {rng.len()} bytes")
 
     // Constant-time comparison (side-channel safe)
-    let match_ := crypto::constantTimeEq(sha256hash, sha256hash)
-    io::println(f"match: {match_}")   // true
+    let match_ := crypto.constantTimeEq(sha256hash, sha256hash)
+    io.println(f"match: {match_}")   // true
 
     // AES-256-GCM encryption
-    let aesKey: [32]byte = crypto::randomBytes(32)  // as [32]byte
-    let nonce:  [12]byte = crypto::randomBytes(12)  // as [12]byte
-    let aes := crypto::Aes256Gcm(aesKey)
+    let aesKey: [32]byte = crypto.randomBytes(32)  // as [32]byte
+    let nonce:  [12]byte = crypto.randomBytes(12)  // as [12]byte
+    let aes := crypto.Aes256Gcm(aesKey)
 
     let plaintext  := "secret message".bytes()
     let ciphertext := aes.encrypt(nonce, plaintext)
-    io::println(f"encrypted: {ciphertext.len()} bytes")
+    io.println(f"encrypted: {ciphertext.len()} bytes")
 
     match aes.decrypt(nonce, ciphertext) {
-        Ok(decrypted) => io::println(str(decrypted) ?? "invalid utf8")
-        Err(e)        => io::println(f"decrypt failed: {e}")
+        Ok(decrypted) => io.println(str(decrypted) ?? "invalid utf8")
+        Err(e)        => io.println(f"decrypt failed: {e}")
     }
 }

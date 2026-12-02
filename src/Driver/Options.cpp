@@ -1,152 +1,449 @@
-// src/Driver/Options.cpp — Parse argv into DriverOptions
+
+// src/Driver/Options.cpp
+// VEX Compiler — Command-line option parser
+
 #include "vex/Driver/Options.h"
-#include <cstring>
+
 #include <cstdio>
+#include <string>
+#include <string_view>
 
 namespace vex {
+namespace {
 
-static void printHelp() {
-    fputs(
-        "VEX Compiler v1.0.0  (Language 4.0 · LLVM 18)\n\n"
+void printHelp(const char* program) {
+    std::fprintf(stdout,
+        "VEX Compiler v1.0.0 (Language 4.0 | LLVM 18)\n\n"
         "Usage:\n"
-        "  vexc <inputs>           Compile and link\n"
-        "  vexc -c <inputs>        Compile to object files only\n"
-        "  vexc --check <input>    Semantic check only\n"
-        "  vexc --version          Show version\n"
-        "  vexc --help             Show this help\n\n"
-        "Output options:\n"
-        "  -o <file>               Output file\n"
-        "  --emit-llvm             Emit LLVM IR (.ll)\n"
-        "  --emit-bc               Emit LLVM bitcode (.bc)\n"
-        "  -S                      Emit assembly (.s)\n"
-        "  -c                      Emit object file (.o), no link\n"
-        "  --emit-vexir            Emit VEX IR (text)\n"
-        "  -shared                 Build shared library\n"
-        "  -static                 Link statically\n\n"
-        "Optimisation:\n"
-        "  -O0  -O1  -O2  -O3     Optimisation level (default -O0)\n"
-        "  -Os                     Optimise for size\n"
-        "  --lto                   Link-time optimisation\n\n"
+        "  %s [options] <input.vex> ...\n\n"
+
+        "General options:\n"
+        "  -h, --help             Display this help\n"
+        "  --version              Display compiler version\n"
+        "  --verbose              Verbose compiler output\n\n"
+
+        "Compilation:\n"
+        "  -c                     Compile to object files only\n"
+        "  --check                Semantic analysis only\n"
+        "  --dump-ast             Print AST\n"
+        "  --dump-ir              Print VEX IR and LLVM IR\n"
+        "  --verify-ir            Verify generated LLVM IR\n\n"
+
+        "Output:\n"
+        "  -o <file>              Specify output file\n"
+        "  --emit-vexir           Emit VEX IR\n"
+        "  --emit-llvm            Emit LLVM IR\n"
+        "  --emit-bc              Emit LLVM bitcode\n"
+        "  -S                     Emit assembly\n"
+        "  -shared                Build shared library\n\n"
+
+        "Optimization:\n"
+        "  -O0                    No optimization\n"
+        "  -O1                    Basic optimization\n"
+        "  -O2                    Standard optimization\n"
+        "  -O3                    Aggressive optimization\n"
+        "  -Os                    Optimize for size\n"
+        "  -Oz                    Aggressive size optimization\n"
+        "  --lto                  Enable link-time optimization\n"
+        "  --polly                Enable LLVM Polly\n\n"
+
         "Debugging:\n"
-        "  -g                      Emit debug information\n"
-        "  --dump-ast              Print AST\n"
-        "  --dump-ir               Print VEX IR and LLVM IR\n"
-        "  --verify-ir             Verify LLVM IR\n\n"
+        "  -g                     Generate debug information\n\n"
+
         "Target:\n"
-        "  --target <triple>       Set target triple\n\n"
+        "  --target <triple>      Specify target triple\n\n"
+
+        "Include and library paths:\n"
+        "  -I <dir>               Add include directory\n"
+        "  -L <dir>               Add library search directory\n"
+        "  -l <name>              Link library\n\n"
+
         "Warnings:\n"
-        "  -Werror                 Treat warnings as errors\n"
-        "  -w                      Suppress all warnings\n\n"
-        "Paths:\n"
-        "  -I <dir>                Add include directory\n"
-        "  -L <dir>                Add library search path\n"
-        "  -l <name>               Link library\n\n"
+        "  -Werror                Treat warnings as errors\n"
+        "  -w                     Suppress warnings\n"
+        "  --no-color             Disable colored diagnostics\n\n"
+
+        "Diagnostics:\n"
+        "  --show-timings         Display compilation timings\n\n"
+
         "Sanitizers:\n"
-        "  --sanitize=address      AddressSanitizer\n"
-        "  --sanitize=undefined    UBSan\n"
-        "  --sanitize=thread       ThreadSanitizer\n",
-        stdout);
+        "  --sanitize=address     AddressSanitizer\n"
+        "  --sanitize=undefined   UndefinedBehaviorSanitizer\n"
+        "  --sanitize=thread      ThreadSanitizer\n"
+        "  --sanitize=memory      MemorySanitizer\n\n"
+
+        "Examples:\n"
+        "  %s hello.vex\n"
+        "  %s hello.vex -o hello\n"
+        "  %s -c hello.vex\n"
+        "  %s --emit-llvm hello.vex\n"
+        "  %s --check hello.vex\n"
+        "  %s -O2 -g hello.vex -o hello\n"
+        "  %s -Iinclude -Llib -lmylib hello.vex\n",
+        program, program, program, program, program,
+        program, program, program);
 }
 
-static void printVersion() {
-    fputs("vexc 1.0.0 (VEX language 4.0, LLVM 18)\n", stdout);
+void printVersion() {
+    std::fprintf(stdout,
+        "vexc 1.0.0\n"
+        "VEX Language 4.0\n"
+        "LLVM Backend 18\n");
 }
 
-DriverOptions parseOptions(int argc, const char* const* argv,
-                            bool& shouldExit, int& exitCode) {
+bool getValue(
+    int& index,
+    int argc,
+    const char* const* argv,
+    std::string_view option,
+    std::string_view& value,
+    int& exitCode
+) {
+    if (index + 1 >= argc || argv[index + 1][0] == '\0') {
+        std::fprintf(stderr,
+            "vexc: error: option '%.*s' requires an argument\n",
+            static_cast<int>(option.size()), option.data());
+
+        exitCode = 1;
+        return false;
+    }
+
+    value = argv[++index];
+    return true;
+}
+
+} // anonymous namespace
+
+
+DriverOptions parseOptions(
+    int argc,
+    const char* const* argv,
+    bool& shouldExit,
+    int& exitCode
+) {
     DriverOptions opts;
-    shouldExit = false;
-    exitCode   = 0;
 
-    auto arg_sv = [&](int i) -> std::string_view {
-        return (i < argc) ? std::string_view(argv[i]) : std::string_view{};
-    };
+    shouldExit = false;
+    exitCode = 0;
+
+    bool positionalOnly = false;
 
     for (int i = 1; i < argc; ++i) {
-        std::string_view arg = argv[i];
+        std::string_view arg(argv[i]);
+
+        if (positionalOnly) {
+            opts.inputFiles.emplace_back(arg);
+            continue;
+        }
+
+        if (arg == "--") {
+            positionalOnly = true;
+            continue;
+        }
+
+        // ---------------------------------------------------------
+        // General
+        // ---------------------------------------------------------
 
         if (arg == "--help" || arg == "-h") {
-            printHelp(); shouldExit = true; return opts;
+            printHelp(argv[0]);
+            shouldExit = true;
+            return opts;
         }
+
         if (arg == "--version") {
-            printVersion(); shouldExit = true; return opts;
+            printVersion();
+            shouldExit = true;
+            return opts;
         }
 
+        if (arg == "--verbose") {
+            opts.verbose = true;
+            continue;
+        }
+
+        // ---------------------------------------------------------
         // Output
+        // ---------------------------------------------------------
+
         if (arg == "-o") {
-            if (++i >= argc) { fputs("error: -o requires a file\n", stderr); exitCode=1; shouldExit=true; return opts; }
-            opts.outputFile = argv[i]; continue;
+            std::string_view value;
+
+            if (!getValue(i, argc, argv, arg, value, exitCode)) {
+                shouldExit = true;
+                return opts;
+            }
+
+            opts.outputFile = std::string(value);
+            continue;
         }
-        if (arg.substr(0, 2) == "-o") { opts.outputFile = arg.substr(2); continue; }
 
-        // Optimisation
-        if (arg == "-O0") { opts.optLevel = 0; continue; }
-        if (arg == "-O1") { opts.optLevel = 1; continue; }
-        if (arg == "-O2") { opts.optLevel = 2; continue; }
-        if (arg == "-O3") { opts.optLevel = 3; continue; }
-        if (arg == "-Os" || arg == "-Oz") { opts.optLevel = 2; continue; }
+        if (arg.starts_with("-o") && arg.size() > 2) {
+            opts.outputFile = std::string(arg.substr(2));
+            continue;
+        }
 
-        // Debug info
-        if (arg == "-g") { opts.emitDebugInfo = true; continue; }
+        // ---------------------------------------------------------
+        // Optimization
+        // ---------------------------------------------------------
 
+        if (arg == "-O0") {
+            opts.optLevel = 0;
+            continue;
+        }
+
+        if (arg == "-O1") {
+            opts.optLevel = 1;
+            continue;
+        }
+
+        if (arg == "-O2") {
+            opts.optLevel = 2;
+            continue;
+        }
+
+        if (arg == "-O3") {
+            opts.optLevel = 3;
+            continue;
+        }
+
+        if (arg == "-Os") {
+            opts.optLevel = 2;
+            continue;
+        }
+
+        if (arg == "-Oz") {
+            opts.optLevel = 2;
+            continue;
+        }
+
+        // ---------------------------------------------------------
+        // Debug
+        // ---------------------------------------------------------
+
+        if (arg == "-g") {
+            opts.emitDebugInfo = true;
+            continue;
+        }
+
+        // ---------------------------------------------------------
         // Target
-        if (arg == "--target") {
-            if (++i >= argc) { fputs("error: --target requires a triple\n", stderr); exitCode=1; shouldExit=true; return opts; }
-            opts.target = argv[i]; continue;
+        // ---------------------------------------------------------
+
+        if (arg == "--target" || arg.starts_with("--target=")) {
+            std::string_view value;
+
+            if (arg == "--target") {
+                if (!getValue(i, argc, argv, arg, value, exitCode)) {
+                    shouldExit = true;
+                    return opts;
+                }
+            } else {
+                value = arg.substr(9);
+
+                if (value.empty()) {
+                    std::fprintf(stderr,
+                        "vexc: error: --target requires a target triple\n");
+                    exitCode = 1;
+                    shouldExit = true;
+                    return opts;
+                }
+            }
+
+            opts.target = std::string(value);
+            continue;
         }
 
-        // Emit mode → OutputKind
-        if (arg == "--emit-llvm")  { opts.outputKind = OutputKind::LLVMIR;    continue; }
-        if (arg == "--emit-bc")    { opts.outputKind = OutputKind::LLVMBC;    continue; }
-        if (arg == "-S")           { opts.outputKind = OutputKind::Assembly;  continue; }
-        if (arg == "--emit-vexir") { opts.outputKind = OutputKind::VexIR;     continue; }
+        // ---------------------------------------------------------
+        // Output modes
+        // ---------------------------------------------------------
 
-        // Compile only
+        if (arg == "--emit-llvm") {
+            opts.outputKind = OutputKind::LLVMIR;
+            continue;
+        }
+
+        if (arg == "--emit-bc") {
+            opts.outputKind = OutputKind::LLVMBC;
+            continue;
+        }
+
+        if (arg == "--emit-vexir") {
+            opts.outputKind = OutputKind::VexIR;
+            continue;
+        }
+
+        if (arg == "-S") {
+            opts.outputKind = OutputKind::Assembly;
+            continue;
+        }
+
         if (arg == "-c") {
             opts.outputKind = OutputKind::ObjectFile;
             continue;
         }
 
-        // Check only
-        if (arg == "--check") { opts.stopAfter = PipelineStage::Sema; continue; }
+        // ---------------------------------------------------------
+        // Pipeline
+        // ---------------------------------------------------------
 
-        // Dump
-        if (arg == "--dump-ast") { opts.dumpAST = true; continue; }
-        if (arg == "--dump-ir")  { opts.dumpIR  = true; continue; }
-        if (arg == "--verify-ir"){ opts.verifyIR = true; continue; }
-
-        // Linking
-        if (arg == "-shared")    { opts.outputKind = OutputKind::SharedLibrary; continue; }
-        if (arg == "--lto")      { opts.enableLTO  = true; continue; }
-        if (arg == "--polly")    { opts.enablePolly = true; continue; }
-
-        // Paths
-        if (arg.substr(0, 2) == "-I") { opts.includePaths.emplace_back(arg.substr(2)); continue; }
-        if (arg.substr(0, 2) == "-L") { opts.libraryPaths.emplace_back(arg.substr(2)); continue; }
-        if (arg.substr(0, 2) == "-l") { opts.libraries.emplace_back(arg.substr(2));    continue; }
-
-        // Misc
-        if (arg == "--verbose")            { opts.verbose = true; continue; }
-        if (arg == "-Werror")              { continue; } // warningsAsErrors not in DriverOptions
-        if (arg == "-w")                   { opts.quietDiags = true; continue; }
-        if (arg == "--no-color")           { opts.colorDiags = false; continue; }
-        if (arg == "--show-timings")       { opts.showTimings = true; continue; }
-        if (arg.substr(0, 11) == "--sanitize=") {
-            auto s = arg.substr(11);
-            if (s == "address")   opts.asan = true;
-            if (s == "undefined") opts.ubsan = true;
-            if (s == "thread")    opts.tsan = true;
-            if (s == "memory")    opts.msan = true;
+        if (arg == "--check") {
+            opts.stopAfter = PipelineStage::Sema;
             continue;
         }
 
-        // Input files
-        if (!arg.empty() && arg[0] != '-') {
-            opts.inputFiles.emplace_back(arg); continue;
+        // ---------------------------------------------------------
+        // Diagnostics
+        // ---------------------------------------------------------
+
+        if (arg == "--dump-ast") {
+            opts.dumpAST = true;
+            continue;
         }
 
-        fprintf(stderr, "error: unknown option '%.*s'\n", (int)arg.size(), arg.data());
-        exitCode = 1; shouldExit = true; return opts;
+        if (arg == "--dump-ir") {
+            opts.dumpIR = true;
+            continue;
+        }
+
+        if (arg == "--verify-ir") {
+            opts.verifyIR = true;
+            continue;
+        }
+
+        if (arg == "--no-color") {
+            opts.colorDiags = false;
+            continue;
+        }
+
+        if (arg == "--show-timings") {
+            opts.showTimings = true;
+            continue;
+        }
+
+        if (arg == "-w") {
+            opts.quietDiags = true;
+            continue;
+        }
+
+        if (arg == "-Werror") {
+            opts.warningsAsErrors = true;
+            continue;
+        }
+
+        // ---------------------------------------------------------
+        // Linking
+        // ---------------------------------------------------------
+
+        if (arg == "-shared") {
+            opts.outputKind = OutputKind::SharedLibrary;
+            continue;
+        }
+
+        if (arg == "-static") {
+            opts.staticLink = true;
+            continue;
+        }
+
+        if (arg == "--lto") {
+            opts.enableLTO = true;
+            continue;
+        }
+
+        if (arg == "--polly") {
+            opts.enablePolly = true;
+            continue;
+        }
+
+        // ---------------------------------------------------------
+        // Include and library paths
+        // Supports both -Ipath and -I path
+        // ---------------------------------------------------------
+
+        if (arg == "-I" || arg == "-L" || arg == "-l") {
+            std::string_view value;
+
+            if (!getValue(i, argc, argv, arg, value, exitCode)) {
+                shouldExit = true;
+                return opts;
+            }
+
+            if (arg == "-I")
+                opts.includePaths.emplace_back(value);
+            else if (arg == "-L")
+                opts.libraryPaths.emplace_back(value);
+            else
+                opts.libraries.emplace_back(value);
+
+            continue;
+        }
+
+        if (arg.starts_with("-I") && arg.size() > 2) {
+            opts.includePaths.emplace_back(arg.substr(2));
+            continue;
+        }
+
+        if (arg.starts_with("-L") && arg.size() > 2) {
+            opts.libraryPaths.emplace_back(arg.substr(2));
+            continue;
+        }
+
+        if (arg.starts_with("-l") && arg.size() > 2) {
+            opts.libraries.emplace_back(arg.substr(2));
+            continue;
+        }
+
+        // ---------------------------------------------------------
+        // Sanitizers
+        // ---------------------------------------------------------
+
+        constexpr std::string_view sanitizerPrefix = "--sanitize=";
+
+        if (arg.starts_with(sanitizerPrefix)) {
+            auto sanitizer = arg.substr(sanitizerPrefix.size());
+
+            if (sanitizer == "address")
+                opts.asan = true;
+            else if (sanitizer == "undefined")
+                opts.ubsan = true;
+            else if (sanitizer == "thread")
+                opts.tsan = true;
+            else if (sanitizer == "memory")
+                opts.msan = true;
+            else {
+                std::fprintf(stderr,
+                    "vexc: error: unknown sanitizer '%.*s'\n",
+                    static_cast<int>(sanitizer.size()),
+                    sanitizer.data());
+
+                exitCode = 1;
+                shouldExit = true;
+                return opts;
+            }
+
+            continue;
+        }
+
+        // ---------------------------------------------------------
+        // Input files
+        // ---------------------------------------------------------
+
+        if (!arg.empty() && arg.front() != '-') {
+            opts.inputFiles.emplace_back(arg);
+            continue;
+        }
+
+        // ---------------------------------------------------------
+        // Unknown option
+        // ---------------------------------------------------------
+
+        std::fprintf(stderr,
+            "vexc: error: unknown option '%.*s'\n",
+            static_cast<int>(arg.size()), arg.data());
+
+        exitCode = 1;
+        shouldExit = true;
+        return opts;
     }
 
     return opts;

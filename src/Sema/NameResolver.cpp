@@ -7,16 +7,24 @@
 
 namespace vex {
 
+static Symbol* defineVisible(SemaContext& ctx, SymbolKind kind,
+                             std::string_view name, DeclNode* decl,
+                             SourceLocation loc, Visibility vis = Visibility::Pub) {
+    Symbol* sym = ctx.symbols().define(kind, name, decl, loc);
+    if (sym) sym->setVisibility(vis);
+    return sym;
+}
+
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
 void NameResolver::defineBuiltinType(std::string_view name) {
-    ctx_.symbols().define(SymbolKind::Builtin, name, nullptr, {});
+    defineVisible(ctx_, SymbolKind::Builtin, name, nullptr, {});
 }
 
 void NameResolver::defineBuiltins() {
     // Built-in constructors
     for (auto n : {"Ok", "Err", "Some", "None", "true", "false"})
-        ctx_.symbols().define(SymbolKind::Builtin, n, nullptr, {});
+        defineVisible(ctx_, SymbolKind::Builtin, n, nullptr, {});
     for (auto n : {"i8","i16","i32","i64","i128","u8","u16","u32","u64","u128",
                    "f32","f64","bool","str","char","void","never",
                    "uint","int","usize","isize","byte","rune","any","string"})
@@ -59,7 +67,7 @@ void NameResolver::visitImportDecl(ImportDecl*) { /* module system resolves */ }
 
 void NameResolver::visitFnDecl(FnDecl* n) {
     if (collectingPhase_) {
-        ctx_.symbols().define(SymbolKind::Function, n->name, n, n->location());
+        defineVisible(ctx_, SymbolKind::Function, n->name, n, n->location(), n->vis);
         return;
     }
     ctx_.symbols().pushScope(Scope::Kind::Function);
@@ -71,7 +79,7 @@ void NameResolver::visitFnDecl(FnDecl* n) {
 
 void NameResolver::visitStructDecl(StructDecl* n) {
     if (collectingPhase_) {
-        ctx_.symbols().define(SymbolKind::Struct, n->name, n, n->location());
+        defineVisible(ctx_, SymbolKind::Struct, n->name, n, n->location(), n->vis);
         return;
     }
     ctx_.symbols().pushScope(Scope::Kind::Struct);
@@ -81,7 +89,7 @@ void NameResolver::visitStructDecl(StructDecl* n) {
 
 void NameResolver::visitClassDecl(ClassDecl* n) {
     if (collectingPhase_) {
-        ctx_.symbols().define(SymbolKind::Class, n->name, n, n->location());
+        defineVisible(ctx_, SymbolKind::Class, n->name, n, n->location(), n->vis);
         return;
     }
     ctx_.symbols().pushScope(Scope::Kind::Struct);
@@ -91,20 +99,20 @@ void NameResolver::visitClassDecl(ClassDecl* n) {
 
 void NameResolver::visitEnumDecl(EnumDecl* n) {
     if (collectingPhase_) {
-        ctx_.symbols().define(SymbolKind::Enum, n->name, n, n->location());
+        defineVisible(ctx_, SymbolKind::Enum, n->name, n, n->location(), n->vis);
         for (auto* v : n->variants)
-            ctx_.symbols().define(SymbolKind::EnumVariant, v->name, v, v->location());
+            defineVisible(ctx_, SymbolKind::EnumVariant, v->name, v, v->location(), Visibility::Pub);
     }
 }
 
 void NameResolver::visitTraitDecl(TraitDecl* n) {
     if (collectingPhase_)
-        ctx_.symbols().define(SymbolKind::Trait, n->name, n, n->location());
+        defineVisible(ctx_, SymbolKind::Trait, n->name, n, n->location(), n->vis);
 }
 
 void NameResolver::visitInterfaceDecl(InterfaceDecl* n) {
     if (collectingPhase_)
-        ctx_.symbols().define(SymbolKind::Interface, n->name, n, n->location());
+        defineVisible(ctx_, SymbolKind::Interface, n->name, n, n->location(), n->vis);
 }
 
 void NameResolver::visitImplDecl(ImplDecl* n) {
@@ -117,12 +125,12 @@ void NameResolver::visitImplDecl(ImplDecl* n) {
 
 void NameResolver::visitVarDecl(VarDecl* n) {
     if (collectingPhase_)
-        ctx_.symbols().define(SymbolKind::Variable, n->name, n, n->location());
+        defineVisible(ctx_, SymbolKind::Variable, n->name, n, n->location(), n->vis);
 }
 
 void NameResolver::visitConstDecl(ConstDecl* n) {
     if (collectingPhase_)
-        ctx_.symbols().define(SymbolKind::Constant, n->name, n, n->location());
+        defineVisible(ctx_, SymbolKind::Constant, n->name, n, n->location(), n->vis);
     else if (n->value)
         visit(static_cast<ExprNode*>(n->value));
 }
@@ -142,7 +150,7 @@ void NameResolver::visitVarDeclStmt(VarDeclStmt* n) {
     for (auto& b : n->bindings) {
         if (b.initializer) visit(static_cast<ExprNode*>(b.initializer));
         if (!b.isDiscard)
-            ctx_.symbols().define(SymbolKind::Variable, b.name, nullptr, b.loc);
+            defineVisible(ctx_, SymbolKind::Variable, b.name, nullptr, b.loc, Visibility::Priv);
     }
 }
 

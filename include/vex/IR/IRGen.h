@@ -42,11 +42,17 @@ private:
     void lowerVarDeclStmt(VarDeclStmt* stmt);
     void lowerIfStmt(IfStmt* stmt);
     void lowerWhileStmt(WhileStmt* stmt);
+    void lowerDoWhileStmt(DoWhileStmt* stmt);
     void lowerForStmt(ForStmt* stmt);
+    void lowerForCStmt(ForCStmt* stmt);
     void lowerLoopStmt(LoopStmt* stmt);
     void lowerReturnStmt(ReturnStmt* stmt);
     void lowerDeferStmt(DeferStmt* stmt);
     void lowerMatchStmt(MatchStmt* stmt);
+    void lowerUseLetStmt(UseLetStmt* stmt);
+    void lowerTryCatchStmt(TryCatchStmt* stmt);
+    void lowerSelectStmt(SelectStmt* stmt);
+    void lowerLabeledStmt(LabeledStmt* stmt);
 
     // ── Expressions ──────────────────────────────────────────────────────────
     IRValue* lowerExpr(ExprNode* expr);

@@ -134,6 +134,7 @@ public:
     BlockStmt*       body       = nullptr;
     std::string_view label;
     bool             isDestructuring = false; // for (a, b) in expr
+    bool             isAsync         = false; // for await x in async iterator
     PatternNode*     pattern    = nullptr;    // pattern-based for
 };
 

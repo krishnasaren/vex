@@ -13,6 +13,7 @@
 #include "vex/Core/FileManager.h"
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace vex {

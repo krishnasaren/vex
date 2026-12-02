@@ -5,7 +5,7 @@ cmake_minimum_required(VERSION 3.20)
 project(VEX VERSION 1.0.0 LANGUAGES C CXX)
 
 # ── C++ standard ──────────────────────────────────────────────────────────────
-set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
@@ -15,21 +15,81 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 
 # ── Options ───────────────────────────────────────────────────────────────────
-option(VEX_BUILD_TESTS    "Build test suite"       OFF)
-option(VEX_BUILD_TOOLS    "Build auxiliary tools"  OFF)
-option(VEX_BUILD_RUNTIME  "Build VEX C runtime"    ON)
-option(VEX_ENABLE_POLLY   "Enable Polly optimizer" ON)
-option(VEX_BUILD_SHARED   "Build libvexcompiler as shared library" ON)
+option(VEX_BUILD_TESTS       "Build test suite" ON)
+option(VEX_BUILD_TOOLS       "Build auxiliary tools" OFF)
+option(VEX_BUILD_VEXC        "Build the VEX compiler executable" ON)
+option(VEX_BUILD_VEXL        "Build the standalone VEX linker executable" ON)
+option(VEX_BUILD_VEXB        "Build the VEX project builder executable" ON)
+option(VEX_BUILD_VPM        "Build the VEX package manager executable" ON)
+option(VEX_BUILD_CORE        "Build libvexcore" ON)
+option(VEX_BUILD_COMPILER    "Build libvexcompiler" ON)
+option(VEX_BUILD_LINKER      "Build libvexlinker" ON)
+option(VEX_BUILD_BUILDER     "Build libvexbuild" ON)
+option(VEX_BUILD_RUNTIME     "Build VEX C runtime" ON)
+option(VEX_ENABLE_POLLY      "Enable Polly optimizer" ON)
+option(VEX_ENABLE_LTO        "Enable link-time optimization" OFF)
+option(VEX_BUILD_SHARED_LIBS "Build VEX libraries as shared libraries" ON)
+option(VEX_BUILD_STATIC_LIBS "Build VEX libraries as static libraries" OFF)
 option(VEX_WARNINGS_AS_ERRORS "Treat warnings as errors" OFF)
-option(VEX_USE_PREBUILT_LLVM  "Use prebuilt LLVM from llvm-prebuilt/" OFF)
+option(VEX_USE_PREBUILT_LLVM "Use prebuilt LLVM from llvm-prebuilt/" OFF)
+set(VEX_LLVM_ROOT "" CACHE PATH "LLVM installation root containing lib/cmake/llvm")
+set(VEX_COMPILER_RT_BUILTINS "" CACHE FILEPATH "Target-specific Compiler-RT builtins archive")
+set(VEX_TARGET_TRIPLE "" CACHE STRING "Target triple; empty means the host target")
+
+if(NOT VEX_BUILD_SHARED_LIBS AND NOT VEX_BUILD_STATIC_LIBS)
+  message(FATAL_ERROR "Enable at least one of VEX_BUILD_SHARED_LIBS or VEX_BUILD_STATIC_LIBS")
+endif()
+if(VEX_BUILD_SHARED_LIBS AND VEX_BUILD_STATIC_LIBS)
+  message(FATAL_ERROR "Enable exactly one of VEX_BUILD_SHARED_LIBS or VEX_BUILD_STATIC_LIBS")
+endif()
+set(VEX_LIBRARY_TYPE STATIC)
+if(VEX_BUILD_SHARED_LIBS)
+  set(VEX_LIBRARY_TYPE SHARED)
+endif()
 
 # ── LLVM discovery ────────────────────────────────────────────────────────────
-# Priority: 1) explicit LLVM_DIR, 2) prebuilt dir, 3) system LLVM
-if(VEX_USE_PREBUILT_LLVM)
+# Priority: 1) caller-provided LLVM_DIR, 2) VEX_LLVM_ROOT, 3) repository prebuilt dir, 4) system LLVM.
+if(NOT LLVM_DIR AND VEX_LLVM_ROOT)
+  set(LLVM_DIR "${VEX_LLVM_ROOT}/lib/cmake/llvm")
+elseif(NOT LLVM_DIR AND VEX_USE_PREBUILT_LLVM)
   set(_prebuilt "${CMAKE_CURRENT_SOURCE_DIR}/../llvm-prebuilt")
   if(EXISTS "${_prebuilt}/lib/cmake/llvm")
     set(LLVM_DIR "${_prebuilt}/lib/cmake/llvm")
   endif()
+endif()
+
+if(VEX_LLVM_ROOT)
+  if(NOT LLD_DIR AND EXISTS "${VEX_LLVM_ROOT}/lib/cmake/lld")
+    set(LLD_DIR "${VEX_LLVM_ROOT}/lib/cmake/lld")
+  endif()
+  if(NOT Polly_DIR AND EXISTS "${VEX_LLVM_ROOT}/lib/cmake/polly")
+    set(Polly_DIR "${VEX_LLVM_ROOT}/lib/cmake/polly")
+  endif()
+endif()
+
+# Some official LLVM binary archives export optional compression/XML link
+# interfaces even when those third-party libraries were not shipped beside the
+# archive.  Keep discovery self-contained: use the real packages when present,
+# otherwise provide empty imported interfaces.  This is valid when VEX links
+# the monolithic LLVM shared library and avoids making a build depend on a
+# host package manager.
+find_package(ZLIB QUIET)
+if(NOT TARGET ZLIB::ZLIB)
+  add_library(ZLIB::ZLIB INTERFACE IMPORTED)
+endif()
+find_package(LibXml2 QUIET)
+if(NOT TARGET LibXml2::LibXml2)
+  add_library(LibXml2::LibXml2 INTERFACE IMPORTED)
+endif()
+find_package(zstd QUIET)
+if(NOT TARGET zstd::libzstd_shared)
+  add_library(zstd::libzstd_shared INTERFACE IMPORTED)
+endif()
+if(NOT TARGET zstd::libzstd_static)
+  add_library(zstd::libzstd_static INTERFACE IMPORTED)
+endif()
+if(NOT TARGET Terminfo::terminfo)
+  add_library(Terminfo::terminfo INTERFACE IMPORTED)
 endif()
 
 find_package(LLVM REQUIRED CONFIG)
@@ -43,11 +103,13 @@ endif()
 include(AddLLVM)
 include(HandleLLVMOptions)
 
+if(VEX_BUILD_LINKER OR VEX_BUILD_VEXL OR VEX_BUILD_VEXC OR VEX_BUILD_VEXB)
+  find_package(LLD CONFIG REQUIRED)
+endif()
+
 # ── LLVM shared library strategy ──────────────────────────────────────────────
-# Always prefer the monolithic libLLVM-<ver>.so for a small vexc binary.
-# Fall back to per-component static libs only if the dylib isn't available.
-# Use the monolithic LLVM shared library for small binary size.
-# llvm_map_components_to_libnames() respects USE_SHARED/LLVM_LINK_LLVM_DYLIB.
+# Prefer the monolithic LLVM shared library. It keeps the VEX executables small
+# and ensures every VEX component uses the same LLVM ABI.
 set(_vex_llvm_components
   core support target targetparser
   X86CodeGen X86AsmParser X86Desc X86Info
@@ -60,7 +122,6 @@ set(_vex_llvm_components
   DebugInfoDWARF LTO
 )
 llvm_map_components_to_libnames(VEX_LLVM_LIBS ${_vex_llvm_components})
-# If the dylib is available use it instead (single .so, much smaller binary)
 find_library(_llvm_dylib
   NAMES "LLVM-${LLVM_VERSION_MAJOR}" "LLVM-${LLVM_VERSION}" LLVM
   PATHS "${LLVM_LIBRARY_DIR}" NO_DEFAULT_PATH)
@@ -69,43 +130,53 @@ if(_llvm_dylib)
   message(STATUS "VEX: Using monolithic LLVM dylib: ${_llvm_dylib}")
 endif()
 
-# ── LLD linker libraries (static — no shared liblld yet upstream) ─────────────
-set(VEX_LLD_LIBS "")
-foreach(_lld lldELF lldCOFF lldMachO lldWasm lldMinGW lldCommon)
-  find_library(_lib${_lld} ${_lld}
-    PATHS "${LLVM_LIBRARY_DIR}" NO_DEFAULT_PATH)
-  if(_lib${_lld})
-    list(APPEND VEX_LLD_LIBS "${_lib${_lld}}")
+# LLD publishes static component targets. They are linked once into the shared
+# libvexlinker; VEX executables then use that shared library and never launch
+# an external linker process.
+set(VEX_LLD_LIBS lldCommon)
+foreach(_lld lldELF lldCOFF lldMachO lldWasm lldMinGW)
+  if(TARGET ${_lld})
+    list(APPEND VEX_LLD_LIBS ${_lld})
   endif()
 endforeach()
-if(NOT VEX_LLD_LIBS)
-  message(WARNING "VEX: LLD static libs not found — linking will use system ld")
+if(NOT TARGET lldELF)
+  message(FATAL_ERROR "LLD ELF backend is required; install/build LLVM with LLD enabled")
 endif()
-message(STATUS "VEX: LLD libs: ${VEX_LLD_LIBS}")
+message(STATUS "VEX: LLD targets: ${VEX_LLD_LIBS}")
 
 # ── Polly ─────────────────────────────────────────────────────────────────────
 set(VEX_HAS_POLLY OFF)
 if(VEX_ENABLE_POLLY)
-  find_library(_polly_lib LLVMPolly
-    PATHS "${LLVM_LIBRARY_DIR}" NO_DEFAULT_PATH)
-  if(_polly_lib)
+  find_package(Polly CONFIG REQUIRED)
+  find_library(_polly_lib LLVMPolly PATHS "${LLVM_LIBRARY_DIR}" NO_DEFAULT_PATH)
+  if(TARGET Polly OR _polly_lib)
     set(VEX_HAS_POLLY ON)
-    list(APPEND VEX_LLVM_LIBS "${_polly_lib}")
-    message(STATUS "VEX: Polly enabled (${_polly_lib})")
+    if(_polly_lib)
+      list(APPEND VEX_LLVM_LIBS "${_polly_lib}")
+    endif()
+    message(STATUS "VEX: Polly enabled")
   else()
-    message(STATUS "VEX: Polly not found — optimizer will use standard LLVM passes")
+    message(FATAL_ERROR "Polly was requested but LLVMPolly was not found")
   endif()
 endif()
 
 # ── Compiler-RT builtins ──────────────────────────────────────────────────────
-set(VEX_RT_BUILTINS "")
-set(_rt_path "${LLVM_LIBRARY_DIR}/clang/${LLVM_VERSION_MAJOR}/lib/linux")
-find_library(_clang_rt_builtins
-  NAMES "clang_rt.builtins-x86_64" "clang_rt.builtins"
-  PATHS "${_rt_path}" NO_DEFAULT_PATH)
-if(_clang_rt_builtins)
-  set(VEX_RT_BUILTINS "${_clang_rt_builtins}")
-  message(STATUS "VEX: compiler-rt builtins: ${_clang_rt_builtins}")
+if(NOT VEX_COMPILER_RT_BUILTINS)
+  set(_rt_path "${LLVM_LIBRARY_DIR}/clang/${LLVM_VERSION_MAJOR}/lib/linux")
+  if(VEX_TARGET_TRIPLE MATCHES "aarch64")
+    set(_rt_names clang_rt.builtins-aarch64 clang_rt.builtins)
+  elseif(VEX_TARGET_TRIPLE MATCHES "riscv64")
+    set(_rt_names clang_rt.builtins-riscv64 clang_rt.builtins)
+  else()
+    set(_rt_names clang_rt.builtins-x86_64 clang_rt.builtins)
+  endif()
+  find_file(VEX_COMPILER_RT_BUILTINS NAMES ${_rt_names}
+    PATHS "${_rt_path}" NO_DEFAULT_PATH)
+endif()
+if(VEX_COMPILER_RT_BUILTINS)
+  message(STATUS "VEX: Compiler-RT builtins: ${VEX_COMPILER_RT_BUILTINS}")
+else()
+  message(WARNING "VEX: target Compiler-RT builtins were not found; native links may require --rtlib configuration")
 endif()
 
 # ── Version header ────────────────────────────────────────────────────────────
@@ -262,6 +333,7 @@ set(VEX_MODULE_SOURCES
 )
 
 set(VEX_OPTIMIZER_SOURCES
+  src/Optimizer/OptLevel.cpp
   src/Optimizer/Optimizer.cpp
   src/Optimizer/PassPipeline.cpp
   src/Optimizer/DeadCodeElim.cpp
@@ -282,6 +354,10 @@ set(VEX_LINKER_SOURCES
   src/Linker/WasmEmitter.cpp
 )
 
+set(VEX_BUILD_SOURCES
+  src/Build/BuildDriver.cpp
+)
+
 set(VEX_DRIVER_SOURCES
   src/Driver/main.cpp
   src/Driver/Driver.cpp
@@ -292,9 +368,8 @@ set(VEX_DRIVER_SOURCES
   src/Driver/IncrementalCache.cpp
 )
 
-# ── All library sources (everything except main.cpp) ─────────────────────────
-set(VEX_LIB_SOURCES
-  ${VEX_CORE_SOURCES}
+# ── Library sources ───────────────────────────────────────────────────────────
+set(VEX_COMPILER_SOURCES
   ${VEX_LEXER_SOURCES}
   ${VEX_PARSER_SOURCES}
   ${VEX_AST_SOURCES}
@@ -303,7 +378,6 @@ set(VEX_LIB_SOURCES
   ${VEX_CODEGEN_SOURCES}
   ${VEX_MODULE_SOURCES}
   ${VEX_OPTIMIZER_SOURCES}
-  ${VEX_LINKER_SOURCES}
   src/Driver/Driver.cpp
   src/Driver/Compilation.cpp
   src/Driver/CompilationUnit.cpp
@@ -312,16 +386,42 @@ set(VEX_LIB_SOURCES
   src/Driver/IncrementalCache.cpp
 )
 
+# ── Core library ──────────────────────────────────────────────────────────────
+if(VEX_BUILD_CORE)
+  add_library(vexcore ${VEX_LIBRARY_TYPE} ${VEX_CORE_SOURCES})
+  set_target_properties(vexcore PROPERTIES VERSION ${PROJECT_VERSION}
+    SOVERSION ${PROJECT_VERSION_MAJOR} OUTPUT_NAME vexcore)
+  target_include_directories(vexcore PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}/include>
+    $<INSTALL_INTERFACE:include>)
+  target_compile_features(vexcore PUBLIC cxx_std_20)
+endif()
+
+# ── In-process linker library ─────────────────────────────────────────────────
+if(VEX_BUILD_LINKER)
+  add_library(vexlinker ${VEX_LIBRARY_TYPE} ${VEX_LINKER_SOURCES})
+  set_target_properties(vexlinker PROPERTIES VERSION ${PROJECT_VERSION}
+    SOVERSION ${PROJECT_VERSION_MAJOR} OUTPUT_NAME vexlinker)
+  target_include_directories(vexlinker PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}/include>
+    $<INSTALL_INTERFACE:include>
+    ${LLVM_INCLUDE_DIRS})
+  target_link_libraries(vexlinker PUBLIC vexcore ${VEX_LLVM_LIBS} ${VEX_LLD_LIBS})
+  target_compile_definitions(vexlinker PRIVATE VEX_HAS_LLD=1)
+  target_compile_features(vexlinker PUBLIC cxx_std_20)
+endif()
+
 # ── Compiler library ──────────────────────────────────────────────────────────
-if(VEX_BUILD_SHARED)
-  add_library(vexcompiler SHARED ${VEX_LIB_SOURCES})
-  set_target_properties(vexcompiler PROPERTIES
-    VERSION   ${PROJECT_VERSION}
-    SOVERSION ${PROJECT_VERSION_MAJOR}
-    OUTPUT_NAME vexcompiler
-  )
-else()
-  add_library(vexcompiler STATIC ${VEX_LIB_SOURCES})
+if(VEX_BUILD_COMPILER)
+  add_library(vexcompiler ${VEX_LIBRARY_TYPE} ${VEX_COMPILER_SOURCES})
+  set_target_properties(vexcompiler PROPERTIES VERSION ${PROJECT_VERSION}
+    SOVERSION ${PROJECT_VERSION_MAJOR} OUTPUT_NAME vexcompiler)
+  target_link_libraries(vexcompiler PUBLIC vexcore)
+  if(VEX_BUILD_LINKER)
+    target_link_libraries(vexcompiler PUBLIC vexlinker)
+  endif()
 endif()
 
 target_include_directories(vexcompiler
@@ -341,12 +441,7 @@ target_compile_definitions(vexcompiler
     $<$<BOOL:${VEX_HAS_POLLY}>:VEX_HAS_POLLY=1>
 )
 
-target_link_libraries(vexcompiler
-  PUBLIC
-    ${VEX_LLVM_LIBS}
-  PRIVATE
-    ${VEX_LLD_LIBS}
-)
+target_link_libraries(vexcompiler PUBLIC ${VEX_LLVM_LIBS})
 
 target_compile_features(vexcompiler PUBLIC cxx_std_17)
 
@@ -363,21 +458,49 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
   endif()
 endif()
 
-# ── vexc executable (small binary) ───────────────────────────────────────────
-add_executable(vexc src/Driver/main.cpp)
+# ── Compiler executable ───────────────────────────────────────────────────────
+if(VEX_BUILD_VEXC)
+  add_executable(vexc src/Driver/main.cpp)
+  target_link_libraries(vexc PRIVATE vexcompiler)
+  target_include_directories(vexc PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+    ${CMAKE_CURRENT_BINARY_DIR}/include
+    ${LLVM_INCLUDE_DIRS})
+  target_compile_features(vexc PRIVATE cxx_std_20)
+  if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+    target_compile_options(vexc PRIVATE -Wno-unused-parameter)
+  endif()
+endif()
 
-target_link_libraries(vexc PRIVATE vexcompiler)
+# ── Standalone linker executable ──────────────────────────────────────────────
+if(VEX_BUILD_VEXL)
+  add_executable(vexl tools/vexl/src/main.cpp)
+  target_link_libraries(vexl PRIVATE vexlinker)
+  target_compile_features(vexl PRIVATE cxx_std_20)
+endif()
 
-target_include_directories(vexc PRIVATE
-  ${CMAKE_CURRENT_SOURCE_DIR}/include
-  ${CMAKE_CURRENT_BINARY_DIR}/include
-  ${LLVM_INCLUDE_DIRS}
-)
+# ── Project builder library and executable ────────────────────────────────────
+if(VEX_BUILD_BUILDER)
+  add_library(vexbuild ${VEX_LIBRARY_TYPE} ${VEX_BUILD_SOURCES})
+  set_target_properties(vexbuild PROPERTIES VERSION ${PROJECT_VERSION}
+    SOVERSION ${PROJECT_VERSION_MAJOR} OUTPUT_NAME vexbuild)
+  target_include_directories(vexbuild PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}/include>
+    $<INSTALL_INTERFACE:include>)
+  target_link_libraries(vexbuild PUBLIC vexcompiler vexlinker)
+  target_compile_features(vexbuild PUBLIC cxx_std_20)
+endif()
 
-target_compile_features(vexc PRIVATE cxx_std_17)
+if(VEX_BUILD_VEXB)
+  add_executable(vexb tools/vexb/src/main.cpp)
+  target_link_libraries(vexb PRIVATE vexbuild)
+  target_compile_features(vexb PRIVATE cxx_std_20)
+endif()
 
-if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
-  target_compile_options(vexc PRIVATE -Wno-unused-parameter)
+# ── Package manager executable ───────────────────────────────────────────────
+if(VEX_BUILD_VPM)
+  add_subdirectory(tools/vpm)
 endif()
 
 # ── Runtime library ───────────────────────────────────────────────────────────

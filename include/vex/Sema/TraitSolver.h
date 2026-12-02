@@ -30,6 +30,7 @@ public:
 
 private:
     SemaContext& ctx_;
+    std::vector<ImplDecl*> impls_;
 
     bool checkMethodPresent(ImplDecl* impl, FnDecl* required);
     bool checkSignatureMatch(FnDecl* provided, FnDecl* required);

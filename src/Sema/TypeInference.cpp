@@ -1,14 +1,16 @@
 #include "vex/Sema/TypeInference.h"
+#include "vex/Core/DiagnosticIDs.h"
+#include "vex/AST/Decl.h"
+#include "vex/AST/Stmt.h"
 namespace vex {
-bool      TypeInference::inferFunction(FnDecl*)        { return true; }
-TypeNode* TypeInference::infer(ExprNode*)               { return nullptr; }
-bool      TypeInference::unify(TypeNode*, TypeNode*, SourceLocation) { return true; }
-TypeNode* TypeInference::freshVar()                     { return nullptr; }
-TypeNode* TypeInference::substitute(TypeNode* t)        { return t; }
-TypeNode* TypeInference::inferLiteral(IntLitExpr*)      { return nullptr; }
-TypeNode* TypeInference::inferBinary(BinaryExpr*)       { return nullptr; }
-TypeNode* TypeInference::inferUnary(UnaryExpr*)         { return nullptr; }
-TypeNode* TypeInference::inferCall(CallExpr*)           { return nullptr; }
-TypeNode* TypeInference::inferMember(MemberExpr*)       { return nullptr; }
-TypeNode* TypeInference::inferBlock(BlockExpr*)         { return nullptr; }
-} // namespace vex
+static std::string spelling(TypeNode* t){if(!t)return{};if(t->isa<NamedType>())return std::string(t->as<NamedType>()->name);return{};}
+static TypeNode* named(ASTContext& c,std::string_view n){auto*t=c.make<NamedType>(SourceLocation{});t->name=c.intern(n);return t;}
+bool TypeInference::inferFunction(FnDecl* f){if(!f||!f->body)return true;ctx_.currentFn=f;return !f->body->trailingExpr||!f->returnType||unify(infer(f->body->trailingExpr),f->returnType,f->body->trailingExpr->location());}
+TypeNode* TypeInference::infer(ExprNode* e){if(!e)return nullptr;switch(e->kind()){case ASTNodeKind::IntLitExpr:return inferLiteral(e->as<IntLitExpr>());case ASTNodeKind::FloatLitExpr:return named(ctx_.astCtx(),"f64");case ASTNodeKind::StringLitExpr:return named(ctx_.astCtx(),"str");case ASTNodeKind::BoolLitExpr:return named(ctx_.astCtx(),"bool");case ASTNodeKind::CharLitExpr:return named(ctx_.astCtx(),"char");case ASTNodeKind::IdentExpr:{auto*s=ctx_.symbols().lookup(e->as<IdentExpr>()->name);return s?s->type():nullptr;}case ASTNodeKind::BinaryExpr:return inferBinary(e->as<BinaryExpr>());case ASTNodeKind::UnaryExpr:return inferUnary(e->as<UnaryExpr>());case ASTNodeKind::CallExpr:return inferCall(e->as<CallExpr>());case ASTNodeKind::BlockExpr:return inferBlock(e->as<BlockExpr>());case ASTNodeKind::TupleExpr:return inferTuple(e->as<TupleExpr>());case ASTNodeKind::ListExpr:return inferArray(e->as<ListExpr>());default:return nullptr;}}
+bool TypeInference::unify(TypeNode*a,TypeNode*b,SourceLocation loc){if(!a||!b||spelling(a)==spelling(b))return true;ctx_.diags().emitSimple(DiagID::TYPE_Mismatch,loc,"inferred types do not match");return false;}
+TypeNode* TypeInference::freshVar(){++nextVarId_;return ctx_.astCtx().make<InferType>(SourceLocation{});} TypeNode* TypeInference::substitute(TypeNode*t){return t;}
+TypeNode* TypeInference::inferLiteral(IntLitExpr*e){if(!e)return nullptr;switch(e->suffix){case IntSuffix::u8:return named(ctx_.astCtx(),"u8");case IntSuffix::u16:return named(ctx_.astCtx(),"u16");case IntSuffix::u32:return named(ctx_.astCtx(),"u32");case IntSuffix::u64:case IntSuffix::u:return named(ctx_.astCtx(),"u64");case IntSuffix::i8:return named(ctx_.astCtx(),"i8");case IntSuffix::i16:return named(ctx_.astCtx(),"i16");case IntSuffix::i32:return named(ctx_.astCtx(),"i32");default:return named(ctx_.astCtx(),"i64");}}
+TypeNode* TypeInference::inferBinary(BinaryExpr*e){auto*l=infer(e->left);auto*r=infer(e->right);unify(l,r,e->location());switch(e->op){case TokenKind::Eq:case TokenKind::NotEq:case TokenKind::Less:case TokenKind::LessEq:case TokenKind::Greater:case TokenKind::GreaterEq:case TokenKind::AmpAmp:case TokenKind::PipePipe:return named(ctx_.astCtx(),"bool");default:return l?l:r;}}
+TypeNode* TypeInference::inferUnary(UnaryExpr*e){return e?infer(e->operand):nullptr;} TypeNode* TypeInference::inferCall(CallExpr*e){if(!e)return nullptr;for(auto&a:e->args)infer(a.value);if(e->callee&&e->callee->isa<IdentExpr>()){auto*s=ctx_.symbols().lookup(e->callee->as<IdentExpr>()->name);if(s&&s->decl()&&s->decl()->isa<FnDecl>())return s->decl()->as<FnDecl>()->returnType;}return nullptr;} TypeNode* TypeInference::inferMember(MemberExpr*e){return e?infer(e->base):nullptr;} TypeNode* TypeInference::inferBlock(BlockExpr*e){return e&&e->block?infer(e->block->trailingExpr):nullptr;}
+TypeNode* TypeInference::inferIf(IfExpr*e){return e?infer(e->thenBranch):nullptr;} TypeNode* TypeInference::inferMatch(MatchExpr*){return nullptr;} TypeNode* TypeInference::inferClosure(LambdaExpr*){return nullptr;} TypeNode* TypeInference::inferIndex(IndexExpr*e){return e?infer(e->base):nullptr;} TypeNode* TypeInference::inferCast(CastExpr*e){return e?e->targetType:nullptr;} TypeNode* TypeInference::inferRange(RangeExpr*e){return e?infer(e->start):nullptr;} TypeNode* TypeInference::inferTuple(TupleExpr*e){auto*t=ctx_.astCtx().make<TupleType>(SourceLocation{});if(e)for(auto*x:e->elements)t->elements.push_back(infer(x));return t;} TypeNode* TypeInference::inferArray(ListExpr*e){return ctx_.astCtx().make<SliceType>(SourceLocation{},e&&!e->elements.empty()?infer(e->elements.front()):freshVar());} TypeNode* TypeInference::inferAwait(CastExpr*e){return inferCast(e);} TypeNode* TypeInference::inferYield(UnaryExpr*e){return inferUnary(e);} TypeNode* TypeInference::inferTry(UnaryExpr*e){return inferUnary(e);} bool TypeInference::occursIn(uint32_t,TypeNode*){return false;}
+}

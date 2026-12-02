@@ -12,8 +12,31 @@
 // CHAPTER 1 — SYMBOL DISAMBIGUATION TABLE
 // ═══════════════════════════════════════════════════════════════════════════════
 //
-//  This is the most important table for compiler writers.
+//  This is the most important table for compiler writers. 
 //  Every symbol has EXACTLY ONE meaning in its context. No ambiguity.
+//
+//  ── CRITICAL :: RULE ─────────────────────────────────────────────────────────
+//
+//  :: is the MODULE PATH SEPARATOR and appears ONLY in import / from statements.
+//  It maps directly to the filesystem path separator (/):
+//    import std::io          → <stdlib>/std/io.vex, then <packages>/std/io.vex
+//    from std::io use {fn}   → same search order, selective import
+//    import myapp::utils     → resolves to <project>/myapp/utils.vex
+
+//  :: NEVER appears in expressions, qualified access, or anywhere outside an
+//  import/from statement. The last :: segment is always a module filename.
+//
+//  After import, member access always uses . (dot):
+//    import std::io
+//    io.println("hello")     ← module-level static function call (. NOT ::)
+//    io.SomeType()           ← constructor for a type exported by io
+//    io.SomeType.staticFn()  ← static method on a type from io
+//
+//  Calling a module-level function vs creating a module-name instance:
+//    io.println("hi")        ← println is pub fn at module level in io.vex (static)
+//    io().println("hi")      ← io() creates an instance of a class named `io` in
+//                               the same scope, then calls instance method println.
+//                               Only valid if `io` is also a class name. Rare.
 //
 //  Symbol      Meaning                          Example
 //  ──────      ──────────────────────────────── ─────────────────────────────
@@ -32,14 +55,20 @@
 //  :=          infer-and-assign                 var x := 42
 //  =>          match arm separator              case 1 => "one"
 //  ->          fn return type / lambda body     fn f()->int   |x|->x
-//  ::          module path separator ONLY — used for module access after import.
-//                import std::io      → std/io.vex or std/io.vxl
-//                io::println("hi")   → fn println inside module io
-//                import std::io { println, print } → selective import syntax
+//  ::          module path separator IN IMPORTS ONLY
+//                import std::io      → <stdlib>/std/io.vex or <packages>/std/io.vex
+//                import myapp::net   → myapp/net.vex
+//                from std::io use {println}  → selective import from std/io.vex
+//                AFTER IMPORT: io.println()  ← always dot, NEVER :: in expressions
+//                NEVER: io::println()        ← COMPILE ERROR: :: not valid in exprs
 //                Last segment = always a .vex/.vxl filename (never a fn/type/const)
-//                import std::io::println ← ERROR: no println.vex exists
-//                NEVER for static methods, enum variants, or constructors
-//                NEVER used between non-module identifiers
+//                import std::io::println     ← ERROR: no println.vex exists
+//                from std::io use {println}  ← CORRECT way to bring println in scope
+//  .           member access, module member access, static method call
+//                io.println("hi")     ← pub fn in module io
+//                Point.origin()       ← static method on struct Point
+//                Color.Red            ← enum variant
+//                x.len()              ← instance method
 //  mod         reserved keyword — accesses current file's module-level scope.
 //                mod.x    → module-level variable x  (when shadowed by local or field)
 //                mod.f()  → module-level function f  (when shadowed)
@@ -92,51 +121,59 @@
 //    []T                 → no N → dynamic list
 //    <T>                 → after fn/struct/class/enum name → generic type parameter
 //    'c'                 → single quotes around one character → char literal
+//    expr.name           → member access; if expr is module alias → module member
+//    name::name          → ONLY valid inside import or from statement (path separator)
+//    name.name           → member/module access in expressions (always)
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // CHAPTER 2 — OPERATOR PRECEDENCE & DISAMBIGUATION
 // ═══════════════════════════════════════════════════════════════════════════════
 //
-// RULE SYM1:  :: has HIGHER precedence than . (:: binds tighter).
-//             This means:  math::Vec.create()
-//             parses as:   (math::Vec).create()
-//             NOT as:      math::(Vec.create())
-//             The compiler reads all :: segments first to resolve the module+type,
-//             then applies . to access a member of the resolved type/value.
+// RULE SYM1:  :: IS NOT AN EXPRESSION OPERATOR.
+//             :: appears exclusively in import and from statements as a module
+//             path separator. It is processed by the import resolver before
+//             any expression parsing occurs. Seeing :: in an expression is a
+//             COMPILE ERROR, never ambiguous behavior.
 //
-// RULE SYM2:  A :: chain is resolved LEFT-TO-RIGHT as a module path.
-//             Each segment except the last must be a module directory or module name.
-//             The last segment must be a module file name (.vex or .vxl).
-//             After :: resolves the module, . takes over for members.
+//             Expressions always use . (dot) for module member access:
+//               CORRECT: io.println("hi")       (module alias + dot + member)
+//               ERROR:   io::println("hi")       (:: forbidden in expressions)
 //
-//             Example parse steps for  io::println("hi"):
-//               Step 1: io  = module (found io.vex or io.vxl)
-//               Step 2: println = pub fn inside module io
-//               Result: call to fn println with arg "hi"
+// RULE SYM2:  MODULE MEMBER ACCESS — . (DOT) RULES IN EXPRESSIONS
 //
-//             Example parse steps for  shapes::Circle.origin():
-//               Step 1: shapes = module (found shapes.vex)
-//               Step 2: Circle = pub struct inside module shapes
-//               Step 3: .origin() = static method on struct Circle
-//               Result: call to static fn origin of struct Circle
+//             After `import X::Y` or `from X::Y use {*}`, the alias is resolved.
+//             All subsequent access uses . (dot), evaluated LEFT-TO-RIGHT:
 //
-// RULE SYM3:  . after :: always means: member access on the item named by the
-//             last :: segment. The item can be a struct, class, enum, or const.
-//             It is NEVER another module path step — use :: for that.
+//               import shapes
+//               shapes.Circle.origin()
+//               ↑ step 1: `shapes` → module alias (resolved at import time)
+//               ↑ step 2: `.Circle` → pub type Circle exported by module shapes
+//               ↑ step 3: `.origin()` → static method on Circle
 //
-// RULE SYM4:  You cannot mix :: and . arbitrarily.
-//             Legal:    module::Type.staticMethod()
-//             Legal:    module::Type.EnumVariant
-//             Legal:    module::constant
-//             ILLEGAL:  module.Type::method()   ← ERROR: . before :: is forbidden
-//             ILLEGAL:  module::fn.something()  ← ERROR: fn is not a type
+//             import std::math
+//               math.sqrt(16.0)       → pub fn sqrt in math module
+//               math.PI               → pub const PI in math module
+//               math.Vec2(1.0, 2.0)   → constructor of pub type Vec2 in math
 //
-// COMPLETE PRECEDENCE TABLE:
+// RULE SYM3:  STATIC vs INSTANCE DISAMBIGUATION (after module access via .)
+//
+//             After resolving a module member with dot, further dots work normally:
+//               shapes.Circle.origin()       ← Circle is a type; .origin() = static fn
+//               shapes.Circle(3.0).area()    ← Circle(3.0) creates instance; .area() = instance fn
+//               shapes.Circle(3.0).radius    ← instance field access
+//
+//             Module-level static function (pub fn at module top level in io.vex):
+//               io.println("hi")             ← println is pub fn at top level
+//
+//             Instance method (io must be a class if you need an instance):
+//               io().println("hi")           ← io() creates an io CLASS instance
+//               (this is rare; io is almost always a module alias, not a class)
+//
+// RULE SYM4:  PRECEDENCE TABLE (:: removed — not an expression operator):
 //
 //  Level  Operators                  Associativity   Notes
-//  ─────  ─────────────────────────  ─────────────   ──────────────────────
-//  15     ::                         left            module path (highest precedence)
-//  14     () [] . ++ --              left            postfix (. after :: resolves)
+//  ─────  ─────────────────────────  ─────────────   ──────────────────────────
+//  14     () [] . ++ --              left            postfix; . = all member access
 //  13     ! ~ - * & ++ -- move       right           prefix unary
 //  12     **                         right           power (right-associative)
 //  11     * / %                      left
@@ -154,11 +191,10 @@
 //  -1     ? (error propagate)        postfix         lowest — wraps entire expr
 //  -2     = += -= etc.               right           assignment (lowest)
 //
-//  KEY RULE: :: is at level 15, . is at level 14.
-//  Therefore :: always resolves BEFORE . in any expression.
-//  math::Vec.create() = (math::Vec).create() — always, no exceptions.
+//  KEY RULE: . at level 14 handles ALL member access including module members.
+//  There is no :: level because :: is not an expression operator.
+//  math.Vec.create() = (math.Vec).create() — left-to-right, one pass.
 
-// ═══════════════════════════════════════════════════════════════════════════════
 // CHAPTER 3 — LEXICAL RULES
 // ═══════════════════════════════════════════════════════════════════════════════
 //
@@ -224,7 +260,7 @@
 //   ...  spread/variadic  [...a, ...b]  fn f(x: ...int)
 //   ..   exclusive range  0..10
 //   ..=  inclusive range  0..=10
-//   ::   module path      io::println
+//   ::   module path      io.println
 //   :=   infer-assign     var x := 42
 //   ->   return type      fn f() -> int
 //   =>   match arm        1 => "one"
@@ -248,7 +284,7 @@
 //   s    seconds         5s
 //   us   microseconds    500us
 //   ns   nanoseconds     100ns
-//   → Type: Duration (from std::time)
+//   → Type: Duration (from std.time)
 //
 // STRING LITERAL TOKENS:
 //   "..."   regular string (escape sequences: \n \t \r \\ \" \0 \u{XXXXXX})
@@ -450,7 +486,7 @@
 //             OK:     User.maxAge()           ← TypeName.staticMethod
 //             OK:     Animal.count            ← TypeName.staticField
 //             ERROR:  p.origin()              ← calling static on instance = ERROR
-//             ERROR:  Point::origin()         ← :: never used for static = ERROR
+//             ERROR:  Point.origin()         ← :: never used for static = ERROR
 //
 // RULE CALL2: INSTANCE METHOD — defined with `fn` (no `static`) inside struct/class.
 //             Called with:  variable.method(args)
@@ -469,12 +505,12 @@
 //                                                     method on `Point`. Use Point.origin()
 //   Point.distanceTo(q)     type calls instance       ERROR: `distanceTo` is an instance
 //                                                     method. Call on a value: p.distanceTo(q)
-//   Point::origin()         :: used for method        ERROR: `::` is for module paths only.
+//   Point.origin()         :: used for method        ERROR: `::` is for module paths only.
 //                                                     Did you mean `Point.origin()`?
-//   io.println("hi")        . used for module         ERROR: `io` is a module. Use io::println("hi")
+//   io.println("hi")        . used for module         ERROR: `io` is a module. Use io.println("hi")
 //
 // RULE CALL4: HOW COMPILER DISAMBIGUATES the left side of `.`:
-//             Step 1: Is the left side a MODULE name?  → ERROR, must use ::
+//             Step 1: Is the left side a MODULE name?  → use moduleName.item (dot)
 //             Step 2: Is the left side a TYPE name?    → static access (field or method)
 //             Step 3: Is the left side a VARIABLE?     → instance access
 //             Step 4: Is the left side an EXPRESSION?  → instance access on result
@@ -482,7 +518,7 @@
 // RULE CALL5: ENUM VARIANTS always use . on the TYPE NAME (same as static):
 //             Color.Red            ← TypeName.Variant
 //             Color.Custom(r,g,b)  ← TypeName.Variant(data)
-//             Color::Red           ← ERROR always
+//             Color.Red           ← ERROR always
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // CHAPTER 6 — TYPE SYSTEM RULES
@@ -567,11 +603,11 @@
 //
 // RULE NUM5:  FLOAT OVERFLOW BEHAVIOR (always IEEE 754 regardless of build mode):
 //   float64 / float32 never panic on overflow.
-//   Overflow → Infinity (math::INF or -math::INF).
+//   Overflow → Infinity (math.INF or -math.INF).
 //   Divide by zero → Infinity (not a panic).
-//   0.0 / 0.0 → NaN (math::NAN).
+//   0.0 / 0.0 → NaN (math.NAN).
 //   NaN comparisons: NaN == NaN → false. NaN != NaN → true. NaN < x → false.
-//   Use math::isNaN(), math::isInf(), math::isFinite() to check.
+//   Use math.isNaN(), math.isInf(), math.isFinite() to check.
 //
 // RULE NUM6:  INTEGER DIVISION AND MODULO RULES:
 //   a / b for integers: truncates toward zero (same as C).
@@ -824,7 +860,7 @@
 //   Iterated with: for await v in asyncGen() { }
 //
 // RULE GEN_Y10: GENERATOR TYPE IN FUNCTION SIGNATURES
-//   fn consumeGen(g: Generator<int>) { for v in g { io::println(v) } }
+//   fn consumeGen(g: Generator<int>) { for v in g { io.println(v) } }
 //   fn makeGen() -> Generator<int> = naturals()
 //   Generator<T> is a concrete type: can be stored in variables, passed, returned.
 
@@ -852,7 +888,7 @@
 // RULE L9:  Immediately invoked: (|x| -> x * 2)(5)
 // RULE L10: Method reference syntax uses . on type name (NOT ::)
 //           str.upper  = |s: str| -> s.upper()       (instance method ref)
-//           io::println = |x: any| -> io::println(x)  (module fn ref — :: is correct here)
+//           io.println = |x: any| -> io.println(x)  (module fn ref — dot on module alias)
 //           Point.origin = || -> Point.origin()        (static method ref)
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -866,7 +902,7 @@
 //           Multiple init overloads allowed (distinguished by parameter types).
 // RULE S4:  `static fn name()` = method on the type itself, no self param.
 //           Called as TypeName.name()  — dot on the TYPE NAME.
-//           TypeName::name()  ← WRONG — :: is only for module paths.
+//           TypeName.name()  ← WRONG — :: is only for module paths.
 // RULE S5:  `self` = reference to current instance. Always explicit.
 // RULE S6:  Struct literal: TypeName { field1: val, field2: val }
 // RULE S7:  Struct update / spread: TypeName { ...other, field1: new_val }
@@ -902,11 +938,11 @@
 // RULE CL8:  deinit { } block: runs when object is freed. No parameters.
 // RULE CL9:  `static` fields/methods belong to the class, not instances.
 //            Access with . on the CLASS NAME:  ClassName.field   ClassName.method()
-//            NEVER use :: for static:  ClassName::method() ← WRONG
+//            NEVER use :: for static:  ClassName::method() ← COMPILE ERROR
 // RULE CL10: Properties same as structs (prop keyword).
 // RULE CL11: Interface/trait implementation same as structs.
 // RULE CL12: Object creation: call the class name as a function — ClassName(args)
-//            No `new` keyword. No ::. Just the name.
+//            No `new` keyword. No `::` path. Just the name.
 //              let u := User("Alice", 30)        ← creates a User object
 //              let p := Point(3.0, 4.0)          ← creates a Point object
 //              User("Alice", 30).greet()         ← create + call instance method
@@ -949,7 +985,7 @@
 //   =          Assignment has fixed ownership/borrow semantics.
 //   :=         Inference-assignment is compiler-only.
 //   .          Member access is fundamental. Overloading . breaks type safety.
-//   ::         Module resolution is compile-time only.
+//   :: path    Module resolution is compile-time only (import paths only).
 //   &&         Short-circuit logic — right side may not evaluate.
 //   ||         Short-circuit logic — right side may not evaluate.
 //   ??         Null coalescing is type-system-level.
@@ -1007,42 +1043,47 @@
 //           the trait is defined in the current module (or both).
 
 // ═══════════════════════════════════════════════════════════════════════════════
-// CHAPTER 14 — METHOD RESOLUTION ORDER (MRO)
+// ═══════════════════════════════════════════════════════════════════════════════
+// CHAPTER 14 — METHOD RESOLUTION ORDER (MRO) + DIAMOND PROBLEM
 // ═══════════════════════════════════════════════════════════════════════════════
 //
-// VEX has: single class inheritance + multiple trait implementation.
+// VEX has: SINGLE class inheritance + MULTIPLE trait/interface implementation.
+// Diamond arises only through SHARED ANCESTOR TRAITS — never through classes
+// (single inheritance makes the class chain linear by definition).
+//
+// ── BASIC MRO ────────────────────────────────────────────────────────────────
 //
 // RULE MRO1:  CLASS METHOD lookup order (when calling instance.method()):
 //
 //   Step 1: Look in the EXACT runtime class of the instance.
-//   Step 2: If not found, look in the PARENT class (walk up inheritance chain).
+//   Step 2: If not found, walk up the PARENT class inheritance chain.
 //   Step 3: If not found at any class level, look in IMPLEMENTED TRAITS.
-//           Among traits, look in the order they were listed in the class declaration.
+//           Among traits, search in the ORDER THEY ARE LISTED in the class declaration.
 //   Step 4: If not found anywhere → COMPILE ERROR: method does not exist.
 //
 //   NOTE: Class methods always win over trait default methods.
 //
-// RULE MRO2:  CONFLICT BETWEEN TWO TRAITS with same method name:
+// RULE MRO2:  CONFLICT BETWEEN TWO UNRELATED TRAITS (same method name):
 //
-//   If a class implements two traits that both define a method with the same name,
-//   AND neither is overridden in the class body, it is a COMPILE ERROR.
-//   The programmer MUST resolve it explicitly.
+//   If a class implements two traits that BOTH define a method with the same name,
+//   AND neither is a subtrait of the other (no shared ancestor),
+//   AND neither is overridden in the class body:
+//   → COMPILE ERROR: ambiguous method. Must override in the class.
 //
-//   EXAMPLE:
-//     trait Flyable  { fn move() = io::println("flying")  }
-//     trait Swimmable{ fn move() = io::println("swimming") }
+//   trait Flyable   { fn move() = io.println("flying")  }
+//   trait Swimmable { fn move() = io.println("swimming") }
 //
-//     class Duck : Flyable, Swimmable {
-//         // ERROR: `move` is ambiguous — MUST override:
-//         fn move() = io::println("waddling")
-//     }
+//   class Duck : Flyable, Swimmable {
+//       // COMPILE ERROR without this override — both define move():
+//       fn move() = io.println("waddling")
+//   }
 //
-// RULE MRO3:  FULL EXAMPLE:
+// RULE MRO3:  FULL MRO EXAMPLE:
 //
-//   trait Show { fn show() = io::println("trait Show default") }
-//   class A    { fn show() { io::println("A.show") } }
-//   class B : A { }          // B inherits show() from A
-//   class C : B { }          // C inherits show() from B (which came from A)
+//   trait Show { fn show() = io.println("trait Show default") }
+//   class A    { fn show() { io.println("A.show") } }
+//   class B : A { }         // B inherits show() from A
+//   class C : B { }         // C inherits show() from B (which came from A)
 //
 //   C().show()   → prints "A.show"  (C→B→A wins over trait default)
 //
@@ -1052,15 +1093,148 @@
 //   class E implements Show { }    // no parent class
 //   E().show()   → prints "trait Show default"
 //
-// RULE MRO4:  @override on a method: compiler VERIFIES that at least one of:
-//             a) A parent class defines a method with the same name and compatible signature.
-//             b) An implemented trait defines a method with the same name.
-//             If neither is true → COMPILE ERROR: nothing to override.
+// RULE MRO4:  @override verification:
+//   @override on a method: compiler verifies that at least one of:
+//     a) A parent class defines a method with the same name and compatible signature.
+//     b) An implemented trait defines a method with the same name.
+//   If neither is true → COMPILE ERROR: nothing to override.
 //
 // RULE MRO5:  super.method() calls the PARENT CLASS version of the method.
-//             There is no way to call a specific trait's default implementation directly.
+//   There is no syntax to call a specific trait's default implementation directly.
+//   If you need that, extract the logic into a free function that the trait default
+//   calls, then call that free function directly in the class.
+//
+// ── DIAMOND PROBLEM RESOLUTION ───────────────────────────────────────────────
+//
+// RULE MRO6:  DIAMOND STRUCTURE — WHEN IT OCCURS:
+//
+//   A diamond occurs when two traits T1 and T2 both inherit from a COMMON
+//   ancestor trait A, and a class D implements both T1 and T2:
+//
+//           A (common ancestor trait)
+//          / \
+//        T1   T2
+//          \ /
+//           D   (class implementing T1 and T2)
+//
+//   Because traits CANNOT have instance fields (only method signatures and
+//   default implementations), there is NO data diamond problem.
+//   Only METHOD RESOLUTION needs to be handled.
+//
+// RULE MRO7:  CASE 1 — NO OVERRIDE IN EITHER BRANCH (no conflict):
+//
+//   If the common ancestor method is NOT overridden in EITHER T1 or T2:
+//   → A's implementation is included EXACTLY ONCE. No conflict. No error.
+//
+//   trait Animal   { fn breathe() = io.println("breathing") }
+//   trait Swimmer  : Animal { }                // no override of breathe()
+//   trait Runner   : Animal { }                // no override of breathe()
+//   class Duck : Swimmer, Runner { }           // OK — breathe() uses Animal's default
+//
+//   Duck().breathe()  → "breathing"  (from Animal, shared ancestor, included once)
+//
+// RULE MRO8:  CASE 2 — SINGLE OVERRIDE IN ONE BRANCH ONLY (no conflict, most-specific wins):
+//
+//   If the common ancestor method is overridden in EXACTLY ONE of T1 or T2:
+//   → The overriding trait's implementation wins (it is MORE SPECIFIC).
+//     The unoverriding branch defers to the most-specific available.
+//
+//   trait Animal { fn speak() = io.println("...") }
+//   trait Cat    : Animal { fn speak() = io.println("meow") }  // overrides
+//   trait Silent : Animal { }                                   // no override
+//
+//   class CatSilent : Cat, Silent { }
+//   CatSilent().speak()  → "meow"  (Cat is more specific — no conflict)
+//
+//   class SilentCat : Silent, Cat { }  // order reversed
+//   SilentCat().speak()  → "meow"  (Cat still wins — specificity, not listing order)
+//
+// RULE MRO9:  CASE 3 — BOTH BRANCHES OVERRIDE DIFFERENTLY (conflict — must resolve):
+//
+//   If the common ancestor method is overridden in BOTH T1 AND T2 differently:
+//   → COMPILE ERROR. The implementing class MUST provide its own override.
+//     Two equally-specific but different implementations = ambiguous = error.
+//
+//   trait Animal { fn speak() = io.println("...") }
+//   trait Cat  : Animal { fn speak() = io.println("meow") }
+//   trait Dog  : Animal { fn speak() = io.println("woof") }
+//   class CatDog : Cat, Dog { }
+//   // COMPILE ERROR: `speak` has conflicting implementations from Cat and Dog.
+//   // Both are equally specific (siblings, neither inherits the other).
+//   // Fix: class CatDog : Cat, Dog { fn speak() = io.println("meow-woof") }
+//
+// RULE MRO10: INTERFACE DIAMOND — ALWAYS SAFE (interfaces have no default impl):
+//
+//   Interfaces declare abstract method signatures only. Any diamond via interfaces
+//   is harmless: the class provides exactly one concrete implementation.
+//
+//   interface A { fn foo() }
+//   interface B : A { fn foo() }  // still abstract (no body)
+//   interface C : A { fn foo() }  // still abstract (no body)
+//   class D : B, C { fn foo() = io.println("D") }  // ONE impl — OK
+//
+// RULE MRO11: NO DATA DIAMOND IN VEX:
+//
+//   Traits CANNOT declare instance fields. Only default method implementations.
+//   Classes have single inheritance for state (fields), making data layout linear.
+//   The C++ "virtual inheritance" problem (duplicated base class data) does NOT exist.
+//   The only diamond question in VEX is: which METHOD IMPLEMENTATION to call.
+//
+// RULE MRO12: C3 LINEARIZATION (MRO computation algorithm):
+//
+//   The compiler computes a Method Resolution Order (MRO) using C3 linearization:
+//     1. Start with [D] (the class itself).
+//     2. For each listed trait (left-to-right), merge its linearization.
+//     3. Shared ancestors appear EXACTLY ONCE at the LATEST position that
+//        respects the ordering of all supertrait relationships.
+//
+//   Example — class D : T1, T2  where T1 : A and T2 : A:
+//     T1 linearization: [T1, A]
+//     T2 linearization: [T2, A]
+//     D  linearization: [D, T1, T2, A]
+//
+//   For method lookup: check D → T1 → T2 → A (in this order).
+//
+//   CONFLICT DETECTION: During linearization, if two traits at the same MRO
+//   depth provide different implementations of the same method AND neither
+//   is a specialization of the other → COMPILE ERROR with names.
+//
+// RULE MRO13: SPECIFICITY RULE (which impl wins without a conflict):
+//
+//   An implementation X is MORE SPECIFIC than Y if the trait defining X
+//   is a subtrait of the trait defining Y (X inherits from Y's trait).
+//   When exactly one most-specific implementation exists → it wins automatically.
+//   When two implementations are EQUALLY SPECIFIC (sibling traits, unrelated in
+//   the trait hierarchy) → CONFLICT → must override in the implementing class.
+//
+// RULE MRO14: SUPER AND TRAIT ACCESS:
+//
+//   super.method()          → calls the PARENT CLASS version of the method.
+//   TraitName.default.method() → NOT SUPPORTED. VEX has no syntax to call a
+//                             specific trait's default impl from outside it.
+//
+//   Workaround pattern when you need a trait's logic:
+//     trait FlyHelper { fn flyLogic() = io.println("flying") }
+//     trait Flyable : FlyHelper { fn move() = self.flyLogic() }
+//     class MixedMover : Flyable, Swimmable {
+//         fn move() {
+//             self.flyLogic()   // reach the trait logic via its helper
+//             io.println(" and swimming")
+//         }
+//     }
+//
+// RULE MRO15: COMPILE-TIME ERROR MESSAGES FOR DIAMOND CONFLICTS:
+//
+//   Error format when diamond conflict detected:
+//     COMPILE ERROR: method `speak` is ambiguous in class `CatDog`.
+//       Defined in trait `Cat` (via Animal) with impl: fn speak() = "meow"
+//       Defined in trait `Dog` (via Animal) with impl: fn speak() = "woof"
+//       Both are equally specific — neither is a subtrait of the other.
+//     Fix: add `fn speak()` to class `CatDog` to resolve the conflict.
+//
+//   This check is EXHAUSTIVE and compile-time only. No runtime overhead.
+//   Every inherited method name is checked across all traits and their ancestors.
 
-// ═══════════════════════════════════════════════════════════════════════════════
 // CHAPTER 15 — GENERICS RULES
 // ═══════════════════════════════════════════════════════════════════════════════
 //
@@ -1209,7 +1383,7 @@
 // RULE E1:  Enum variants are accessed with . on the enum TYPE NAME:
 //             EnumName.VariantName           ← correct
 //             EnumName.VariantName(data)      ← correct with data
-//             EnumName::VariantName           ← WRONG — :: is only for modules
+//             EnumName.VariantName           ← WRONG — :: is only for modules
 //           Inside match on enum value, bare VariantName is fine (type known).
 // RULE E2:  Simple variants: Color.Red  (no data)
 // RULE E3:  Data variants: Shape.Circle(r: float64)
@@ -1291,10 +1465,10 @@
 // RULE M7:  Raw pointer *T: only in `unsafe {}` blocks. No lifetime checking.
 // RULE M8:  `defer x.close()` / `use let x` = deterministic cleanup.
 // RULE M9:  Arena allocator: fast bump allocation, free everything at once.
-// RULE M10: mem::new(val)   → ^T  (heap, single owner)
-//           mem::share(val) → ~T  (heap, reference counted)
-//           mem::alloc(n)   → *byte (raw N bytes, unsafe)
-//           mem::free(ptr)  → void (unsafe, for raw pointers only)
+// RULE M10: mem.new(val)   → ^T  (heap, single owner)
+//           mem.share(val) → ~T  (heap, reference counted)
+//           mem.alloc(n)   → *byte (raw N bytes, unsafe)
+//           mem.free(ptr)  → void (unsafe, for raw pointers only)
 //
 // RULE MEM11: ^T → &T  (owned → borrow)
 //             ALWAYS ALLOWED. Borrow must not outlive the ^T owner.
@@ -1305,29 +1479,29 @@
 //             Syntax: let r: &T = &*shared_ptr
 //
 // RULE MEM13: ^T → ~T  (owned → shared)
-//             ALLOWED via explicit conversion: mem::intoShared(owned_ptr)
+//             ALLOWED via explicit conversion: mem.intoShared(owned_ptr)
 //             Ownership TRANSFERRED. After conversion, the ^T variable is INVALID.
 //             EXAMPLE:
-//               var h: ^str = mem::new("hello")
-//               var s: ~str = mem::intoShared(move h)   ← h is now invalid
+//               var h: ^str = mem.new("hello")
+//               var s: ~str = mem.intoShared(move h)   ← h is now invalid
 //
 // RULE MEM14: ~T → ^T  (shared → owned)
 //             NOT DIRECTLY ALLOWED. Cannot demote shared to owned.
 //             Reason: other references to ~T may exist.
-//             Workaround: clone the VALUE — fn extractOwned(s: ~T) -> ^T = mem::new(*s)
+//             Workaround: clone the VALUE — fn extractOwned(s: ~T) -> ^T = mem.new(*s)
 //
 // RULE MEM15: *T → ^T  (raw → owned)
 //             ALLOWED only inside unsafe { } blocks.
-//             Syntax: let h: ^T = unsafe { ^T::fromRaw(raw_ptr) }
+//             Syntax: let h: ^T = unsafe { ^T.fromRaw(raw_ptr) }
 //
 // RULE MEM16: &T → ~T  (borrow → shared)
 //             NOT ALLOWED. A borrow does not own the data.
-//             Workaround: let s: ~T = mem::share((*borrowed).clone())
+//             Workaround: let s: ~T = mem.share((*borrowed).clone())
 //
 // RULE MEM17: ^T → *T  (owned → raw)
 //             ALLOWED only inside unsafe { } blocks.
 //             Syntax: let p: *T = unsafe { owned_ptr.intoRaw() }
-//             You MUST call mem::free manually.
+//             You MUST call mem.free manually.
 //
 // RULE MEM18: FULL CONVERSION TABLE:
 //
@@ -1339,7 +1513,7 @@
 //   &T           unsafe    ✗         ✗         ✓ (copy)  ✗
 //   &mut T       unsafe    ✗         ✗         ✓ (coerce)✓ (reborrow)
 //
-//   ✓ = always allowed   ✗ = not allowed   explicit = needs mem:: function
+//   ✓ = always allowed   ✗ = not allowed   explicit = needs mem. function
 //   unsafe = only inside unsafe{}   (move) = moves the pointer   (clone) = ref count +1
 
 
@@ -1425,10 +1599,10 @@
 //   The original &mut borrow is suspended until the reborrow ends.
 //
 // RULE BRW4:  INTERIOR MUTABILITY (escape hatch for shared mutation)
-//   sync::Mutex<T> and sync::RwLock<T> provide safe interior mutability.
+//   sync.Mutex<T> and sync.RwLock<T> provide safe interior mutability.
 //   They hold a T behind a lock. The compiler treats the Mutex itself as
 //   immutable — mutation happens through the guard returned by .lock().
-//   sync::Atomic<T> provides lock-free interior mutability for primitives.
+//   sync.Atomic<T> provides lock-free interior mutability for primitives.
 //   These are the ONLY safe ways to mutate through a shared reference.
 //
 // RULE BRW5:  BORROW CHECKER ALGORITHM (NLL — compiler internals)
@@ -1452,16 +1626,16 @@
 //   Alignment of value T is respected. The entire block is one heap allocation.
 //
 // RULE ARC2:  REFCOUNT OPERATIONS
-//   ~T::clone()  → atomically increments refcount, returns new ~T pointing to same data.
-//   ~T::drop()   → atomically decrements refcount.
+//   ~T.clone()  → atomically increments refcount, returns new ~T pointing to same data.
+//   ~T.drop()   → atomically decrements refcount.
 //                  If refcount reaches 0: call deinit on T, then free the heap block.
 //   The atomic operations use ACQUIRE/RELEASE memory ordering (no SeqCst needed
 //   for the count itself, but the final drop uses ACQUIRE to synchronize deinit).
 //
 // RULE ARC3:  WEAK REFERENCES (cycle breaking)
-//   ~T can produce a weak: ~weak<T> via ~T::downgrade().
+//   ~T can produce a weak: ~weak<T> via ~T.downgrade().
 //   ~weak<T> does NOT increment the strong refcount.
-//   ~weak<T>::upgrade() → ~T?  (null if the strong refcount already hit 0).
+//   ~weak<T>.upgrade() → ~T?  (null if the strong refcount already hit 0).
 //   Weak references prevent reference cycles from leaking memory.
 //   Weak refcount is stored in a second atomic<uint64> in the same header block:
 //     Layout: [ strong: atomic<uint64> | weak: atomic<uint64> | value: T ]
@@ -1470,7 +1644,7 @@
 // RULE ARC4:  ~T IS NOT CLONEABLE BY DEFAULT
 //   Assigning a ~T copies the POINTER (increments refcount).
 //   var s2 := s1             → increments refcount, both point to same data.
-//   To deep-clone the VALUE: var s2 := mem::share((*s1).clone())
+//   To deep-clone the VALUE: var s2 := mem.share((*s1).clone())
 //   The distinction: pointer-clone (cheap, ~O(1)) vs value-clone (O(size of T)).
 //
 // RULE ARC5:  CYCLE DETECTION
@@ -1539,7 +1713,7 @@
 //
 // ── B.2  LOOKUP CHAIN ────────────────────────────────────────────────────────
 //
-// RULE NR2:  IDENTIFIER LOOKUP ORDER (for a bare name `x` — no :: or . prefix):
+// RULE NR2:  IDENTIFIER LOOKUP ORDER (for a bare name `x` — no . prefix, no import path):
 //
 //   Step 1 — LOCAL SCOPE STACK (innermost to outermost):
 //     Walk the scope stack from innermost (current block) outward.
@@ -1561,9 +1735,9 @@
 //
 //   Step 5 — IMPORTED MODULES (via aliases only):
 //     Bare names do NOT resolve across modules.
-//     Only names qualified with a module alias (alias::name) resolve here.
+//     Only names qualified with a module alias (alias.name) resolve here.
 //     Bare `x` will NOT find `x` from an imported module — you must write
-//     moduleAlias::x explicitly.
+//     moduleAlias.x explicitly.
 //
 //   Step 6 — BUILT-IN NAMES:
 //     true, false, null, void, never, any, Self, self, super,
@@ -1572,18 +1746,18 @@
 //   Step 7 — NOT FOUND:
 //     COMPILE ERROR: undefined name `x`. Did you mean: <suggestions from Levenshtein distance>?
 //
-// ── B.3  QUALIFIED NAME RESOLUTION (path::name or value.name) ────────────────
+// ── B.3  QUALIFIED NAME RESOLUTION (path.name or value.name) ────────────────
 //
-// RULE NR3:  MODULE PATH RESOLUTION (:: operator):
+// RULE NR3:  MODULE PATH RESOLUTION (:: in imports):
 //
-//   For `A::B::...::Z`:
+//   For import path `A::B::...::Z`:
 //     Step 1: Look up A in the current file's import aliases.
 //             If found, A is a module alias. Proceed.
 //             If not found: COMPILE ERROR: `A` is not an imported module alias.
-//     Step 2: Walk the :: chain left to right.
+//     Step 2: Walk the :: path segments left to right (import-time only).
 //             Each intermediate segment must be a module directory.
 //             The last segment (Z) is the item name inside the final module.
-//     Step 3: Look up Z in module A (or A::B::...'s) EXPORT TABLE only.
+//     Step 3: Look up Z in the resolved module's EXPORT TABLE only.
 //             priv symbols of other modules are never visible. COMPILE ERROR if Z is priv.
 //     Step 4: Z must be one of: fn, struct, class, enum, trait, interface, const, type.
 //             Z cannot be a module file itself — that would require another :: segment.
@@ -1731,7 +1905,7 @@
 //               panic("parse failed")                ← WRONG: use Result<T, ParseError>
 //
 // RULE ERR4:  try/catch catches PANICS ONLY. It does NOT catch Result errors.
-//             You cannot catch a Result::Err with try/catch. Match on Result instead.
+//             You cannot catch a Result.Err with try/catch. Match on Result instead.
 //
 // RULE ERR5:  DO NOT SILENTLY CATCH PANICS. If you catch a panic: log, report, or re-panic.
 //
@@ -1747,7 +1921,7 @@
 //             If the error types don't match exactly, define a From<SourceErr>
 //             impl on the target error type. The ? operator calls .into() automatically.
 //             fn readInt(path: str) -> Result<int, AppError> {
-//                 let s := fs::readFile(path)?    // IoError automatically into AppError
+//                 let s := fs.readFile(path)?    // IoError automatically into AppError
 //                 parseInt(s)?                    // ParseError automatically into AppError
 //             }
 
@@ -1921,14 +2095,14 @@
 //   Category                    Allowed at comptime?    Reason
 //   ─────────────────────────   ────────────────────    ──────────────────────────
 //   Heap allocation             ✗ NO                    No allocator exists at compile time
-//   mem::new / mem::share       ✗ NO                    Runtime memory ops
-//   File I/O (fs::*)            ✗ NO                    Filesystem not available to compiler
-//   Network I/O (net::*)        ✗ NO                    Network not available to compiler
+//   mem.new / mem.share       ✗ NO                    Runtime memory ops
+//   File I/O (fs.*)             ✗ NO                    Filesystem not available to compiler
+//   Network I/O (net.*)         ✗ NO                    Network not available to compiler
 //   Thread operations           ✗ NO                    No runtime threads during compile
 //   async / await               ✗ NO                    Requires async runtime
 //   Calling non-comptime fn     ✗ NO                    Would need runtime to execute
 //   Calling C functions (FFI)   ✗ NO                    C ABI is a runtime concept
-//   I/O (io::print etc.)        ✗ NO                    Runtime I/O
+//   I/O (io.print etc.)        ✗ NO                    Runtime I/O
 //   panic() at comptime         ✓ SPECIAL               Becomes COMPILE ERROR with message
 //   assert() at comptime        ✓ SPECIAL               Becomes COMPILE ERROR if false
 //   Mutable global var          ✗ NO                    Global state is runtime
@@ -1972,13 +2146,16 @@
 //            return comptime item descriptors. They cannot call runtime-only code.
 
 // ═══════════════════════════════════════════════════════════════════════════════
+// ═══════════════════════════════════════════════════════════════════════════════
 // CHAPTER 22 — MODULE RULES
 // ═══════════════════════════════════════════════════════════════════════════════
 //
 // RULE MOD1:  Every .vex or .vxl file is a module. No `package` or `module` keyword.
 // RULE MOD2:  Module name = filename without extension. Must be a valid identifier.
 //             File: math_utils.vex  → module name: math_utils
-//             File: std/io.vex      → module path: std::io
+//             File: std/io.vex      → module path written in imports as: std::io
+//             The :: in an import path is ONLY the filesystem path separator.
+//             It NEVER appears in expression context.
 // RULE MOD3:  Top-level visibility defaults (see Chapter 4 — Visibility for full table).
 // RULE MOD4:  priv = this file only. internal = same project dir. pub = anywhere.
 //
@@ -2021,6 +2198,7 @@
 //               NOT PRESENT: source code, priv function names, internal logic
 //
 // RULE MOD8:  IMPORT RESOLUTION ORDER (for: import X::Y):
+//             :: in import paths maps to / in the filesystem.
 //             Compiler searches in this order, stops at first match:
 //               1. <project_root>/X/Y.vex       local source (highest priority)
 //               2. <project_root>/X/Y.vxl       local compiled
@@ -2037,119 +2215,141 @@
 //             .vxl found → read type metadata header, type-check caller against it,
 //                          link pre-compiled machine code directly
 //
-// RULE MOD10: THREE IMPORT FORMS:
+// RULE MOD10: FOUR IMPORT FORMS — COMPLETE SPECIFICATION:
 //
-//   FORM 1 — full module import (original, unchanged behaviour):
+//   FORM 1a — full module import (plain):
 //               import module_path
-//               import module_path as alias
-//             Access: always use  moduleName::item  or  alias::item
+//             Access: always use  moduleName.item  (dot, not ::)
+//             The last path segment becomes the module alias.
 //             VALID:
-//               import std::io               → io::println("hello")
-//               import std::math             → math::sqrt(4.0)   math::PI
-//               import shapes                → shapes::Circle(3.0)
-//               import shapes as geo         → geo::Circle(3.0)
+//               import std::io               → io.println("hello")
+//               import std::math             → math.sqrt(4.0)   math.PI
+//               import shapes                → shapes.Circle(3.0)
 //
-//   FORM 2 — selective import (bring specific names into direct scope):
-//               import module_path { name1, name2, name3 }
-//               import module_path { name1 as local1, name2 }
-//             Access: use name directly OR use moduleName::name — both work.
+//   FORM 1b — full module import with alias:
+//               import module_path as alias
+//             Access: alias.item  (dot)
 //             VALID:
-//               import std::math { sqrt, PI }
+//               import std::io as sysio      → sysio.println("hello")
+//               import shapes as geo         → geo.Circle(3.0)
+//               import myapp::io as appIo    → appIo.someFunction()
+//
+//   FORM 2a — selective import (bring specific pub names into direct scope):
+//               from module_path use {name1, name2, name3}
+//             Access: use name directly OR use moduleName.name — BOTH always work.
+//             Only pub module-level items can be selectively imported (functions,
+//             types, constants). These are always "static" (module-level) items.
+//             Instance methods on a class CANNOT be selectively imported —
+//             you need an instance first.
+//             VALID:
+//               from std::math use {sqrt, PI}
 //                 sqrt(4.0)           → direct (no prefix needed)
-//                 math::sqrt(4.0)     → qualified — also still works
+//                 math.sqrt(4.0)      → qualified — also still works
 //                 PI                  → direct
-//               import std::math { sqrt as squareRoot, PI as Pi }
-//                 squareRoot(4.0)     → renamed direct
-//                 Pi                  → renamed direct
-//               import std::io { println, print }
+//               from std::io use {println, print}
 //                 println("hello")    → direct
-//                 io::println("hello") → qualified — also still works
-//               import mem::io as a { println }
-//                 println("hello")    → direct (uses mem::io's println)
-//                 a::println("hello") → qualified via alias
+//                 io.println("hello") → qualified — also still works
+//               from std::io use {println as p}
+//                 p("hello")          → renamed direct access
+//                 io.println("hello") → original qualified still works
+//                 println("hello")    → ERROR: `println` not brought in scope, only `p` is
+//
+//   FORM 2b — selective import with module alias:
+//               from module_path as alias use {name1, name2}
+//             Access: name directly OR alias.name — both work.
+//             VALID:
+//               from mem::io as mio use {println}
+//                 println("hello")    → direct (from mem.io)
+//                 mio.println("hello") → qualified via alias
 //
 //   FORM 3 — open import (bring ALL pub names into direct scope):
-//               import module_path { * }
-//             Access: use any pub name directly OR qualified — both work.
-//             VALID:
-//               import std::io { * }
-//                 println("hello")    → direct
-//                 io::println("hello") → qualified — also still works
+//               from module_path use {*}
+//             Access: any pub name directly OR qualified — both work.
 //             WARNING: compiler warns if any name shadows an existing in-scope name.
+//             VALID:
+//               from std::io use {*}
+//                 println("hello")    → direct
+//                 io.println("hello") → qualified — also works
 //
-//   The last :: segment in ANY form is always a module filename, never a fn/type/const.
-//   INVALID — COMPILE ERROR (in all three forms):
-//               import std::io::println      → no println.vex or println.vxl
-//               import std::math::PI         → no PI.vex or PI.vxl
-//               import shapes::Circle        → no Circle.vex or Circle.vxl
+//   SPECIAL — :: path may resolve to a subdirectory module:
+//               import std::io::parser   → std/io/parser.vex (another module file)
+//               from std::io::parser use {parse}  → selective from subdirectory module
+//             The last :: segment must ALWAYS be a .vex or .vxl filename (never a function).
 //
-// RULE MOD11: CALLING AFTER IMPORT — always use module prefix ::
+//   ILLEGAL — COMPILE ERROR:
+//               import std::io::println  → no println.vex exists → ERROR
+//               import std::math::PI     → no PI.vex exists → ERROR
+//               from std::io use {io::println}  → cannot use :: inside use {}: ERROR
+//               io::println("hello")     → :: in expression → ERROR
+//
+// RULE MOD11: AFTER IMPORT — ALWAYS USE DOT FOR ACCESS:
+//
 //               import std::io
-//               io::println("hello")      ← module::function
+//               io.println("hello")       ← module.function   (correct)
+//               io::println("hello")      ← COMPILE ERROR (:: in expression)
+//
 //               import std::math
-//               math::sqrt(16.0)          ← module::function
-//               math::PI                  ← module::constant
+//               math.sqrt(16.0)           ← module.function
+//               math.PI                   ← module.constant
+//
 //               import shapes
-//               shapes::Circle(3.0)       ← module::Type(args) = object creation
-//               shapes::Circle.unit()     ← module::Type.staticMethod
+//               shapes.Circle(3.0)        ← module.Type(args) = object creation
+//               shapes.Circle.unit()      ← module.Type.staticMethod
+//
+//               from std::io use {println}
+//               println("hello")          ← direct (selective import)
+//               io.println("hello")       ← still works (qualified form)
 //
 // RULE MOD12: IMPORT CONFLICT RULES — THREE CASES:
 //
-//   CASE A — MODULE NAME CONFLICT (same last segment):
-//     Two imports resolve to same name → COMPILE ERROR. Must alias one.
+//   CASE A — MODULE ALIAS CONFLICT (same last segment or same explicit alias):
+//     Two imports that would produce the same alias → COMPILE ERROR. Must alias one.
 //
-//     import std::io                ← name "io"
-//     import mem::io                ← name "io" — CONFLICT
-//     COMPILE ERROR: module name `io` is ambiguous.
+//     import std::io                ← alias "io"
+//     import mem::io                ← alias "io" — CONFLICT
+//     COMPILE ERROR: module alias `io` is ambiguous.
 //       Fix: import mem::io as memIo
 //     CORRECT:
-//       import std::io              ← io::println(...)
-//       import mem::io as memIo     ← memIo::flush(...)
+//       import std::io              ← io.println(...)
+//       import mem::io as memIo     ← memIo.flush(...)
 //
 //   CASE B — SELECTIVE IMPORT NAME CONFLICT:
 //     Same function/type name brought into direct scope from two modules.
 //     Resolved by SIGNATURE — same rules as function overloading:
 //
 //     DIFFERENT SIGNATURES → both imported, overload resolves at call site:
-//       import std::io   { println }    ← fn println(val: any)
-//       import std::log  { println }    ← fn println(val: str, level: int)
-//       println("hello")      → io::println    (str matches any)
-//       println("msg", 2)     → log::println   (str + int match)
+//       from std::io   use {println}    ← fn println(val: any)
+//       from std::log  use {println}    ← fn println(val: str, level: int)
+//       println("hello")      → std.io println    (str matches any)
+//       println("msg", 2)     → std.log println   (str + int match)
 //       println(3.14)         → COMPILE ERROR: ambiguous — both match
-//                               Fix: io::println(3.14) or log::println(str(3.14), 0)
+//                               Fix: io.println(3.14) or log.println(str(3.14), 0)
 //
-//     IDENTICAL SIGNATURES → COMPILE ERROR, must alias module:
-//       import std::io   { println }    ← fn println(val: any)
-//       import mylib::io { println }    ← fn println(val: any) ← same
-//       COMPILE ERROR: `println` from std::io and mylib::io have identical signature.
-//         Cannot resolve by overload. Fix: import mylib::io as myIo
-//         then use myIo::println("hello")
+//     IDENTICAL SIGNATURES → COMPILE ERROR, must use qualified form:
+//       from std::io   use {println}    ← fn println(val: any)
+//       from mylib::io use {println}    ← fn println(val: any) ← same signature
+//       COMPILE ERROR: `println` has identical signature in both modules.
+//         Fix: drop one `from` import, use qualified io.println / myLibIo.println
 //
-//     SAME APPLIES TO types and constants:
-//       import std::geo   { Point }     ← struct Point { x, y: float64 }
-//       import mylib::geo { Point }     ← struct Point { x, y: float64 } ← same layout
-//       COMPILE ERROR: `Point` imported from two modules with same definition.
-//         Fix: alias one module. import mylib::geo as myGeo
-//
-//   CASE C — OPEN IMPORT NAME CONFLICT ({ * } shadowing):
+//   CASE C — OPEN IMPORT NAME CONFLICT (from ... use {*} shadowing):
 //     Open import may shadow existing names — compiler WARNS (not error).
-//     Use qualified form moduleName::name to disambiguate when needed.
-//       import std::io { * }
-//       import std::log { * }         ← WARNING if println exists in both
-//       println("hello")              ← uses last imported module's println
-//       io::println("hello")          ← unambiguous qualified form
+//     Use qualified form moduleName.name to disambiguate when needed.
+//       from std::io  use {*}
+//       from std::log use {*}         ← WARNING if println exists in both
+//       println("hello")              ← uses LAST imported module's println
+//       io.println("hello")           ← unambiguous qualified form
 //
-//   SAME MODULE TWICE (always an error regardless of form or aliasing):
+//   SAME MODULE TWICE (always an error):
 //     import std::io
 //     import std::io as io2           ← COMPILE ERROR: same module imported twice
-
 //
-// RULE MOD13: Any number of modules with the same last segment can be imported as long as
-//             each gets a unique alias (or only one lacks an explicit alias).
+// RULE MOD13: Any number of modules may be imported as long as each alias is unique.
+//             Aliases are FILE-SCOPED — not visible to files that import this file.
 //
 // RULE MOD14: ALIAS NAMING RULES:
 //             Alias must be a valid identifier.
 //             Alias must be unique among all aliases in the current file.
+//             Forbidden as alias: mod, self, super, Self, any keyword.
 //
 // RULE MOD15: MODULE INITIALIZATION ORDER
 //
@@ -2168,19 +2368,9 @@
 //
 //   STEP 5 — fn deinit() execution at program exit in REVERSE initialization order.
 //
-//   EXAMPLE:
-//     main.vex imports: a, b
-//     a.vex imports: c
-//     b.vex imports: c
-//
-//     Initialization order: c, a, b, main
-//     Deinit order (reverse): main, b, a, c
-//
 //   GLOBAL VARIABLE INITIALIZATION (within a module):
 //     Global `var` declarations are initialized in TOP-TO-BOTTOM order within the file.
 //     Referencing a global var defined BELOW it in the same file = COMPILE ERROR.
-
-
 //
 // RULE MOD16: `mod` KEYWORD — CURRENT FILE MODULE SCOPE ACCESS
 //
@@ -2191,11 +2381,6 @@
 //   MEANING: mod.name always refers to a declaration at the TOP LEVEL of the
 //            current .vex file — the module scope — regardless of how deeply
 //            nested the code is inside classes, functions, or blocks.
-//
-//   WHY NEEDED: when a local variable, function parameter, or class field
-//   has the same name as a module-level declaration, bare name lookup finds
-//   the innermost scope first and the module-level name becomes unreachable
-//   without an explicit qualifier. `mod.name` always reaches module scope.
 //
 //   THREE-LEVEL ACCESS PATTERN:
 //     var x := 100                  ← module-level (file scope)
@@ -2209,16 +2394,10 @@
 //         }
 //     }
 //
-//   mod.name resolves ONLY to module-level declarations:
-//     mod.x          → module-level var/let/const x
-//     mod.helperFn() → module-level fn helperFn
-//     mod.MyType     → module-level struct/class/enum/type MyType
-//     mod.PI         → module-level const PI
-//
 //   mod.name does NOT resolve to:
 //     — instance fields           (use self.name)
 //     — local variables           (use bare name)
-//     — imported module items     (use moduleName::name)
+//     — imported module items     (use moduleName.name)
 //
 //   COMPILE ERRORS:
 //     var mod := 42               ERROR: `mod` is a reserved keyword
@@ -2228,13 +2407,12 @@
 //     for mod in list { }         ERROR: `mod` is a reserved keyword
 //     fn f(mod: int) { }          ERROR: `mod` is a reserved keyword
 
-
-
 // ═══════════════════════════════════════════════════════════════════════════════
 // CHAPTER 23 — IMPORT SYSTEM — FULL RULES
 // ═══════════════════════════════════════════════════════════════════════════════
 //
-// The import system handles four distinct cases. Each is described in full.
+// The import system handles four distinct source locations. Each is described
+// in full. Access after import is ALWAYS with dot (.), never with ::.
 //
 // ── CASE 1: STANDARD LIBRARY ─────────────────────────────────────────────────
 //
@@ -2242,9 +2420,14 @@
 //   They are distributed as .vxl (pre-compiled, no source required to ship).
 //   Folder name for stdlib is always `lib`.
 //
-//   import std::io        → <vex_install>/lib/std/io.vxl
-//   import std::math      → <vex_install>/lib/std/math.vxl
-//   import std::fs        → <vex_install>/lib/std/fs.vxl
+//   import std::io        → <vex_install>/lib/std/io.vxl    → alias: io
+//   import std::math      → <vex_install>/lib/std/math.vxl  → alias: math
+//   import std::fs        → <vex_install>/lib/std/fs.vxl    → alias: fs
+//
+//   After import — access with dot:
+//     io.println("hello")          ← pub fn println in io module
+//     math.sqrt(4.0)               ← pub fn sqrt in math module
+//     fs.readFile("x.txt")         ← pub fn readFile in fs module
 //
 // ── CASE 2: LOCAL PROJECT MODULES ────────────────────────────────────────────
 //
@@ -2254,41 +2437,38 @@
 //   Project layout:
 //     myproject/
 //       main.vex
-//       utils.vex              → import utils
+//       utils.vex              → import utils              → alias: utils
 //       mylib/
-//         shapes.vex           → import mylib::shapes
-//         math_utils.vex       → import mylib::math_utils
+//         shapes.vex           → import mylib::shapes      → alias: shapes
+//         math_utils.vex       → import mylib::math_utils  → alias: math_utils
 //
 //   In main.vex:
-//     import utils              → finds myproject/utils.vex
-//     import mylib::shapes      → finds myproject/mylib/shapes.vex
+//     import utils              → utils.helperFn()
+//     import mylib::shapes      → shapes.Circle(3.0)
 //
 // ── CASE 3: OFFICIAL VPM PACKAGES ────────────────────────────────────────────
 //
 //   Packages installed via `vpm install` are placed in the `libs/official/` folder.
-//   The folder name `libs` (plural) distinguishes installed packages from the `lib`
-//   stdlib folder.
 //
 //   Installed structure:
 //     <project_root>/
 //       libs/
 //         official/
-//           json@v2.1.0/          ← official registry package at exact version
+//           json@v2.1.0/
 //             json.vex
 //             parser.vex
 //           http@v1.4.0/
 //             http.vex
 //
 //   To import after installation:
-//     import json::parser         → resolves to libs/official/json@v2.1.0/parser.vex
-//     import http                 → resolves to libs/official/http@v1.4.0/http.vex
-//
-//   The compiler reads vex.toml to know which version to pick.
+//     import json::parser         → libs/official/json@v2.1.0/parser.vex → alias: parser
+//     import http                 → libs/official/http@v1.4.0/http.vex   → alias: http
+//     parser.parse(str)           ← access with dot
+//     http.get("https://...")     ← access with dot
 //
 // ── CASE 4: EXTERNAL URL PACKAGES ────────────────────────────────────────────
 //
-//   Packages installed from a custom URL (GitHub, direct URL, etc.) are placed in
-//   `libs/external/`.
+//   Packages installed from a custom URL are placed in `libs/external/`.
 //
 //   Installed structure:
 //     <project_root>/
@@ -2297,35 +2477,53 @@
 //           github.com/user/mathlib@v1.2.3/
 //             vectors.vex
 //             matrices.vex
-//           someurl.dev/pkgs/cryptoutils@main/
-//             cryptoutils.vex
 //
 //   To import:
-//     import vectors              → resolves to libs/external/github.com/user/mathlib@v1.2.3/vectors.vex
+//     import vectors       → libs/external/github.com/user/mathlib@v1.2.3/vectors.vex
+//     vectors.dotProduct(a, b)    ← access with dot
 //
-//   The vex.toml maps short names to full versioned paths.
+// ── SELECTIVE IMPORT — from...use — COMPLETE RULES ───────────────────────────
+//
+//   SYNTAX:
+//     from module_path use {name}
+//     from module_path use {name1, name2, name3}
+//     from module_path use {name as localAlias}
+//     from module_path use {name1 as alias1, name2}
+//     from module_path use {*}
+//     from module_path as alias use {name1, name2}
+//
+//   WHAT CAN BE IMPORTED (only pub module-level items):
+//     pub fn             → imported as a callable function (static/module-level)
+//     pub const          → imported as a constant value
+//     pub type / struct / class / enum / trait / interface  → imported as a type name
+//     pub var            → imported as a readable/writable global variable reference
+//
+//   WHAT CANNOT BE IMPORTED (requires an instance):
+//     instance methods   → cannot be selectively imported; need an object first
+//     instance fields    → cannot be imported; access via instance.field
+//
+//   After `from std::io use {println}`:
+//     println("hello")    → direct call (println is a pub fn in io, module-level)
+//     io.println("hello") → still works (qualified form always valid)
+//     println is NOT an instance method — it is a module-level static function.
+//
+//   After `from std::io use {println as print}`:
+//     print("hello")      → direct call via local alias
+//     io.println("hello") → original qualified form still works
+//     println("hello")    → COMPILE ERROR: println was imported as `print`, not println
 //
 // ── LIBRARY DISTRIBUTION — SOURCE vs COMPILED ────────────────────────────────
 //
-//   A library author can distribute their library in TWO forms:
-//
 //   FORM 1 — Source (.vex files):
 //     Users get full source. Can be audited. Compiled as part of their build.
-//     Place .vex files in your package folder.
-//     Any user importing the package recompiles from source.
 //
 //   FORM 2 — Compiled (.vxl files):
 //     Users get pre-compiled binary. Source is NEVER exposed.
 //     Build: vpm pack --lib mypackage.vex -o mypackage.vxl
-//     Distribute only the .vxl file.
 //     Users still get full type checking and autocomplete (from type metadata in .vxl).
 //     Users cannot read your source or see private implementations.
 //
-//   The import syntax is IDENTICAL for both forms. The caller does not need to
-//   know or care whether they are importing .vex or .vxl — the compiler handles it.
-//
-//   NOTE: You can upload a normal .vex source file OR a compiled .vxl library to VPM.
-//   If you upload .vxl, users never see your source. If you upload .vex, it's open source.
+//   The import syntax is IDENTICAL for both forms — the caller does not care.
 //
 // ── DISAMBIGUATION: lib vs libs ──────────────────────────────────────────────
 //
@@ -2335,14 +2533,11 @@
 //   `libs`  — plural. Used for all installed external packages in a project.
 //             <project_root>/libs/official/   (from official VPM registry)
 //             <project_root>/libs/external/   (from arbitrary URLs)
-//
-//   This naming prevents any collision between stdlib and user packages.
 
-// ═══════════════════════════════════════════════════════════════════════════════
 // CHAPTER 24 — CONCURRENCY RULES
 // ═══════════════════════════════════════════════════════════════════════════════
 //
-// RULE CO1:  thread::spawn(lambda) → Thread. Lambda must be Send.
+// RULE CO1:  thread.spawn(lambda) → Thread. Lambda must be Send.
 //            A type is Send if it's safe to transfer to another thread.
 //            ~T is Send. &T is Send if T is Sync. Raw *T is NOT Send.
 // RULE CO2:  channel<T>() → (Sender<T>, Receiver<T>). Unbuffered = synchronous.
@@ -2357,7 +2552,7 @@
 // RULE CO7:  async fn: cooperative concurrency (green threads / coroutines).
 //            No OS threads created. Multiplexed on thread pool by async runtime.
 // RULE CO8:  await suspends execution until Future resolves. Only inside async fn.
-// RULE CO9:  async::run(future) bridges async and sync code. Blocks current thread.
+// RULE CO9:  async.run(future) bridges async and sync code. Blocks current thread.
 // RULE CO10: Data races PREVENTED by the type system:
 //            Shared mutation requires Mutex or Atomic.
 //            Pure reads can be shared with &T / ~T.
@@ -2405,17 +2600,17 @@
 //                  *T raw pointer.
 //
 // RULE CO13: SEND/SYNC ENFORCEMENT
-//   thread::spawn(lambda): compiler checks lambda's closure captures are all Send.
+//   thread.spawn(lambda): compiler checks lambda's closure captures are all Send.
 //   If any capture is not Send: COMPILE ERROR.
 //     let r: &int = &x
-//     thread::spawn(move || -> { *r })   // COMPILE ERROR: &int is not Send
-//   channel::Sender<T>: T must be Send (data crosses thread boundary on push).
+//     thread.spawn(move || -> { *r })   // COMPILE ERROR: &int is not Send
+//   channel.Sender<T>: T must be Send (data crosses thread boundary on push).
 //   ~T is Sync if T: Sync (multiple threads can hold clones of ~T safely).
 //
 // ── C.2  CHANNEL RULES (CH1–CH5) ─────────────────────────────────────────────
 //
 // RULE CH1:  channel<T>() returns ALWAYS (Sender<T>, Receiver<T>) tuple.
-//            MUST destructure: let (tx, rx) := channel::channel<T>()
+//            MUST destructure: let (tx, rx) := channel.channel<T>()
 //            Cannot use channel result without destructuring.
 //
 // RULE CH2:  Receiver<T> implements Iterable<T>.
@@ -2515,21 +2710,21 @@
 //
 // RULE CO22: BLOCKING INSIDE ASYNC (forbidden pattern)
 //   Calling sync-blocking operations inside async fn blocks the entire OS thread:
-//     WRONG: thread::sleep(1s) inside async fn → blocks thread → starves tasks
-//     RIGHT: await async::sleep(1s) inside async fn → yields thread to other tasks
-//   Blocking I/O (fs::readFile sync form) inside async → LINT WARNING by default.
+//     WRONG: thread.sleep(1s) inside async fn → blocks thread → starves tasks
+//     RIGHT: await async.sleep(1s) inside async fn → yields thread to other tasks
+//   Blocking I/O (fs.readFile sync form) inside async → LINT WARNING by default.
 //   Use async variants of all I/O inside async fns.
 //
-// RULE CO23: async::spawn vs async::run
-//   async::spawn(f()) → starts task concurrently, does NOT await it.
+// RULE CO23: async.spawn vs async.run
+//   async.spawn(f()) → starts task concurrently, does NOT await it.
 //                        Returns JoinHandle<T>. Await later: await handle.
-//   async::run(f())   → blocks calling OS thread until complete.
+//   async.run(f())   → blocks calling OS thread until complete.
 //                        Use ONLY at sync→async boundary (e.g., in fn main()).
 //
-// RULE CO24: STRUCTURED CONCURRENCY with async::all / async::race
-//   async::all(f1(), f2(), f3()) → awaits ALL futures, returns tuple of results.
+// RULE CO24: STRUCTURED CONCURRENCY with async.all / async.race
+//   async.all(f1(), f2(), f3()) → awaits ALL futures, returns tuple of results.
 //   If any future returns Err: all remaining cancelled, Err propagated.
-//   async::race(f1(), f2()) → returns FIRST future to complete, cancels others.
+//   async.race(f1(), f2()) → returns FIRST future to complete, cancels others.
 //   Cancellation: when a future is dropped mid-execution, its destructor runs,
 //   releasing all resources it held (file handles, locks, allocations).
 //
@@ -2567,11 +2762,11 @@
 //            May change between program runs, Vex versions, or insertion patterns.
 //            For ordered iteration: .entries().sortBy(...) or use OrderedMap.
 //
-// RULE COL3: collections::OrderedMap<K,V>: iteration order = INSERTION ORDER. Guaranteed.
+// RULE COL3: collections.OrderedMap<K,V>: iteration order = INSERTION ORDER. Guaranteed.
 //            Preserves insertion order. O(n) more memory than [K:V].
 //
 // RULE COL4: {}T set: iteration order = UNSPECIFIED. Do NOT rely on it.
-//            For sorted iteration: .toList().sorted() or use collections::SortedSet.
+//            For sorted iteration: .toList().sorted() or use collections.SortedSet.
 //            SortedSet iterates in ascending order per T's Ord impl. Guaranteed.
 //
 // ── C.8  STRING RULES (STR1–STR8) — referenced in spec ──────────────────────
@@ -2600,11 +2795,11 @@
 //
 // RULE STR7: str comparison (==, <, >, etc.) → ORDINAL byte-by-byte comparison.
 //            NOT locale-aware. 'é' (0xC3 0xA9) > 'z' (0x7A) in ordinal order.
-//            Locale-aware comparison: text::collate(a, b) from std::text.
+//            Locale-aware comparison: text.collate(a, b) from std.text.
 //
-// RULE STR8: str::Builder for efficient concatenation.
+// RULE STR8: str.Builder for efficient concatenation.
 //            + operator on str allocates a new str each time. Use Builder in loops.
-//            var sb := str::Builder(); sb.append(s1); sb.append(s2); sb.toString()
+//            var sb := str.Builder(); sb.append(s1); sb.append(s2); sb.toString()
 //
 // ── C.9  STRUCT INIT AND STATIC FIELD RULES (SI1–SI3, SF1–SF3) ──────────────
 //
@@ -2625,7 +2820,7 @@
 //           Stored in DATA SEGMENT. NOT in struct instances. sizeof unaffected.
 //
 // RULE SF2: Access static field: TypeName.fieldName  (dot on TYPE NAME).
-//           NEVER: TypeName::fieldName  (:: is for modules only).
+//           NEVER: TypeName.fieldName  (:: is for modules only).
 //           NEVER: instanceVar.staticField  (COMPILE ERROR — static on instance).
 //
 // RULE SF3: Static fields are initialized ONCE, before fn init() runs.
@@ -2697,11 +2892,11 @@
 //               struct S*       *S            pointer to Vex @packed struct
 //               fn(*a,*b)->int  fn(*any,*any)->int32   function pointer
 // RULE FFI5:  Vex str is NOT null-terminated. Never pass str directly to C.
-//             Use ffi:: helpers from std::ffi:
-//               ffi::withCString(s, |ptr| -> { })     safest — ptr cannot escape
-//               ffi::toCString(s) -> ^[]byte          owned, auto-freed, use .ptr()
-//               ffi::fromCString(ptr: *byte) -> str   C → Vex (copies data)
-//               ffi::fromCStringLen(ptr, len) -> str
+//             Use ffi. helpers from std.ffi:
+//               ffi.withCString(s, |ptr| -> { })     safest — ptr cannot escape
+//               ffi.toCString(s) -> ^[]byte          owned, auto-freed, use .ptr()
+//               ffi.fromCString(ptr: *byte) -> str   C → Vex (copies data)
+//               ffi.fromCStringLen(ptr, len) -> str
 // RULE FFI6:  @export("c_name") makes a Vex fn callable from C.
 // RULE FFI7:  @extern("c_name") links a C fn under a different Vex name.
 // RULE FFI8:  C callbacks: the Vex function passed to C MUST be @export.
@@ -2750,7 +2945,7 @@
 //
 // ── DYNAMIC LOADING RULES ────────────────────────────────────────────────────
 //
-// RULE DYN1:  ffi::dlopen("libname.so") -> Result<DynLib, str>
+// RULE DYN1:  ffi.dlopen("libname.so") -> Result<DynLib, str>
 // RULE DYN2:  lib.symbol<FnType>("name") -> Result<FnType, str>
 // RULE DYN3:  All dynamic function calls must be inside unsafe { }.
 // RULE DYN4:  DynLib auto-unloads when it goes out of scope (RAII).
@@ -3026,7 +3221,7 @@
 //
 // RULE ABI_EL2:  TAG VALUE ASSIGNMENT
 //   Variants assigned tags in declaration order: 0, 1, 2, …
-//   Reserved tag value: uint32::MAX — used internally as "uninit sentinel".
+//   Reserved tag value: uint32.MAX — used internally as "uninit sentinel".
 //   For const enum: explicit integer values replace auto-assigned tags.
 //
 // RULE ABI_EL3:  NICHE OPTIMIZATION (automatic, no user syntax)
@@ -3052,7 +3247,7 @@
 //   ptr  → heap or rodata UTF-8 byte sequence. NOT null-terminated.
 //   len  → byte count (NOT codepoint count).
 //   String literals: ptr into LLVM rodata section, refcount not used.
-//   Heap strings: ptr into heap block managed by str::Builder or slice ops.
+//   Heap strings: ptr into heap block managed by str.Builder or slice ops.
 //
 // RULE ABI_SP2:  []T DYNAMIC LIST INTERNAL LAYOUT
 //   struct { ptr: *T, len: uint64, cap: uint64 }  // 24 bytes, align 8
@@ -3066,7 +3261,7 @@
 //   Open-addressing hash table. Fat pointer: { ptr: *MapBlock<K,V>, len, cap }
 //   Load factor threshold: 0.75 (resize when len > 0.75 * cap).
 //   Iteration order: NOT guaranteed. Depends on hash and insertion history.
-//   Use collections::OrderedMap<K,V> for guaranteed insertion order.
+//   Use collections.OrderedMap<K,V> for guaranteed insertion order.
 //
 // RULE ABI_SP4:  ~T ARC BLOCK LAYOUT
 //   struct ArcBlock<T> {
@@ -3340,20 +3535,20 @@
 //     — Stack unwinding (backtrace collection with -g builds).
 //
 //   String operations:
-//     — UTF-8 validation (str::from([]byte)).
+//     — UTF-8 validation (str.from([]byte)).
 //     — String formatting engine (f"..." with format specifiers).
 //     — String hashing (for map keys).
 //
 //   Async runtime:
 //     — Green thread scheduler (M:N thread model — many tasks on few OS threads).
-//     — Future poll loop (async::run()).
+//     — Future poll loop (async.run()).
 //     — I/O event loop (epoll/kqueue/IOCP per platform).
 //     — Task queue, work-stealing across OS threads.
 //     — The COMPILER generates Future state machines; the runtime SCHEDULES them.
 //
 //   Thread management:
-//     — thread::spawn: creates an OS thread.
-//     — thread::join: waits for OS thread completion.
+//     — thread.spawn: creates an OS thread.
+//     — thread.join: waits for OS thread completion.
 //     — Thread-local storage initialization.
 //
 //   Channel / sync primitives:
@@ -3399,18 +3594,18 @@
 //
 // RULE RTB6:  --no-rt FLAG (bare metal / OS kernel / WASM without WASI)
 //   With --no-rt, the following are UNAVAILABLE:
-//     — async runtime (no green threads, no async::run)
+//     — async runtime (no green threads, no async.run)
 //     — channel, Mutex, RwLock (require OS primitives)
-//     — thread::spawn (requires OS threads)
-//     — str::Builder with heap growth (no allocator)
+//     — thread.spawn (requires OS threads)
+//     — str.Builder with heap growth (no allocator)
 //     — fs::, net:: modules (require OS syscalls)
 //     — panic stack traces (no backtrace library)
 //     — Module init/deinit ordering (fn init() still runs, but called by user)
 //   Still AVAILABLE with --no-rt:
 //     — All compile-time features (comptime, generics, macros)
 //     — Stack memory, fixed arrays, tuples
-//     — Manual unsafe memory ops (asm, *T, mem::alloc with user-provided allocator)
-//     — math:: (pure computation, no allocations)
+//     — Manual unsafe memory ops (asm, *T, mem.alloc with user-provided allocator)
+//     — math.  (pure computation, no allocations)
 //     — All type system features
 //     — ARC (~T) IF user provides a custom allocator via:
 //         vex_alloc / vex_free function symbols in their build
@@ -3461,12 +3656,12 @@
 //        d. Initializes async runtime thread pool (if async is used).
 //        e. Calls fn init() for each module in topological dependency order.
 //   3. vex_rt_init() calls fn main().
-//   4. fn main() returns (or calls process::exit(code)).
+//   4. fn main() returns (or calls process.exit(code)).
 //   5. vex_rt_deinit():
 //        a. Calls fn deinit() for each module in REVERSE init order.
 //        b. Drains and shuts down async runtime (waits for pending tasks).
 //        c. Releases heap allocator.
-//   6. Process exits with main's return code (or exit code from process::exit).
+//   6. Process exits with main's return code (or exit code from process.exit).
 //
 // RULE RT3:  HEAP ALLOCATOR
 //   Default: jemalloc (better fragmentation behavior than system malloc).
@@ -3475,12 +3670,12 @@
 //     vex_free(ptr: *void)
 //     vex_realloc(ptr: *void, new_size: uint64, align: uint64) -> *void
 //   Custom allocator: implement these three symbols and link before vex_rt.
-//   Arena allocator (mem::Arena): bump pointer into a pre-allocated block.
+//   Arena allocator (mem.Arena): bump pointer into a pre-allocated block.
 //     Alloc is O(1) pointer bump. Free is O(1) reset of the entire arena.
 //     No per-object free. Use for request-scoped or frame-scoped allocation.
 //
 // RULE RT4:  STACK MANAGEMENT
-//   Each OS thread has a fixed stack (default 8 MB, configurable via thread::spawn).
+//   Each OS thread has a fixed stack (default 8 MB, configurable via thread.spawn).
 //   Stack guard page: unmapped page at the bottom of each thread stack.
 //   SIGSEGV on guard page → signal handler → panic("stack overflow").
 //   No segmented or growable stack. Stack size fixed at thread creation.
@@ -3519,7 +3714,7 @@
 //   This achieves near-CPU-bound utilization without OS thread overhead per task.
 //
 // RULE RT8:  ASYNC TASK LIFECYCLE
-//   1. async::run(future) or spawning a task creates a Task object.
+//   1. async.run(future) or spawning a task creates a Task object.
 //   2. Task is placed in the executor's local deque.
 //   3. Executor calls task.poll() on the task.
 //   4. poll() runs the task's state machine until it returns:
@@ -3555,21 +3750,21 @@
 //   OS notifies runtime → runtime calls Waker → task re-enqueued → poll resumes.
 //   All I/O in async tasks is NON-BLOCKING at the OS level.
 //
-// RULE RT11: async::run() vs thread::spawn()
-//   async::run(f()) → submits f to the async executor, BLOCKS the calling OS thread
+// RULE RT11: async.run() vs thread.spawn()
+//   async.run(f()) → submits f to the async executor, BLOCKS the calling OS thread
 //                     until f is complete. Used to bridge sync→async boundary.
-//   thread::spawn(lambda) → creates a new OS thread, non-blocking to caller.
-//                           thread::join() blocks until the OS thread finishes.
-//   Inside async fn: use async::spawn(f()) to spawn a non-blocking async task.
-//   Do NOT call blocking I/O (fs::readFile, net::connect in sync form) inside
+//   thread.spawn(lambda) → creates a new OS thread, non-blocking to caller.
+//                           thread.join() blocks until the OS thread finishes.
+//   Inside async fn: use async.spawn(f()) to spawn a non-blocking async task.
+//   Do NOT call blocking I/O (fs.readFile, net.connect in sync form) inside
 //   async fn — it blocks the OS thread and starves other tasks on that executor.
-//   Use the async variants instead: await fs::readFileAsync(path) etc.
+//   Use the async variants instead: await fs.readFileAsync(path) etc.
 //
 // RULE RT12: WAKER PROTOCOL
 //   A Waker is a reference-counted callback: fn wake(*const RawWaker).
 //   When a resource (channel, timer, I/O) is ready:
 //     resource.waker.wake() → re-enqueues the task in the executor's deque.
-//   The Future::poll() contract:
+//   The Future.poll() contract:
 //     If returning Pending: the future MUST ensure wake() will be called in future.
 //     If wake() is never called: the task hangs forever (programmer error).
 //   This is enforced by convention, not by the type system (same as Rust futures).
@@ -4002,7 +4197,7 @@
 //  All stdlib modules live under <vex_install>/lib/std/ and ship as .vxl.
 //  The name list below is expanded with FULL SIGNATURES for each module.
 //
-// ── std::io ───────────────────────────────────────────────────────────────────
+// ── std.io ───────────────────────────────────────────────────────────────────
 //
 //  fn println(val: any)                    print val + newline to stdout
 //  fn print(val: any)                      print val (no newline) to stdout
@@ -4017,7 +4212,7 @@
 //  fn stderr() -> Writer                   get stderr Writer handle
 //  fn stdin()  -> Reader                   get stdin Reader handle
 //
-// ── std::math ────────────────────────────────────────────────────────────────
+// ── std.math ────────────────────────────────────────────────────────────────
 //
 //  const PI:  float64 = 3.141592653589793
 //  const E:   float64 = 2.718281828459045
@@ -4055,7 +4250,7 @@
 //  fn hypot(x: float64, y: float64) -> float64    sqrt(x^2 + y^2)
 //  fn lerp(a: float64, b: float64, t: float64) -> float64
 //
-// ── std::mem ──────────────────────────────────────────────────────────────────
+// ── std.mem ──────────────────────────────────────────────────────────────────
 //
 //  fn new<T>(val: T) -> ^T                 allocate T on heap, single owner
 //  fn share<T>(val: T) -> ~T              allocate T on heap, ARC-counted
@@ -4074,7 +4269,7 @@
 //  }
 //  // Arena freed (block released) when Arena goes out of scope
 //
-// ── std::str ─────────────────────────────────────────────────────────────────
+// ── std.str ─────────────────────────────────────────────────────────────────
 //
 //  struct Builder {
 //      init()
@@ -4091,7 +4286,7 @@
 //  fn repeat(s: str, n: int) -> str
 //  fn format(fmt: str, ...any) -> str      like f"..." but at runtime
 //
-// ── std::fs ───────────────────────────────────────────────────────────────────
+// ── std.fs ───────────────────────────────────────────────────────────────────
 //
 //  fn readFile(path: str) -> Result<str, str>
 //  fn readBytes(path: str) -> Result<[]byte, str>
@@ -4139,7 +4334,7 @@
 //  fn readFileAsync(path: str) -> Future<Result<str, str>>  (use inside async fn)
 //  fn writeFileAsync(path: str, content: str) -> Future<Result<void, str>>
 //
-// ── std::thread ───────────────────────────────────────────────────────────────
+// ── std.thread ───────────────────────────────────────────────────────────────
 //
 //  fn spawn<T: Send>(f: fn() -> T) -> JoinHandle<T>
 //  struct JoinHandle<T> {
@@ -4153,7 +4348,7 @@
 //  fn unpark(handle: &JoinHandle<any>)  wake a parked thread
 //  fn hardwareConcurrency() -> uint     number of logical CPU cores
 //
-// ── std::async ────────────────────────────────────────────────────────────────
+// ── std.async ────────────────────────────────────────────────────────────────
 //
 //  fn run<T>(f: Future<T>) -> T              enter async from sync, blocks caller
 //  fn spawn<T>(f: Future<T>) -> JoinHandle<T> fire-and-forget async task
@@ -4164,7 +4359,7 @@
 //  fn timeout<T>(f: Future<T>, dur: Duration) -> Future<Result<T, str>>
 //  fn block<T>(sync_fn: fn() -> T) -> Future<T>  run blocking fn on thread pool
 //
-// ── std::sync ────────────────────────────────────────────────────────────────
+// ── std.sync ────────────────────────────────────────────────────────────────
 //
 //  struct Mutex<T> {
 //      init(value: T)
@@ -4207,7 +4402,7 @@
 //      fn call(f: fn())   // run f exactly once across all threads, ever
 //  }
 //
-// ── std::channel ─────────────────────────────────────────────────────────────
+// ── std.channel ─────────────────────────────────────────────────────────────
 //
 //  fn channel<T: Send>() -> (Sender<T>, Receiver<T>)         unbuffered
 //  fn channel<T: Send>(capacity: uint) -> (Sender<T>, Receiver<T>)  buffered
@@ -4222,7 +4417,7 @@
 //      fn iter() -> Iterator<T>     iterate until closed+drained
 //  }
 //
-// ── std::time ────────────────────────────────────────────────────────────────
+// ── std.time ────────────────────────────────────────────────────────────────
 //
 //  struct Duration {
 //      static fn zero() -> Duration
@@ -4248,7 +4443,7 @@
 //  fn format(t: Instant, fmt: str) -> str
 //  // Duration literals: 1s 500ms 100us 50ns  (lexer sugar, type Duration)
 //
-// ── std::net ─────────────────────────────────────────────────────────────────
+// ── std.net ─────────────────────────────────────────────────────────────────
 //
 //  fn get(url: str) -> Future<Result<Response, str>>
 //  fn post(url: str, body: str, contentType: str = "application/json") -> Future<Result<Response, str>>
@@ -4275,7 +4470,7 @@
 //  }
 //  fn listen(host: str, port: int, handler: fn(TcpSocket)) -> Future<Result<void, str>>
 //
-// ── std::collections ─────────────────────────────────────────────────────────
+// ── std.collections ─────────────────────────────────────────────────────────
 //
 //  struct Queue<T> {
 //      init()
@@ -4332,7 +4527,7 @@
 //      fn iter() -> Iterator<T>           ascending order guaranteed
 //  }
 //
-// ── std::process ─────────────────────────────────────────────────────────────
+// ── std.process ─────────────────────────────────────────────────────────────
 //
 //  fn exit(code: int) -> never         terminate process immediately
 //  fn args() -> []str                  command-line arguments (args[0] = program name)
@@ -4341,7 +4536,7 @@
 //  fn exec(cmd: str, args: []str) -> Result<ExitStatus, str>   run child process
 //  struct ExitStatus { code: int, success: bool }
 //
-// ── std::json ────────────────────────────────────────────────────────────────
+// ── std.json ────────────────────────────────────────────────────────────────
 //
 //  fn parse(s: str) -> Result<JsonValue, str>
 //  fn stringify(val: JsonValue, pretty: bool = false) -> str
@@ -4357,7 +4552,7 @@
 //      Object([str:JsonValue])
 //  }
 //
-// ── std::crypto ──────────────────────────────────────────────────────────────
+// ── std.crypto ──────────────────────────────────────────────────────────────
 //
 //  fn sha256(data: []byte) -> [32]byte
 //  fn sha512(data: []byte) -> [64]byte
@@ -4375,14 +4570,14 @@
 
 
 // ████████████████████████████████████████████████████████████████████████████████
-// STDLIB MISSING DEMOS — std::ffi, std::os, std::text, std::str
+// STDLIB MISSING DEMOS — std.ffi, std.os, std.text, std.str
 // ████████████████████████████████████████████████████████████████████████████████
 
 // ════════════════════════════════════════════════════════════════════════════════
 // [RULES FILE] — add to Chapter 31 (Standard Library Core) — missing modules
 // ════════════════════════════════════════════════════════════════════════════════
 
-// ── std::ffi (full signatures, supplements interop chapter) ──────────────────
+// ── std.ffi (full signatures, supplements interop chapter) ──────────────────
 //
 //  fn withCString(s: str, f: fn(*byte) -> R) -> R
 //    Converts s to a null-terminated C string, calls f(ptr), then frees.
@@ -4411,7 +4606,7 @@
 //  fn syscall(number: int, ...args: int) -> int    (unsafe)
 //    Direct OS system call. Platform-specific number. All args as int-sized.
 //
-// ── std::os ──────────────────────────────────────────────────────────────────
+// ── std.os ──────────────────────────────────────────────────────────────────
 //
 //  fn platform() -> str        "linux" | "windows" | "macos" | "android" | "wasm"
 //  fn arch()     -> str        "x86_64" | "arm64" | "riscv64" | "wasm32"
@@ -4433,7 +4628,7 @@
 //  fn setrlimit(resource: RlimitResource, soft: uint64, hard: uint64) -> Result<void, str>
 //  enum RlimitResource { NOFILE, STACK, AS, CORE, CPU, DATA }
 //
-// ── std::text ────────────────────────────────────────────────────────────────
+// ── std.text ────────────────────────────────────────────────────────────────
 //
 //  fn collate(a: str, b: str) -> int
 //    Locale-aware string comparison. Returns -1, 0, 1.
@@ -4469,7 +4664,7 @@
 //    Decode bytes from given encoding to UTF-8 str.
 //  enum Encoding { UTF8, UTF16LE, UTF16BE, UTF32LE, UTF32BE, Latin1, ASCII }
 //
-// ── std::str (module — supplements str built-in type) ────────────────────────
+// ── std.str (module — supplements str built-in type) ────────────────────────
 //
 //  struct Builder {  ... (see Chapter 31 above) ... }
 //  fn join(sep: str, parts: []str) -> str
@@ -4530,7 +4725,7 @@
 // GENERIC FN         fn max<T: Ord>(a: T, b: T) -> T = if a>b {a} else {b}
 // MULTIPLE RETURN    fn f() -> (int, str) { (1, "hi") }
 // LAMBDA             |x: int| -> x * 2
-// NO-PARAM LAMBDA    || -> io::println("hi")
+// NO-PARAM LAMBDA    || -> io.println("hi")
 // CLOSURE COPY       copy |x| -> x + captured
 // CLOSURE MOVE       move |x| -> use_owned(x)
 //
@@ -4560,7 +4755,7 @@
 // STATIC METHOD      User.maxAge()                        Point.origin()
 // INSTANCE METHOD    u.greet()   u.name   alice.promote(Role.Editor)
 // INTERFACE          interface Drawable { fn draw(); fn area() -> float64 }
-// TRAIT              trait Printable { fn toString() -> str; fn print() = io::print(toString()) }
+// TRAIT              trait Printable { fn toString() -> str; fn print() = io.print(toString()) }
 // IMPL BLOCK         impl str { fn shout() -> str = self.upper() + "!" }
 //
 // GENERIC STRUCT     struct Box<T> { value: T, init(value), fn get() -> T = self.value }
@@ -4572,16 +4767,16 @@
 // ERROR PROP         let v := f()?
 // OPTION             var x: int? = null   // T? IS the option type
 //
-// OWNED HEAP         var h: ^str = mem::new("hi")   *h   move h
-// SHARED HEAP        var s: ~str = mem::share("hi")  s.clone()
+// OWNED HEAP         var h: ^str = mem.new("hi")   *h   move h
+// SHARED HEAP        var s: ~str = mem.share("hi")  s.clone()
 // BORROW             fn f(x: &int)   fn f(x: &mut int)
-// RAW POINTER        unsafe { var p: *int = mem::alloc(4) }
+// RAW POINTER        unsafe { var p: *int = mem.alloc(4) }
 //
-// THREAD             let t := thread::spawn(|| -> { work() });  t.join()
+// THREAD             let t := thread.spawn(|| -> { work() });  t.join()
 // CHANNEL            let (s, r) := channel<int>(100);  s.push(1);  for v in r { }
 // MUTEX              let m := Mutex<int>(0);  let g := m.lock();  *g += 1
 // ASYNC              async fn f() -> Result<T, E> { let x := await g()? }
-// RUN ASYNC          async::run(myAsyncFn())
+// RUN ASYNC          async.run(myAsyncFn())
 //
 // COMPTIME CONST     comptime const N := factorial(10)
 // COMPTIME FN        comptime fn f(n: int) -> int { ... }
@@ -4590,13 +4785,13 @@
 // C CALL             extern "C" { fn printf(fmt: *byte, ...any) -> int32 }
 // C LINK             extern "C" link("libssl") { fn SSL_new(ctx: *any) -> *any }
 // UNSAFE BLOCK       unsafe { *raw_ptr = 42 }
-// C STRING           ffi::withCString(s, |ptr| -> { unsafe { strlen(ptr) } })
+// C STRING           ffi.withCString(s, |ptr| -> { unsafe { strlen(ptr) } })
 // EXPORT .so         @export("fn_name") pub fn f(a: int32) -> int32 = a
 // EXPORT WASM        @wasmExport("fn_name") pub fn f(a: int32) -> int32 = a
-// DYNAMIC LOAD       let lib := ffi::dlopen("lib.so").unwrap()
+// DYNAMIC LOAD       let lib := ffi.dlopen("lib.so").unwrap()
 // INLINE ASM         asm x86_64 { "rdtsc"; out("rax") result }
 //
-// MODULE CALL        io::println("x")   math::sqrt(4.0)   shapes::Circle(3.0)
+// MODULE CALL        io.println("x")   math.sqrt(4.0)   shapes.Circle(3.0)
 // IMPORT             import std::io        → stdlib
 // IMPORT LOCAL       import shapes         → shapes.vex (source) or shapes.vxl (compiled)
 // IMPORT ALIAS       import shapes as geo  → geo::Circle  geo::rectArea
@@ -4610,7 +4805,7 @@
 // BUILD BOTH         vex build --lib --shared mylib.vex
 // VISIBILITY         pub fn f()    priv var x: int    internal struct S
 // DECORATORS         @inline @pure @test @bench @override @deprecated("msg") @derive(Clone)
-// PIPE               "  hi  " |> str::trim |> str::upper   →  "HI"
+// PIPE               "  hi  " |> str.trim |> str.upper   →  "HI"
 // SPREAD             [...a, ...b, extra]    fn call(...list)
 // STRING INTERP      f"x={x} sum={a+b} hex={n:#x}"
 // MULTILINE STR      `SELECT * FROM users WHERE active=true`
@@ -4653,7 +4848,7 @@
 //
 // RULE IMP2:  IMPORT RESOLUTION IS EAGER AND COMPLETE
 //   Every import must resolve at compile time. There is no deferred/dynamic
-//   module loading at runtime (except ffi::dlopen for C libraries — not Vex modules).
+//   module loading at runtime (except ffi.dlopen for C libraries — not Vex modules).
 //   If any import cannot be resolved: the ENTIRE build fails immediately with a
 //   clear error naming the missing module and the file that tried to import it.
 //
@@ -4693,8 +4888,8 @@
 // RULE VIS8:  RE-EXPORT (making an imported symbol visible to importers of your module)
 //   By default, importing a symbol does NOT re-export it.
 //   To re-export: declare a `pub` type alias or wrapper in your module:
-//     pub type Vec3 = math::Vec3          // re-exports math's Vec3 under your module
-//     pub fn sqrt(x: float64) -> float64 = math::sqrt(x)   // wrapper fn
+//     pub type Vec3 = math.Vec3          // re-exports math's Vec3 under your module
+//     pub fn sqrt(x: float64) -> float64 = math.sqrt(x)   // wrapper fn
 //   There is no `pub import` syntax. Re-export must be explicit.
 //
 // ── C.3  IMPORT ALIAS SCOPING RULES ──────────────────────────────────────────
@@ -4702,7 +4897,7 @@
 // RULE IMP4:  IMPORT ALIAS SCOPE
 //   Import aliases are FILE-SCOPED. They are NOT inherited by sub-imports or
 //   transitively available to other files.
-//   File A imports std::io as myio → alias `myio` exists ONLY in file A.
+//   File A imports std.io as myio → alias `myio` exists ONLY in file A.
 //   File B imports file A → file B does NOT get `myio`. File B must import its own.
 //
 // RULE IMP5:  ALIAS SHADOWING
@@ -4762,27 +4957,27 @@ fn nameResolutionDemo() {
 
     {
         var x := 2                    // shadows outer x in this scope
-        io::println(x)                // 2 (inner scope)
+        io.println(x)                // 2 (inner scope)
     }
-    io::println(x)                    // 1 (outer x restored)
+    io.println(x)                    // 1 (outer x restored)
 
     // Qualified module name required — bare names don't cross module boundaries
-    io::println("must use io:: prefix")  // correct
+    io.println("must use io. prefix")   // correct
     // println("hi")                  // COMPILE ERROR: undefined name `println`
 
     // Static method via type name (dot on TYPE, not instance)
     let origin := Point.origin()      // TypeName.staticMethod()
-    // Point::origin()                // COMPILE ERROR: :: is for modules only
+    // TypeName::staticMethod()      // COMPILE ERROR: :: never valid in expressions
 
     // Module function via alias
-    let sq := math::sqrt(16.0)        // module::fn
+    let sq := math.sqrt(16.0)        // module.fn
 
     // UFCS — free function callable as method if first param matches
     // fn double(x: int) -> int = x * 2
     // let n := 5.double()            // valid if double(int)->int exists in scope
 
     // Accessing module-level global from within a fn
-    io::println(moduleGlobal)         // resolved at Step 4 (module top-level scope)
+    io.println(moduleGlobal)         // resolved at Step 4 (module top-level scope)
 }
 
 // ──────────────────────────────────────────────────────────────────────────────
@@ -4800,7 +4995,7 @@ internal fn internalFunction() -> str = "same directory only"
 
 // Re-export pattern (there is no pub import — must wrap explicitly)
 pub type ReExportedPoint = Point          // re-exports Point under this module's namespace
-pub fn wrapSqrt(x: float64) -> float64 = math::sqrt(x)  // wrapper re-export
+pub fn wrapSqrt(x: float64) -> float64 = math.sqrt(x)  // wrapper re-export
 
 // Conditional platform import
 #if OS == "linux" {
@@ -4829,7 +5024,7 @@ fn printIfOrd<T: Ord + Printable>(a: T, b: T) {
 // DYNAMIC DISPATCH — single compiled function, vtable call overhead
 fn printDrawable(shape: Drawable) {
     shape.draw()
-    io::println(f"area = {shape.area():.2f}")
+    io.println(f"area = {shape.area():.2f}")
 }
 // Above compiles ONCE. shape is a fat pointer {data_ptr, vtable_ptr}.
 // shape.draw() → indirect call through vtable.
@@ -4899,9 +5094,9 @@ fn abiLayoutDemo() {
     comptime const C_SIZE       := sizeof(CCompatLayout)
     comptime const SIMD_ALIGN   := alignof(Simd128)
 
-    io::println(f"DefaultLayout size: {DEFAULT_SIZE}")
-    io::println(f"CCompatLayout size: {C_SIZE}")
-    io::println(f"Simd128 alignment: {SIMD_ALIGN}")
+    io.println(f"DefaultLayout size: {DEFAULT_SIZE}")
+    io.println(f"CCompatLayout size: {C_SIZE}")
+    io.println(f"Simd128 alignment: {SIMD_ALIGN}")
 
     // str internal: fat pointer {ptr, len} = 16 bytes
     comptime const STR_SIZE := sizeof(str)        // 16
@@ -4946,11 +5141,11 @@ fn getUser(id: int) -> Result<User, ServiceError> {
 fn errorLoweringDemo() {
     // ? chains — each ? is a conditional branch to early return on error
     match getUser(42) {
-        Ok(u)  => io::println(u.greet())
+        Ok(u)  => io.println(u.greet())
         Err(e) => match e {
-            ServiceError.Database(db) => io::println(f"DB error: {db}")
-            ServiceError.NotFound(id) => io::println(f"user {id} not found")
-            ServiceError.Unauthorized => io::println("unauthorized")
+            ServiceError.Database(db) => io.println(f"DB error: {db}")
+            ServiceError.NotFound(id) => io.println(f"user {id} not found")
+            ServiceError.Unauthorized => io.println("unauthorized")
         }
     }
 
@@ -4982,13 +5177,13 @@ fn runtimeBoundaryDemo() {
     // 1. Borrow safety — no runtime check, compiler verified
     var data := [1, 2, 3, 4, 5]
     let view: &[]int = &data       // borrow — compiler ensures data outlives view
-    io::println(f"len={view.len()}")
+    io.println(f"len={view.len()}")
     // data.clear()                // COMPILE ERROR — data borrowed by view
 
     // 2. Move tracking — no runtime check
-    var owned: ^str = mem::new("owned")
+    var owned: ^str = mem.new("owned")
     let taken := move owned
-    // io::println(*owned)         // COMPILE ERROR at compile time, not runtime
+    // io.println(*owned)         // COMPILE ERROR at compile time, not runtime
 
     // 3. Exhaustive match — no runtime "unhandled case" — compiler verified
     enum TwoVariants { A, B }
@@ -5002,7 +5197,7 @@ fn runtimeBoundaryDemo() {
     // ── Things the RUNTIME handles ────────────────────────────────────────────
 
     // 4. ARC refcount — runtime atomic operation on each clone/drop
-    var s: ~str = mem::share("arc string")
+    var s: ~str = mem.share("arc string")
     var s2 := s.clone()    // runtime: atomic increment refcount
     // s2 dropped here:    // runtime: atomic decrement; free if 0
 
@@ -5012,11 +5207,11 @@ fn runtimeBoundaryDemo() {
     let safe := arr.get(5) ?? -1   // safe: returns null instead of panicking
 
     // 6. Async scheduling — runtime green thread scheduler
-    let result2 := async::run(async fn() -> int {
-        await async::sleep(10ms)
+    let result2 := async.run(async fn() -> int {
+        await async.sleep(10ms)
         42
     }())
-    io::println(f"async result: {result2}")
+    io.println(f"async result: {result2}")
 
     // 7. panic — runtime prints message + stack trace + calls abort()
     let x := 5
@@ -5026,8 +5221,8 @@ fn runtimeBoundaryDemo() {
 
     // 8. ^T freed exactly when its scope ends — compiler inserts free call
     {
-        var temp: ^[]int = mem::new([1, 2, 3])
-        io::println(f"temp len={temp.len()}")
+        var temp: ^[]int = mem.new([1, 2, 3])
+        io.println(f"temp len={temp.len()}")
     }  // ← compiler inserts vex_free(temp) HERE, exactly at this brace
 
     // No GC pause. No GC thread. No GC metadata on heap objects.

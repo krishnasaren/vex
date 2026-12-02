@@ -283,6 +283,11 @@ ParseResult<StmtNode*> Parser::parseForStmt() {
 
     auto* stmt = ctx_.make<ForStmt>(loc);
 
+    // Async iteration: `for await value in asyncIterator { ... }`.
+    // Keep the marker on the AST so sema can enforce an async function
+    // context and IR generation can select the async iterator protocol.
+    if (match(TokenKind::KW_await)) stmt->isAsync = true;
+
     // Pattern-based: for (a, b) in expr
     if (check(TokenKind::LParen)) {
         stmt->isDestructuring = true;

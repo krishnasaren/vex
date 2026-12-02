@@ -112,6 +112,49 @@ ParseResult<ExprNode*> Parser::parsePostfix(ExprNode* base) {
     while (true) {
         TokenKind k = current().kind();
 
+        // Explicit generic calls: f<int>(value) and Type<A, B>(value).
+        // A '<' remains a comparison unless a matching '>' is immediately
+        // followed by '('. The lexer intentionally does not disambiguate
+        // generic angle brackets from comparison operators.
+        if (k == TokenKind::Less &&
+            (base->is(ASTNodeKind::IdentExpr) ||
+             base->is(ASTNodeKind::MemberExpr))) {
+            uint32_t depth = 0;
+            uint32_t offset = 0;
+            bool closed = false;
+            for (;;) {
+                TokenKind look = peek(offset).kind();
+                if (look == TokenKind::Less) {
+                    ++depth;
+                } else if (look == TokenKind::Greater) {
+                    if (depth == 0) break;
+                    if (--depth == 0) { closed = true; break; }
+                } else if (look == TokenKind::Eof ||
+                           look == TokenKind::Semicolon ||
+                           look == TokenKind::LBrace) {
+                    break;
+                }
+                ++offset;
+            }
+            if (closed && peek(offset + 1).kind() == TokenKind::LParen) {
+                auto loc = currentLoc();
+                advance(); // '<'
+                auto* call = ctx_.make<CallExpr>(loc, base);
+                while (!check(TokenKind::Greater) && !atEnd()) {
+                    auto type = parseType();
+                    if (!type.ok()) return ParseResult<ExprNode*>::error();
+                    call->typeArgs.push_back(type.get());
+                    if (!match(TokenKind::Comma)) break;
+                }
+                if (!expectConsume(TokenKind::Greater,
+                                   "expected '>' after explicit generic arguments"))
+                    return ParseResult<ExprNode*>::error();
+                call->args = parseArgList();
+                base = call;
+                continue;
+            }
+        }
+
         // Function call: expr(args)
         if (k == TokenKind::LParen) {
             base = parseCallExpr(base).get();
@@ -216,11 +259,12 @@ ParseResult<ExprNode*> Parser::parsePostfix(ExprNode* base) {
             continue;
         }
 
-        // Module path: module::item (only in import context)
+        // `::` is a module-path separator only in import declarations.
+        // Member access in expressions is always `.`.
         if (k == TokenKind::ColonColon) {
-            base = parseModulePathExpr(base).get();
-            if (!base) return ParseResult<ExprNode*>::error();
-            continue;
+            diags_.report(DiagID::SEMA_ColonColonOutsideImport, currentLoc(),
+                          "'::' is only valid in import/from module paths; use '.' for member access");
+            return ParseResult<ExprNode*>::error();
         }
 
         break;
@@ -240,6 +284,23 @@ ParseResult<ExprNode*> Parser::parseUnary() {
         if (!operand.ok()) return operand;
         auto* u = ctx_.make<UnaryExpr>(loc, k, operand.get());
         return ParseResult<ExprNode*>(u);
+    }
+
+    if (k == TokenKind::KW_await) {
+        advance();
+        auto inner = parseUnary();
+        if (!inner.ok()) return inner;
+        return ParseResult<ExprNode*>(ctx_.make<AwaitExpr>(loc, inner.get()));
+    }
+
+    if (k == TokenKind::KW_yield) {
+        advance();
+        const bool isFrom = match(TokenKind::Star);
+        if (check(TokenKind::Semicolon) || check(TokenKind::RBrace) || atEnd())
+            return ParseResult<ExprNode*>(ctx_.make<YieldExpr>(loc, nullptr, isFrom));
+        auto value = parseUnary();
+        if (!value.ok()) return value;
+        return ParseResult<ExprNode*>(ctx_.make<YieldExpr>(loc, value.get(), isFrom));
     }
 
     // comptime expr
@@ -469,19 +530,11 @@ ParseResult<ExprNode*> Parser::parseIdentifierExpr() {
     std::string_view name = ctx_.intern(current().text());
     advance();
 
-    // Module path: Name::Item  (only valid after import in sema)
+    // Module paths are parsed by import declarations, never as expressions.
     if (check(TokenKind::ColonColon)) {
-        auto* mpe = ctx_.make<ModulePathExpr>(loc);
-        mpe->segments.push_back(name);
-        while (match(TokenKind::ColonColon)) {
-            if (!check(TokenKind::Identifier)) {
-                expectedError("identifier after '::'");
-                break;
-            }
-            mpe->segments.push_back(ctx_.intern(current().text()));
-            advance();
-        }
-        return ParseResult<ExprNode*>(mpe);
+        diags_.report(DiagID::SEMA_ColonColonOutsideImport, currentLoc(),
+                      "'::' is only valid in import/from module paths; use '.' for member access");
+        return ParseResult<ExprNode*>::error();
     }
 
     auto* id = ctx_.make<IdentExpr>(loc, name);

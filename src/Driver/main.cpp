@@ -1,281 +1,564 @@
-// vex/Driver/main.cpp — VEX Compiler entry point
+
+// src/Driver/main.cpp
+// VEX Compiler — Main driver and compilation pipeline
+
 #include "vex/Core/VexContext.h"
 #include "vex/Core/DiagnosticConsumer.h"
 #include "vex/Core/MemoryBuffer.h"
 #include "vex/Core/Version.h"
+
 #include "vex/AST/ASTContext.h"
 #include "vex/AST/ASTDumper.h"
+
 #include "vex/Lexer/Lexer.h"
 #include "vex/Parser/Parser.h"
 #include "vex/Sema/Sema.h"
+
 #include "vex/IR/IRGen.h"
 #include "vex/IR/VexIR.h"
+
 #include "vex/CodeGen/CodeGen.h"
 #include "vex/Driver/Options.h"
+#include "vex/Linker/VexLinker.h"
+#include "vex/Linker/LinkerOptions.h"
+
 #include "llvm/Support/raw_ostream.h"
+#include "llvm/IR/Verifier.h"
+
 #include <cstdio>
-#include <iostream>
-#include <unistd.h>
+#include <cstdlib>
 #include <cstring>
+
 #include <string>
+#include <string_view>
 #include <vector>
 #include <filesystem>
 
+#include <unistd.h>
+#include <sys/wait.h>
+
+namespace fs = std::filesystem;
+
 using namespace vex;
 
-// ── Version / help ────────────────────────────────────────────────────────────
+
+// ============================================================
+// Version
+// ============================================================
 
 static void printVersion() {
-    fprintf(stdout,
-        "VEX Compiler v%s (language v%s)\n"
-        "LLVM backend v%s\n",
+    std::fprintf(stdout,
+        "VEX Compiler v%s\n"
+        "VEX Language v%s\n"
+        "LLVM Backend v%s\n",
         std::string(VEX_VERSION_STRING).c_str(),
         std::string(VEX_LANGUAGE_VERSION).c_str(),
         std::string(VEX_TARGET_LLVM_VERSION).c_str());
 }
 
-static void printHelp(const char* prog) {
-    fprintf(stderr,
-        "VEX Compiler v%s\n"
-        "Usage: %s [options] <file.vex> ...\n\n"
-        "Options:\n"
-        "  -o <file>        Output file\n"
-        "  -O0/-O1/-O2/-O3  Optimisation level (default: -O0)\n"
-        "  -Os              Optimise for size\n"
-        "  -g               Emit debug information\n"
-        "  --target <t>     Target triple  (default: host)\n"
-        "  -c               Compile to object file only (.o)\n"
-        "  -shared          Build as shared library\n"
-        "  --emit-llvm      Emit LLVM IR (.ll)\n"
-        "  -S               Emit assembly (.s)\n"
-        "  --check          Type-check only, no codegen\n"
-        "  --dump-ast       Print AST to stdout\n"
-        "  --dump-ir        Print VEX IR and LLVM IR\n"
-        "  -Werror          Warnings as errors\n"
-        "  --version        Show compiler version\n"
-        "  -h --help        Show this help\n\n"
-        "Examples:\n"
-        "  vexc hello.vex              → hello (executable)\n"
-        "  vexc hello.vex -o greet     → greet\n"
-        "  vexc --emit-llvm hello.vex  → hello.ll\n"
-        "  vexc --check    hello.vex   → type-check only\n",
-        std::string(VEX_VERSION_STRING).c_str(), prog);
-}
 
-// ── CLI ───────────────────────────────────────────────────────────────────────
+// ============================================================
+// Driver configuration
+// ============================================================
 
-struct Job {
-    DriverOptions             opts;
-    CompilerOptions           cOpts;
-    std::vector<std::string>  inputFiles;
+struct CompilationJob {
+    DriverOptions options;
+    CompilerOptions compilerOptions;
 };
 
-static bool parseCLI(int argc, char** argv, Job& job) {
-    for (int i = 1; i < argc; ++i) {
-        std::string_view arg = argv[i];
-        if (arg == "--version")       { printVersion(); return false; }
-        if (arg == "-h" || arg=="--help"){ printHelp(argv[0]); return false; }
-        if (arg == "-O0") { job.opts.optLevel = 0; continue; }
-        if (arg == "-O1") { job.opts.optLevel = 1; continue; }
-        if (arg == "-O2") { job.opts.optLevel = 2; continue; }
-        if (arg == "-O3") { job.opts.optLevel = 3; continue; }
-        if (arg == "-Os" || arg == "-Oz") { job.opts.optLevel = 2; continue; }
-        if (arg == "-g")  { job.opts.emitDebugInfo = true; continue; }
-        if (arg == "-c")  { job.opts.outputKind = OutputKind::ObjectFile; continue; }
-        if (arg == "-shared") { job.opts.outputKind = OutputKind::SharedLibrary; continue; }
-        if (arg == "--emit-llvm") { job.opts.outputKind = OutputKind::LLVMIR; continue; }
-        if (arg == "-S")  { job.opts.outputKind = OutputKind::Assembly; continue; }
-        if (arg == "--check") { job.opts.stopAfter = PipelineStage::Sema; continue; }
-        if (arg == "--dump-ast") { job.opts.dumpAST = true; continue; }
-        if (arg == "--dump-ir")  { job.opts.dumpIR  = true; continue; }
-        if (arg == "-Werror")    { job.cOpts.warningsAsErrors = true; continue; }
-        if (arg == "--verbose")  { job.opts.verbose = true; continue; }
-        if (arg == "-o") {
-            if (++i >= argc) { fputs("error: -o needs a file\n", stderr); return false; }
-            job.opts.outputFile = argv[i]; continue;
-        }
-        if (arg.size() > 2 && arg[0]=='-' && arg[1]=='o') {
-            job.opts.outputFile = std::string(arg.substr(2)); continue;
-        }
-        if (arg == "--target") {
-            if (++i >= argc) { fputs("error: --target needs a triple\n", stderr); return false; }
-            job.opts.target = argv[i]; continue;
-        }
-        if (arg.size() > 2 && arg[0]=='-' && arg[1]=='I') {
-            job.opts.includePaths.emplace_back(arg.substr(2)); continue;
-        }
-        if (arg.size() > 2 && arg[0]=='-' && arg[1]=='L') {
-            job.opts.libraryPaths.emplace_back(arg.substr(2)); continue;
-        }
-        if (arg.size() > 2 && arg[0]=='-' && arg[1]=='l') {
-            job.opts.libraries.emplace_back(arg.substr(2)); continue;
-        }
-        if (!arg.empty() && arg[0] != '-') {
-            job.inputFiles.emplace_back(arg); continue;
-        }
-        fprintf(stderr, "vexc: unknown option: %.*s\n", (int)arg.size(), arg.data());
-        return false;
-    }
-    return true;
-}
 
-// ── Compile one file ──────────────────────────────────────────────────────────
+// ============================================================
+// Link object files
+// ============================================================
 
-static int compileFile(const std::string& path, const Job& job, VexContext& vctx) {
-    // ── Phase 1: Load source ──────────────────────────────────────────────────
-    auto buf = MemoryBuffer::fromFile(path);
-    if (!buf) {
-        fprintf(stderr, "vexc: cannot open '%s'\n", path.c_str());
+static int linkObjects(
+    const std::vector<std::string>& objectFiles,
+    const DriverOptions& options,
+    const std::string& outputFile
+) {
+    if (objectFiles.empty()) {
+        std::fprintf(stderr,
+            "vexc: error: no object files to link\n");
         return 1;
     }
-    FileID fid = vctx.srcMgr().addBuffer(std::move(buf), path);
-    const MemoryBuffer* mbuf = vctx.srcMgr().getBuffer(fid);
-    if (!mbuf) return 1;
 
-    // ── Phase 2: Lex ──────────────────────────────────────────────────────────
-    Lexer lexer(*mbuf, fid, vctx.srcMgr(), vctx.diags());
+    NullDiagnosticConsumer consumer;
+    DiagnosticEngine diagnostics(consumer);
+    VexLinker linker(diagnostics);
+    LinkerOptions linkerOptions;
+    linkerOptions.outputPath = outputFile;
+    linkerOptions.target = options.target.empty() ? "x86_64-unknown-linux-gnu" : options.target;
+    linkerOptions.inputObjects = objectFiles;
+    linkerOptions.libraryPaths = options.libraryPaths;
+    linkerOptions.libraries = options.libraries;
+    linkerOptions.shared = options.outputKind == OutputKind::SharedLibrary;
+    linkerOptions.static_ = options.staticLink;
+    linkerOptions.lto = options.enableLTO;
+    linkerOptions.verbose = options.verbose;
+    return linker.link(linkerOptions) ? 0 : 1;
+}
+
+
+// ============================================================
+// Generate output filename
+// ============================================================
+
+static std::string getOutputPath(
+    const DriverOptions& options,
+    const std::string& input,
+    const std::string& extension
+) {
+    if (!options.outputFile.empty())
+        return options.outputFile;
+
+    fs::path path(input);
+
+    return path.stem().string() + extension;
+}
+
+
+// ============================================================
+// Compile one VEX source file
+// ============================================================
+
+static int compileFile(
+    const std::string& inputFile,
+    const DriverOptions& options,
+    VexContext& context,
+    std::string& objectFile
+) {
+    // --------------------------------------------------------
+    // Phase 1: Load source
+    // --------------------------------------------------------
+
+    if (options.verbose) {
+        std::fprintf(stderr,
+            "vexc: compiling '%s'\n",
+            inputFile.c_str());
+    }
+
+    auto buffer = MemoryBuffer::fromFile(inputFile);
+
+    if (!buffer) {
+        std::fprintf(stderr,
+            "vexc: error: cannot open '%s'\n",
+            inputFile.c_str());
+        return 1;
+    }
+
+    FileID fileID = context.srcMgr().addBuffer(
+        std::move(buffer),
+        inputFile
+    );
+
+    const MemoryBuffer* source =
+        context.srcMgr().getBuffer(fileID);
+
+    if (!source)
+        return 1;
+
+
+    // --------------------------------------------------------
+    // Phase 2: Lexical analysis
+    // --------------------------------------------------------
+
+    Lexer lexer(
+        *source,
+        fileID,
+        context.srcMgr(),
+        context.diags()
+    );
+
     auto tokens = lexer.lexAll();
-    if (vctx.diags().hasErrors()) return 1;
 
-    // ── Phase 3: Parse ────────────────────────────────────────────────────────
-    ASTContext astCtx;
-    std::string moduleName = std::filesystem::path(path).stem().string();
-    Parser parser(std::move(tokens), astCtx, vctx.srcMgr(), vctx.diags());
-    ModuleDecl* mod = parser.parseModule(moduleName);
-    if (vctx.diags().hasErrors() || !mod) return 1;
+    if (context.diags().hasErrors())
+        return 1;
 
-    // ── Dump AST ──────────────────────────────────────────────────────────────
-    if (job.opts.dumpAST) {
-        ASTDumper dumper(vctx.srcMgr(), stdout, /*color=*/true);
-        dumper.dump(mod);
+
+    // --------------------------------------------------------
+    // Phase 3: Parsing
+    // --------------------------------------------------------
+
+    ASTContext astContext;
+
+    std::string moduleName =
+        fs::path(inputFile).stem().string();
+
+    Parser parser(
+        std::move(tokens),
+        astContext,
+        context.srcMgr(),
+        context.diags()
+    );
+
+    ModuleDecl* module =
+        parser.parseModule(moduleName);
+
+    if (!module || context.diags().hasErrors())
+        return 1;
+
+
+    // --------------------------------------------------------
+    // AST dump
+    // --------------------------------------------------------
+
+    if (options.dumpAST) {
+        ASTDumper dumper(
+            context.srcMgr(),
+            stdout,
+            options.colorDiags
+        );
+
+        dumper.dump(module);
         return 0;
     }
 
-    // ── Phase 4: Semantic Analysis ────────────────────────────────────────────
-    Sema sema(vctx, astCtx);
-    sema.run(mod);
-    if (vctx.diags().hasErrors()) return 1;
 
-    if (job.opts.stopAfter == PipelineStage::Sema) {
-        fprintf(stdout, "vexc: %s — OK\n", path.c_str());
+    // --------------------------------------------------------
+    // Phase 4: Semantic analysis
+    // --------------------------------------------------------
+
+    if (options.verbose)
+        std::fprintf(stderr, "vexc: semantic analysis\n");
+
+    Sema sema(context, astContext);
+
+    sema.run(module);
+
+    if (context.diags().hasErrors())
+        return 1;
+
+    if (options.stopAfter == PipelineStage::Sema) {
+        std::fprintf(stdout,
+            "vexc: %s: OK\n",
+            inputFile.c_str());
         return 0;
     }
 
-    // ── Phase 5: IR Generation ────────────────────────────────────────────────
-    IRGen irgen(vctx.diags());
-    auto irMod = irgen.generate(mod);
-    if (!irMod) {
-        fprintf(stderr, "vexc: IR generation failed for '%s'\n", path.c_str());
+
+    // --------------------------------------------------------
+    // Phase 5: VEX IR generation
+    // --------------------------------------------------------
+
+    if (options.verbose)
+        std::fprintf(stderr, "vexc: generating VEX IR\n");
+
+    IRGen irgen(context.diags());
+
+    auto irModule = irgen.generate(module);
+
+    if (!irModule) {
+        std::fprintf(stderr,
+            "vexc: error: IR generation failed for '%s'\n",
+            inputFile.c_str());
         return 1;
     }
 
-    if (job.opts.dumpIR) {
-        fprintf(stdout, "; ── VEX IR: %s ─────────────────────────────\n", moduleName.c_str());
-        irMod->dump(std::cerr);
-    }
-    if (job.opts.stopAfter == PipelineStage::IRGen) return 0;
+    if (options.dumpIR) {
+        std::fprintf(stderr,
+            "\n; ===== VEX IR: %s =====\n",
+            moduleName.c_str());
 
-    // ── Phase 6: LLVM Code Generation ────────────────────────────────────────
-    CodeGen cg(vctx.diags(), job.opts);
-    auto llvmMod = cg.lower(*irMod);
-    if (!llvmMod) {
-        fprintf(stderr, "vexc: code generation failed for '%s'\n", path.c_str());
-        return 1;
+        irModule->dump(llvm::errs());
     }
 
-    if (job.opts.dumpIR) {
-        fprintf(stdout, "\n; ── LLVM IR: %s ─────────────────────────────\n", moduleName.c_str());
-        llvmMod->print(llvm::outs(), nullptr);
+    if (options.stopAfter == PipelineStage::IRGen)
+        return 0;
+
+
+    // --------------------------------------------------------
+    // VEX IR output
+    // --------------------------------------------------------
+
+    if (options.outputKind == OutputKind::VexIR) {
+        irModule->dump(llvm::outs());
         llvm::outs().flush();
-    }
-
-    // ── Phase 7: Emit ─────────────────────────────────────────────────────────
-    std::string outBase = job.opts.outputFile.empty() ? moduleName : job.opts.outputFile;
-
-    switch (job.opts.outputKind) {
-    case OutputKind::LLVMIR:
-        return cg.emitLLVMIR(*llvmMod, outBase + ".ll") ? 0 : 1;
-    case OutputKind::LLVMBC:
-        return cg.emitBitcode(*llvmMod, outBase + ".bc") ? 0 : 1;
-    case OutputKind::Assembly:
-        return cg.emitAssembly(*llvmMod, outBase + ".s") ? 0 : 1;
-    case OutputKind::ObjectFile:
-        return cg.emitObjectFile(*llvmMod, outBase + ".o") ? 0 : 1;
-    case OutputKind::VexIR:
-        irMod->dump(std::cerr);
         return 0;
-    default:
-        // Full compile: object file then link
-        std::string objPath = outBase + ".o";
-        if (!cg.emitObjectFile(*llvmMod, objPath)) return 1;
-
-        // ── Phase 8: Link ─────────────────────────────────────────────────────
-        // Use ld.lld (or system linker) to produce an executable
-        std::string rtPath;
-        // Find runtime library beside the compiler binary
-        char exePath[4096] = {};
-        ssize_t len = readlink("/proc/self/exe", exePath, sizeof(exePath)-1);
-        if (len > 0) {
-            std::filesystem::path ep(exePath);
-            auto rtCand = ep.parent_path().parent_path() / "lib" / "libvexruntime.so";
-            if (std::filesystem::exists(rtCand)) rtPath = rtCand.string();
-        }
-
-        std::string linkerCmd = "ld.lld -o " + outBase +
-            " " + objPath +
-            " -dynamic-linker /lib64/ld-linux-x86-64.so.2" +
-            " -lc";
-        if (!rtPath.empty()) linkerCmd += " " + rtPath;
-        if (job.opts.verbose)
-            fprintf(stderr, "vexc: linking: %s\n", linkerCmd.c_str());
-
-        int ret = system(linkerCmd.c_str());
-        if (ret != 0) {
-            // Try with system cc as fallback
-            std::string ccCmd = "cc -o " + outBase + " " + objPath;
-            if (!rtPath.empty()) ccCmd += " " + rtPath + " -Wl,-rpath," +
-                                   std::filesystem::path(rtPath).parent_path().string();
-            ret = system(ccCmd.c_str());
-        }
-        return (ret == 0) ? 0 : 1;
     }
-}
 
-// ── Entry point ───────────────────────────────────────────────────────────────
 
-int main(int argc, char** argv) {
-    Job job;
-    if (!parseCLI(argc, argv, job)) return 0;
+    // --------------------------------------------------------
+    // Phase 6: LLVM code generation
+    // --------------------------------------------------------
 
-    if (job.inputFiles.empty()) {
-        if (std::filesystem::exists("main.vex"))
-            job.inputFiles.push_back("main.vex");
-        else {
-            fprintf(stderr, "vexc: no input files\n");
-            printHelp(argv[0]);
+    if (options.verbose)
+        std::fprintf(stderr, "vexc: generating LLVM IR\n");
+
+    CodeGen codegen(context.diags(), options);
+
+    auto llvmModule = codegen.lower(*irModule);
+
+    if (!llvmModule) {
+        std::fprintf(stderr,
+            "vexc: error: LLVM code generation failed for '%s'\n",
+            inputFile.c_str());
+        return 1;
+    }
+
+    // --------------------------------------------------------
+    // Verify LLVM IR
+    // --------------------------------------------------------
+
+    if (options.verifyIR) {
+        if (llvm::verifyModule(*llvmModule, &llvm::errs())) {
+            std::fprintf(stderr,
+                "vexc: error: LLVM IR verification failed\n");
             return 1;
         }
     }
 
-    // Phase 1: collect options then compile.
-    // The TextDiagnosticConsumer must reference the same SourceManager
-    // that VexContext uses internally. We pass a shared one by pointer.
-    // Build a temporary SourceManager for the consumer, then point it at
-    // ctx.srcMgr() after ctx is constructed — this ensures error source
-    // context rendering uses the same SourceManager the files are loaded into.
-    static SourceManager tempSrcMgr;
-    TextDiagnosticConsumer consumer(tempSrcMgr, /*useColor=*/true);
-    VexContext ctx(consumer, job.cOpts);
-    // Now re-point consumer at ctx's actual SourceManager
-    consumer.setSrcMgr(ctx.srcMgr());
+    if (options.dumpIR) {
+        std::fprintf(stderr,
+            "\n; ===== LLVM IR: %s =====\n",
+            moduleName.c_str());
 
-    int exitCode = 0;
-    for (auto& file : job.inputFiles) {
-        int r = compileFile(file, job, ctx);
-        if (r != 0) exitCode = r;
-        if (ctx.diags().shouldAbort()) break;
+        llvmModule->print(llvm::outs(), nullptr);
+        llvm::outs().flush();
     }
 
+
+    // --------------------------------------------------------
+    // Phase 7: Output generation
+    // --------------------------------------------------------
+
+    if (options.outputKind == OutputKind::LLVMIR) {
+        std::string output =
+            getOutputPath(options, inputFile, ".ll");
+
+        return codegen.emitLLVMIR(*llvmModule, output) ? 0 : 1;
+    }
+
+    if (options.outputKind == OutputKind::LLVMBC) {
+        std::string output =
+            getOutputPath(options, inputFile, ".bc");
+
+        return codegen.emitBitcode(*llvmModule, output) ? 0 : 1;
+    }
+
+    if (options.outputKind == OutputKind::Assembly) {
+        std::string output =
+            getOutputPath(options, inputFile, ".s");
+
+        return codegen.emitAssembly(*llvmModule, output) ? 0 : 1;
+    }
+
+    // --------------------------------------------------------
+    // Object generation
+    // --------------------------------------------------------
+
+    if (options.outputKind == OutputKind::ObjectFile) {
+        objectFile = getOutputPath(
+            options,
+            inputFile,
+            ".o"
+        );
+
+        if (options.verbose) {
+            std::fprintf(stderr,
+                "vexc: generating object: %s\n",
+                objectFile.c_str());
+        }
+
+        return codegen.emitObjectFile(
+            *llvmModule,
+            objectFile
+        ) ? 0 : 1;
+    }
+
+
+    // --------------------------------------------------------
+    // Default: Generate object for final linking
+    // --------------------------------------------------------
+
+    objectFile = inputFile + ".vex.tmp.o";
+
+    if (options.verbose) {
+        std::fprintf(stderr,
+            "vexc: generating temporary object: %s\n",
+            objectFile.c_str());
+    }
+
+    return codegen.emitObjectFile(
+        *llvmModule,
+        objectFile
+    ) ? 0 : 1;
+}
+
+
+// ============================================================
+// Main
+// ============================================================
+
+int main(int argc, char** argv) {
+    // --------------------------------------------------------
+    // Phase 0: Parse arguments
+    // --------------------------------------------------------
+
+    CompilationJob job;
+
+    bool shouldExit = false;
+    int exitCode = 0;
+
+    DriverOptions& options = job.options;
+
+    options = parseOptions(
+        argc,
+        const_cast<const char* const*>(argv),
+        shouldExit,
+        exitCode
+    );
+
+    if (shouldExit)
+        return exitCode;
+
+    // Pass driver warning configuration to compiler context.
+    job.compilerOptions.warningsAsErrors =
+        options.warningsAsErrors;
+
+
+    // --------------------------------------------------------
+    // Validate inputs
+    // --------------------------------------------------------
+
+    if (options.inputFiles.empty()) {
+        if (fs::exists("main.vex")) {
+            options.inputFiles.emplace_back("main.vex");
+        } else {
+            std::fprintf(stderr,
+                "vexc: error: no input files\n"
+                "Try 'vexc --help' for usage information.\n");
+            return 1;
+        }
+    }
+
+    if (options.outputKind == OutputKind::ObjectFile &&
+        options.inputFiles.size() > 1 &&
+        !options.outputFile.empty()) {
+        std::fprintf(stderr,
+            "vexc: error: cannot use one -o output file "
+            "with multiple -c inputs\n");
+        return 1;
+    }
+
+    const bool singleOutput =
+        options.outputKind == OutputKind::LLVMIR ||
+        options.outputKind == OutputKind::LLVMBC ||
+        options.outputKind == OutputKind::Assembly ||
+        options.outputKind == OutputKind::VexIR;
+
+    if (singleOutput &&
+        options.inputFiles.size() > 1 &&
+        !options.outputFile.empty()) {
+        std::fprintf(stderr,
+            "vexc: error: one output file cannot represent "
+            "multiple input files in this output mode\n");
+        return 1;
+    }
+
+
+    // --------------------------------------------------------
+    // Initialize diagnostics and compiler context
+    // --------------------------------------------------------
+
+    static SourceManager temporarySourceManager;
+
+    TextDiagnosticConsumer consumer(
+        temporarySourceManager,
+        options.colorDiags
+    );
+
+    VexContext context(
+        consumer,
+        job.compilerOptions
+    );
+
+    consumer.setSrcMgr(context.srcMgr());
+
+
+    // --------------------------------------------------------
+    // Compile all input files
+    // --------------------------------------------------------
+
+    std::vector<std::string> objectFiles;
+
+    int result = 0;
+
+    for (const auto& input : options.inputFiles) {
+        std::string objectFile;
+
+        int status = compileFile(
+            input,
+            options,
+            context,
+            objectFile
+        );
+
+        if (status != 0) {
+            result = status;
+            break;
+        }
+
+        if (options.outputKind != OutputKind::ObjectFile &&
+            options.outputKind != OutputKind::LLVMIR &&
+            options.outputKind != OutputKind::LLVMBC &&
+            options.outputKind != OutputKind::Assembly &&
+            options.outputKind != OutputKind::VexIR &&
+            options.stopAfter != PipelineStage::Sema &&
+            options.stopAfter != PipelineStage::IRGen &&
+            !options.dumpAST) {
+            objectFiles.emplace_back(objectFile);
+        }
+
+        if (context.diags().shouldAbort()) {
+            result = 1;
+            break;
+        }
+    }
+
+
+    // --------------------------------------------------------
+    // Final linking
+    // --------------------------------------------------------
+
+    if (result == 0 && !objectFiles.empty()) {
+        std::string output;
+
+        if (!options.outputFile.empty()) {
+            output = options.outputFile;
+        } else {
+            output = fs::path(options.inputFiles.front())
+                         .stem()
+                         .string();
+
+            if (options.outputKind == OutputKind::SharedLibrary)
+                output = "lib" + output + ".so";
+        }
+
+        if (options.verbose) {
+            std::fprintf(stderr,
+                "vexc: final link: %s\n",
+                output.c_str());
+        }
+
+        result = linkObjects(
+            objectFiles,
+            options,
+            output
+        );
+
+        // Remove temporary object files.
+        for (const auto& object : objectFiles) {
+            std::error_code ec;
+            fs::remove(object, ec);
+        }
+    }
+
+
+    // --------------------------------------------------------
+    // Finish diagnostics
+    // --------------------------------------------------------
+
     consumer.finish();
-    return exitCode;
+
+    return result;
 }

@@ -46,6 +46,7 @@ ParseResult<DeclNode*> Parser::parseTopLevelDecl() {
     if (k == TokenKind::KW_let)       { advance(); return parseVarDecl(vis); }
     if (k == TokenKind::KW_const)     { advance(); return parseConstDecl(vis); }
     if (k == TokenKind::KW_import)    { advance(); return parseImport(); }
+    if (k == TokenKind::KW_from)     { advance(); parsingFromImport_ = true; return parseImport(); }
     if (k == TokenKind::KW_bitfield)  { advance(); return parseBitfieldDecl(vis); }
 
     expectedError("top-level declaration (fn, struct, class, enum, trait, ...)");

@@ -685,6 +685,7 @@ TokenKind lookupKeyword(std::string_view text) {
         {"unsafe",     TokenKind::KW_unsafe},
         {"extern",     TokenKind::KW_extern},
         {"import",     TokenKind::KW_import},
+        {"from",       TokenKind::KW_from},
         {"type",       TokenKind::KW_type},
         {"distinct",   TokenKind::KW_distinct},
         {"comptime",   TokenKind::KW_comptime},

@@ -70,6 +70,7 @@ std::string_view tokenKindName(TokenKind k) {
     case TokenKind::KW_unsafe:      return "'unsafe'";
     case TokenKind::KW_extern:      return "'extern'";
     case TokenKind::KW_import:      return "'import'";
+    case TokenKind::KW_from:        return "'from'";
     case TokenKind::KW_type:        return "'type'";
     case TokenKind::KW_distinct:    return "'distinct'";
     case TokenKind::KW_comptime:    return "'comptime'";

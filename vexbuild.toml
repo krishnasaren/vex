@@ -1,0 +1,91 @@
+# VEXB build manifest template.
+# Run: vexb --conf vexbuild.toml
+#
+# Every active TOML setting belongs to one <build>...</build> block. A file
+# may contain several blocks; each block repeats all settings it needs and is
+# executed in order. Only comments and blank lines may appear between blocks.
+# VEX imports are compiled automatically; use external-linking only for symbols
+# that remain unresolved, such as @extern declarations.
+
+<build>
+[project]
+name = "vex_application"
+version = "0.1.0"
+description = "VEX application"
+edition = "2024"
+
+[build]
+type = "executable"
+entry = "src/main.vex"
+source_dir = "src"
+output = "build/bin/vex_application"
+build_dir = "build"
+target = "x86_64-unknown-linux-gnu"
+sysroot = "."
+debug_info = true
+strip = false
+lto = false
+static_executable = false
+
+[profile.debug]
+optimization = "O0"
+
+[compiler]
+optimization = "O0"
+
+[linker]
+in_process = true
+
+[runtime]
+target = "x86_64-unknown-linux-gnu"
+use_runtime = true
+# artifact = "lib/libvexruntime.so"
+
+[packages]
+directory = "packages"
+dist = "dist"
+
+# Add only link inputs for unresolved @extern symbols. These tables must be
+# inside this build block, not outside it.
+# [external-linking.math]
+# type = "shared"
+# artifact = "/usr/lib/x86_64-linux-gnu/libm.so"
+# target = "x86_64-unknown-linux-gnu"
+
+# [external-linking.graphics]
+# type = "static"
+# artifact = "vendor/lib/libgraphics.vxa"
+# target = "x86_64-unknown-linux-gnu"
+
+# [external-linking.native_crypto]
+# type = "native-shared"
+# library = "ssl"
+# library_paths = ["/usr/lib/x86_64-linux-gnu"]
+# target = "x86_64-unknown-linux-gnu"
+</build>
+
+# To add another output, repeat a complete self-contained block below. For a
+# static or shared library remove entry and change type/output as appropriate.
+# Example shape:
+# <build>
+# [project]
+# name = "vex_application"
+# version = "0.1.0"
+# [build]
+# type = "shared"
+# source_dir = "src/core"
+# output = "build/lib/libvex_core.so"
+# build_dir = "build"
+# target = "x86_64-unknown-linux-gnu"
+# sysroot = "."
+# [runtime]
+# target = "x86_64-unknown-linux-gnu"
+# use_runtime = true
+# [packages]
+# directory = "packages"
+# dist = "dist"
+# [external-linking.some_lib]
+# type = "static"
+# artifact = "vendor/lib/libsome_lib.a"
+# target = "x86_64-unknown-linux-gnu"
+# </build>

@@ -8,6 +8,13 @@
 #include <unordered_map>
 
 namespace vex {
+static std::string typeSpelling(TypeNode* t) {
+    if (!t) return {};
+    if (t->isa<NamedType>()) return std::string(t->as<NamedType>()->name);
+    if (t->isa<QualifiedType>()) { auto* q=t->as<QualifiedType>(); return q->segments.empty()?std::string{}:std::string(q->segments.back()); }
+    if (t->isa<NullableType>()) return typeSpelling(t->as<NullableType>()->inner)+"?";
+    return {};
+}
 
 bool TypeChecker::run(ModuleDecl* mod) {
     if (!mod) return false;
@@ -80,6 +87,14 @@ TypeNode* TypeChecker::inferType(ExprNode* e) {
     case ASTNodeKind::BoolLitExpr:   return makeNamedType("bool");
     case ASTNodeKind::CharLitExpr:   return makeNamedType("char");
     case ASTNodeKind::NullLitExpr:   return nullptr;
+    case ASTNodeKind::IdentExpr: {
+        auto* sym=ctx_.symbols().lookup(static_cast<IdentExpr*>(e)->name);
+        if (!sym) { ctx_.diags().emitSimple(DiagID::SEMA_UndefinedName,e->location(),"undefined name '"+std::string(static_cast<IdentExpr*>(e)->name)+"'"); return nullptr; }
+        if (sym->type()) return sym->type();
+        if (sym->decl() && sym->decl()->isa<VarDecl>()) return sym->decl()->as<VarDecl>()->type;
+        if (sym->decl() && sym->decl()->isa<ConstDecl>()) return sym->decl()->as<ConstDecl>()->type;
+        return nullptr;
+    }
     case ASTNodeKind::BinaryExpr:    return inferBinaryType(static_cast<BinaryExpr*>(e));
     case ASTNodeKind::CallExpr:      return inferCallType(static_cast<CallExpr*>(e));
     case ASTNodeKind::MemberExpr:    return inferMemberType(static_cast<MemberExpr*>(e));
@@ -127,9 +142,14 @@ TypeNode* TypeChecker::inferBinaryType(BinaryExpr* e) {
 }
 
 TypeNode* TypeChecker::inferCallType(CallExpr* e) {
-    inferType(e->callee);
+    TypeNode* calleeTy=inferType(e->callee);
     for (auto& arg : e->args) inferType(arg.value);
-    return nullptr; // resolved by overload resolution
+    if (e->callee && e->callee->isa<IdentExpr>()) {
+        auto* sym=ctx_.symbols().lookup(e->callee->as<IdentExpr>()->name);
+        if (sym && sym->decl() && sym->decl()->isa<FnDecl>()) return sym->decl()->as<FnDecl>()->returnType;
+    }
+    if (calleeTy && calleeTy->isa<FnType>()) return calleeTy->as<FnType>()->returnType;
+    return nullptr;
 }
 
 TypeNode* TypeChecker::inferMemberType(MemberExpr* e) {
@@ -146,7 +166,13 @@ bool TypeChecker::isAssignable(TypeNode* from, TypeNode* to) {
 bool TypeChecker::isCompatible(TypeNode* a, TypeNode* b) {
     if (!a || !b) return true;  // unknown = permissive
     if (a == b)   return true;  // same node = same type
-    return true; // permissive until full type unification is built
+    if (typeSpelling(a)==typeSpelling(b) && !typeSpelling(a).empty()) return true;
+    if (a->isa<NullableType>() && typeSpelling(a->as<NullableType>()->inner)==typeSpelling(b)) return false;
+    const auto x=typeSpelling(a), y=typeSpelling(b);
+    const bool integer=x=="i8"||x=="i16"||x=="i32"||x=="i64"||x=="u8"||x=="u16"||x=="u32"||x=="u64";
+    if (integer && (y=="i64"||y=="u64"||y=="f64")) return true;
+    if ((x=="f32"||x=="i32"||x=="u32") && y=="f64") return true;
+    return false;
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -162,7 +188,7 @@ TypeNode* TypeChecker::makeNamedType(std::string_view name) {
 }
 
 TypeNode* TypeChecker::makeNullableType(TypeNode* inner) {
-    return inner; // simplified; real impl wraps in NullableType
+    return ctx_.astCtx().make<NullableType>(SourceLocation{}, inner);
 }
 
 void TypeChecker::checkFunctionBody(FnDecl* fn) {

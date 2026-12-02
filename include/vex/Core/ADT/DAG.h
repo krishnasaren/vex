@@ -33,10 +33,31 @@ public:
     }
 
     // Kahn's algorithm topological sort; returns false on cycle
-    bool topoSort(std::vector<NodeId>& out) const;
+    bool topoSort(std::vector<NodeId>& out) const {
+        out.clear();
+        std::unordered_map<NodeId, size_t> indegree;
+        for (NodeId n : nodes_) indegree[n] = predecessors(n).size();
+        std::vector<NodeId> ready;
+        for (const auto& [n, degree] : indegree)
+            if (degree == 0) ready.push_back(n);
+        while (!ready.empty()) {
+            NodeId n = ready.back(); ready.pop_back(); out.push_back(n);
+            for (NodeId next : successors(n))
+                if (--indegree[next] == 0) ready.push_back(next);
+        }
+        return out.size() == nodes_.size();
+    }
 
     // DFS post-order
-    void dfsPostOrder(NodeId root, std::function<void(NodeId)> fn) const;
+    void dfsPostOrder(NodeId root, std::function<void(NodeId)> fn) const {
+        std::unordered_set<NodeId> visited;
+        std::function<void(NodeId)> visit = [&](NodeId n) {
+            if (!visited.insert(n).second) return;
+            for (NodeId next : successors(n)) visit(next);
+            fn(n);
+        };
+        visit(root);
+    }
 
 private:
     std::unordered_set<NodeId>                    nodes_;
