@@ -176,7 +176,10 @@ endif()
 if(VEX_COMPILER_RT_BUILTINS)
   message(STATUS "VEX: Compiler-RT builtins: ${VEX_COMPILER_RT_BUILTINS}")
 else()
-  message(WARNING "VEX: target Compiler-RT builtins were not found; native links may require --rtlib configuration")
+  if(VEX_BUILD_VEXC)
+    message(FATAL_ERROR "VEX: standalone vexc requires target Compiler-RT builtins; set -DVEX_COMPILER_RT_BUILTINS=/path/to/libclang_rt.builtins.a")
+  endif()
+  message(WARNING "VEX: target Compiler-RT builtins were not found")
 endif()
 
 # ── Version header ────────────────────────────────────────────────────────────
@@ -506,6 +509,27 @@ endif()
 # ── Runtime library ───────────────────────────────────────────────────────────
 if(VEX_BUILD_RUNTIME)
   add_subdirectory(runtime)
+  if(TARGET vexc AND TARGET vex_rt AND TARGET vex_crt_start)
+    # Direct `vexc source.vex -o app` links the target runtime archive into
+    # executable outputs by default. The generator expression keeps this
+    # correct for single- and multi-config build directories.
+    target_compile_definitions(vexc PRIVATE
+      VEX_DEFAULT_RUNTIME_ARCHIVE="$<TARGET_FILE:vex_rt>"
+      VEX_DEFAULT_STARTUP_ARCHIVE="$<TARGET_FILE:vex_crt_start>")
+  endif()
+  if(TARGET vexbuild AND TARGET vex_crt_start)
+    target_compile_definitions(vexbuild PRIVATE
+      VEX_DEFAULT_STARTUP_ARCHIVE="$<TARGET_FILE:vex_crt_start>")
+  endif()
+  if(TARGET vexbuild AND VEX_COMPILER_RT_BUILTINS)
+    target_compile_definitions(vexbuild PRIVATE
+      VEX_DEFAULT_COMPILER_RT_BUILTINS="${VEX_COMPILER_RT_BUILTINS}")
+  endif()
+endif()
+
+if(TARGET vexc AND VEX_COMPILER_RT_BUILTINS)
+  target_compile_definitions(vexc PRIVATE
+    VEX_DEFAULT_COMPILER_RT_BUILTINS="${VEX_COMPILER_RT_BUILTINS}")
 endif()
 
 # ── Tools ─────────────────────────────────────────────────────────────────────

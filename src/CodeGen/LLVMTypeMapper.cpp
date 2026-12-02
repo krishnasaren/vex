@@ -23,7 +23,8 @@ llvm::Type* LLVMTypeMapper::map(IRType* ty) {
     case IRTypeKind::UInt32:  return i32Ty();
     case IRTypeKind::Int64:
     case IRTypeKind::UInt64:  return i64Ty();
-    case IRTypeKind::Int128:  return llvm::Type::getInt128Ty(ctx_);
+    case IRTypeKind::Int128:
+    case IRTypeKind::UInt128: return llvm::Type::getInt128Ty(ctx_);
     case IRTypeKind::Float32: return f32Ty();
     case IRTypeKind::Float64: return f64Ty();
     case IRTypeKind::Float128:return llvm::Type::getX86_FP80Ty(ctx_);
@@ -90,12 +91,12 @@ llvm::Type* LLVMTypeMapper::map(TypeNode* ty) {
 llvm::Type* LLVMTypeMapper::mapBuiltinType(std::string_view n) {
     if (n=="void")                      return voidTy();
     if (n=="bool")                      return boolTy();
-    if (n=="i8"  || n=="u8"  || n=="byte") return i8Ty();
-    if (n=="i16" || n=="u16")           return llvm::Type::getInt16Ty(ctx_);
-    if (n=="i32" || n=="u32" || n=="char" || n=="rune") return i32Ty();
-    if (n=="i64" || n=="u64" || n=="int" || n=="uint"
+    if (n=="i8"  || n=="u8"  || n=="int8" || n=="uint8" || n=="byte") return i8Ty();
+    if (n=="i16" || n=="u16" || n=="int16" || n=="uint16")           return llvm::Type::getInt16Ty(ctx_);
+    if (n=="i32" || n=="u32" || n=="int32" || n=="uint32" || n=="char" || n=="rune") return i32Ty();
+    if (n=="i64" || n=="u64" || n=="int64" || n=="uint64" || n=="int" || n=="uint"
         || n=="isize" || n=="usize")    return i64Ty();
-    if (n=="i128"|| n=="u128")          return llvm::Type::getInt128Ty(ctx_);
+    if (n=="i128"|| n=="u128" || n=="int128" || n=="uint128")          return llvm::Type::getInt128Ty(ctx_);
     if (n=="f32" || n=="float32")       return f32Ty();
     if (n=="f64" || n=="float64" || n=="float") return f64Ty();
     if (n=="str" || n=="string")

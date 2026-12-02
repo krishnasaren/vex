@@ -6,13 +6,20 @@
 
 static int    _vex_argc = 0;
 static char** _vex_argv = NULL;
+static int    _vex_initialized = 0;
+static int    _vex_finalized = 0;
 
 void vex_rt_init(int argc, char** argv) {
+    if (_vex_initialized && !_vex_finalized) return;
     _vex_argc = argc;
     _vex_argv = argv;
+    _vex_initialized = 1;
+    _vex_finalized = 0;
 }
 
 void vex_rt_fini(void) {
+    if (!_vex_initialized || _vex_finalized) return;
+    _vex_finalized = 1;
     fflush(stdout);
     fflush(stderr);
 }

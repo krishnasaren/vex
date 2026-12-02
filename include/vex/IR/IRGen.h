@@ -11,6 +11,7 @@
 #include "vex/AST/Expr.h"
 #include "vex/Core/DiagnosticEngine.h"
 #include <memory>
+#include <unordered_map>
 
 namespace vex {
 
@@ -25,6 +26,9 @@ public:
 private:
     DiagnosticEngine& diags_;
     LoweringContext   ctx_;
+    // External ABI names collected from imported and local @extern declarations.
+    // The source-level/module-level name is replaced at call lowering time.
+    std::unordered_map<std::string, std::string> externSymbols_;
 
     // ── Top-level declarations ────────────────────────────────────────────────
     void lowerTopLevelDecl(DeclNode* decl);

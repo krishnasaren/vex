@@ -37,6 +37,11 @@ void printHelp(const char* program) {
         "  -S                     Emit assembly\n"
         "  -shared                Build shared library\n\n"
 
+        "Linking:\n"
+        "  -static                Force static executable linking\n"
+        "  -nostdlib              Omit the VEX runtime and platform libraries\n"
+        "  --no-runtime           Omit the VEX runtime and platform libraries\n\n"
+
         "Optimization:\n"
         "  -O0                    No optimization\n"
         "  -O1                    Basic optimization\n"
@@ -342,6 +347,11 @@ DriverOptions parseOptions(
 
         if (arg == "-static") {
             opts.staticLink = true;
+            continue;
+        }
+
+        if (arg == "-nostdlib" || arg == "--no-runtime") {
+            opts.useRuntime = false;
             continue;
         }
 

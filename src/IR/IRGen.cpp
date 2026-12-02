@@ -29,6 +29,18 @@ std::unique_ptr<IRModule> IRGen::generate(ModuleDecl* mod) {
     auto irMod = std::make_unique<IRModule>(mod->name);
     ctx_.setModule(irMod.get());
 
+    // Imports are flattened into the root module before IR generation.  Keep
+    // the ABI name from every @extern declaration so source/module names are
+    // never emitted as unresolved linker symbols.
+    externSymbols_.clear();
+    for (auto* decl : mod->decls) {
+        if (auto* fn = decl && decl->isa<FnDecl>()
+                         ? decl->as<FnDecl>() : nullptr) {
+            if (fn->isExtern && !fn->linkName.empty())
+                externSymbols_[std::string(fn->name)] = std::string(fn->linkName);
+        }
+    }
+
     for (auto* decl : mod->decls) {
         if (!decl) continue;
         lowerTopLevelDecl(decl);
@@ -73,6 +85,7 @@ void IRGen::lowerFnDecl(FnDecl* fn) {
     if (!fn->body) return; // abstract/extern — no body
 
     auto* irFn = ctx_.module()->createFunction(fn->name);
+    irFn->setReturnType(fn->returnType);
     irFn->setAsync(fn->isAsync);
     irFn->setGenerator(fn->isGenerator);
 
@@ -84,7 +97,7 @@ void IRGen::lowerFnDecl(FnDecl* fn) {
     // Emit parameters
     for (auto* param : fn->params) {
         if (!param) continue;
-        auto* val = irFn->addParam(param->name);
+        auto* val = irFn->addParam(param->name, param->type);
         ctx_.defineLocal(param->name, val);
     }
 
@@ -233,7 +246,11 @@ void IRGen::lowerVarDeclStmt(VarDeclStmt* stmt) {
         IRValue* initVal = nullptr;
         if (binding.initializer)
             initVal = lowerExpr(binding.initializer);
-        auto* alloca = ctx_.emit<IRAllocaInstr>(binding.name);
+        auto* alloca = ctx_.emit<IRAllocaInstr>(binding.name, binding.type);
+        if (initVal && binding.type && initVal->kind() == IRValueKind::Instruction) {
+            if (auto* literal = dynamic_cast<IRIntConstInstr*>(initVal))
+                literal->setContextualType(binding.type);
+        }
         if (initVal)
             ctx_.emit<IRStoreInstr>(alloca, initVal);
         ctx_.defineLocal(binding.name, alloca);
@@ -565,6 +582,43 @@ IRValue* IRGen::lowerExpr(ExprNode* expr) {
             std::vector<IRValue*> args;
             for (auto& arg : e->args)
                 args.push_back(lowerExpr(arg.value));
+
+            // Resolve @extern by its declaration, including calls through a
+            // module member (io.println) and selective/open imports
+            // (println).  This is the general rule; the runtime table below
+            // remains a compatibility fallback for old ASTs.
+            std::string declaredExtern;
+            if (e->callee && e->callee->is(ASTNodeKind::IdentExpr)) {
+                auto name = std::string(e->callee->as<IdentExpr>()->name);
+                auto it = externSymbols_.find(name);
+                if (it != externSymbols_.end()) declaredExtern = it->second;
+            } else if (e->callee && e->callee->is(ASTNodeKind::MemberExpr)) {
+                auto* member = static_cast<MemberExpr*>(e->callee);
+                auto it = externSymbols_.find(std::string(member->member));
+                if (it != externSymbols_.end()) declaredExtern = it->second;
+            }
+            if (!declaredExtern.empty())
+                return ctx_.emit<IRCallInstr>(declaredExtern, args);
+
+            if (e->callee && e->callee->is(ASTNodeKind::MemberExpr)) {
+                auto* member = static_cast<MemberExpr*>(e->callee);
+                if (member->base && member->base->is(ASTNodeKind::IdentExpr)) {
+                    std::string name =
+                        std::string(member->base->as<IdentExpr>()->name) +
+                        "__" + std::string(member->member);
+                    static const struct { const char* vex; const char* rt; } rtMap[] = {
+                        {"io__println", "vex_println"},
+                        {"io__print", "vex_print"},
+                        {"io__eprintln", "vex_eprintln"},
+                        {"io__eprint", "vex_eprint"},
+                        {"io__flush", "vex_flush_stdout"},
+                        {nullptr, nullptr}
+                    };
+                    for (auto* p = rtMap; p->vex; ++p)
+                        if (name == p->vex) { name = p->rt; break; }
+                    return ctx_.emit<IRCallInstr>(name, args);
+                }
+            }
             // If callee is a ModulePathExpr, use the mangled name directly
             if (e->callee && e->callee->is(ASTNodeKind::ModulePathExpr)) {
                 auto* pe = static_cast<ModulePathExpr*>(e->callee);

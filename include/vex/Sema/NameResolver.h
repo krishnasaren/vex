@@ -12,6 +12,7 @@
 
 #include "vex/Sema/SemaContext.h"
 #include "vex/AST/ASTVisitor.h"
+#include <unordered_set>
 
 namespace vex {
 
@@ -42,12 +43,14 @@ public:
     void visitVarDeclStmt(VarDeclStmt* n) override;
     void visitLambdaExpr(LambdaExpr* n)   override;
     void visitIdentExpr(IdentExpr* n)     override;
+    void visitMemberExpr(MemberExpr* n)   override;
     void visitBlockStmt(BlockStmt* n)     override;
     void visitForStmt(ForStmt* n)         override;
 
 private:
     SemaContext& ctx_;
     bool         collectingPhase_ = true;
+    std::unordered_set<std::string> moduleAliases_;
 
     void defineBuiltins();
     void defineBuiltinType(std::string_view name);

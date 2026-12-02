@@ -37,6 +37,13 @@
 //    io().println("hi")      ← io() creates an instance of a class named `io` in
 //                               the same scope, then calls instance method println.
 //                               Only valid if `io` is also a class name. Rare.
+
+** Now Import only check which import is possible or not its not compile that files also , it take reference only like 
+c header file just reference, for compiler to pass then seperately need that file to compile and generate actual object 
+code, or whatever currently my stdlib reference works but that stdlib vex file itself not compiled, its failed not 
+parsing **
+
+
 //
 //  Symbol      Meaning                          Example
 //  ──────      ──────────────────────────────── ─────────────────────────────
@@ -534,6 +541,8 @@
 // RULE T6:  T? is a distinct type from T. Cannot pass T? where T expected without unwrap.
 // RULE T7:  Implicit numeric promotion: int8→int16→int32→int64→int128
 //           int→float64 (when used in float expression). NO other implicit conversions.
+                JUST LIKE JAVA DOES EXACTLY similar
+
 // RULE T8:  Narrowing cast always explicit: int32(x)
 // RULE T9:  str(x) calls x.toString() or the built-in formatter.
 // RULE T10: int?(str) = try-parse, returns int?. int(str) = panics if invalid.
@@ -738,6 +747,14 @@
 // RULE V3:  `:=` infers type from right-hand side. Type cannot change after inference.
 // RULE V4:  Type annotation form: `var name: Type = value`
 //           If type given but no value: zero-initialized (0, false, "", null, etc.)
+            Numeric types → zero.
+            Boolean → false.
+            String → empty string.
+            Nullable types → null.
+            Collections → empty collection.
+            ^T → compile error; explicit initialization required.
+            Other non-zeroable types → compile error unless they define a valid default initializer.
+
 // RULE V5:  Multiple declaration: `var a, b := expr1, expr2` (right side evaluated first)
 // RULE V6:  Swap: `a, b = b, a` (right side evaluated before any assignment)
 // RULE V7:  `_` discards a value. Cannot be read. Suppresses unused warning.
@@ -760,7 +777,9 @@
 // RULE F4:  Last expression in a block = implicit return value.
 //           `return value` for early return. `return` alone = early void return.
 // RULE F5:  Named return values: fn f() -> (x: int, y: str)
-//           Named returns are zero-initialized. Plain `return` returns them.
+//           Named returns are Non zero-initialized return their proper value. Plain `return` returns them.
+                The automatic return should happen when control reaches the end of the function,
+                 not merely when a named variable becomes non-zero
 // RULE F6:  Default parameters: fn f(a: int, b: int = 10)
 //           Defaults evaluated at CALL SITE each time (not once at definition).
 // RULE F7:  Named arguments: f(b: 20, a: 5) — order doesn't matter when named.
@@ -776,6 +795,9 @@
 // RULE F12: fn* (generator): returns an iterator. Each `yield` produces one value.
 //           Generator is lazy — code only runs when iterated.
 // RULE F13: Overloading: allowed by parameter TYPES but not count alone.
+Overloads are distinguished by their complete function signatures, including parameter count, parameter types and parameter ordering.
+Return type alone cannot distinguish overloads.
+
 // RULE F14: Recursion: always allowed. Tail-call optimization applied when:
 //           the recursive call is the LAST operation before return.
 // RULE F15: Generic function resolution: type inferred from arguments when possible.
@@ -1007,6 +1029,15 @@
 //             AUTOMATICALLY derived from their binary counterparts.
 //             If you define op +, then += works automatically.
 //             You can optionally define op += separately for efficiency (in-place mutation).
++= from +
+-= from -
+*= from *
+/= from /
+%= from %
+&= from &
+|= from |
+^= from ^
+and other
 //
 // RULE OVL7:  Overloaded operators obey the same PRECEDENCE TABLE as built-in operators.
 //             You cannot change operator precedence through overloading.
@@ -2899,6 +2930,11 @@
 //               ffi.fromCStringLen(ptr, len) -> str
 // RULE FFI6:  @export("c_name") makes a Vex fn callable from C.
 // RULE FFI7:  @extern("c_name") links a C fn under a different Vex name.
+** iportant : vex function name ultimately call extern c function, after compile the file directly dont replacethe name 
+of the function otherwise in .vex file if it happen then original function name will be vanished,
+like one main.vex i defined @extern("my_c_fun") fn vex_fn(s:str) now if it replace the original vex function namethen if main.vex is used 
+in other vex file then it call function vex_fn, then compiler generate vex_name function but i alredy replaced it,
+so it created problem, so dont replace name just from vex_fn -> my_c_fun call **
 // RULE FFI8:  C callbacks: the Vex function passed to C MUST be @export.
 // RULE FFI9:  syscall(number, ...args) = direct OS system call (unsafe).
 //
@@ -5265,3 +5301,16 @@ fn runtimeBoundaryDemo() {
 // This file is the single authoritative specification.
 // All prior versions (v2.0, v3.0) are superseded by this document.
 // ═══════════════════════════════════════════════════════════════════════════════
+
+
+
+
+ISSUE : 
+Ambiguities found:
+
+.. vs ... — struct update uses ...other (3 dots) while struct fill uses .. (2 dots) — inconsistent
+
+I10 — "boxing" when passing struct as interface — when/how allocation happens unclear
+CL7 — class "move" semantics unclear (reference type vs value type confusion)
+S3/CL12 — init short form described differently across struct and class chapters
+Chapter headers scattered with legacy ████ PASTE AFTER ████ markers mixed in

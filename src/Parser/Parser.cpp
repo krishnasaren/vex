@@ -224,7 +224,10 @@ std::vector<Decorator*> Parser::parseDecorators() {
 
         auto* dec = ctx_.make<Decorator>(loc);
 
-        if (!check(TokenKind::Identifier)) {
+        // Some decorator names are language keywords as well.  In particular,
+        // `extern` is tokenized as KW_extern, so requiring Identifier here
+        // incorrectly rejects the valid syntax `@extern("symbol")`.
+        if (!check(TokenKind::Identifier) && !isKeyword(current().kind())) {
             expectedError("decorator name");
             continue;
         }

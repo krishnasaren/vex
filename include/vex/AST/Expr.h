@@ -29,6 +29,7 @@ public:
     uint64_t  value;
     IntSuffix suffix;
     uint8_t   base;    // 2, 8, 10, 16
+    TypeNode* contextualType = nullptr;
 };
 
 class FloatLitExpr final : public ExprNode {

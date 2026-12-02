@@ -23,7 +23,7 @@ bool OverflowChecker::checkBinary(BinaryExpr* e) { return checkExpr(e->left)&&ch
 bool OverflowChecker::checkUnary(UnaryExpr* e) { return checkExpr(e->operand); }
 bool OverflowChecker::checkLiteral(IntLitExpr* e) {
     if (!e) return true; uint64_t max=std::numeric_limits<uint64_t>::max();
-    switch(e->suffix) { case IntSuffix::u8: max=255; break; case IntSuffix::u16: max=65535; break; case IntSuffix::u32: max=std::numeric_limits<uint32_t>::max(); break; case IntSuffix::u: case IntSuffix::u64: max=std::numeric_limits<uint64_t>::max(); break; case IntSuffix::i8: max=127; break; case IntSuffix::i16: max=32767; break; case IntSuffix::i32: max=std::numeric_limits<int32_t>::max(); break; case IntSuffix::i64: case IntSuffix::L: case IntSuffix::None: max=std::numeric_limits<int64_t>::max(); break; }
+    switch(e->suffix) { case IntSuffix::u8: max=255; break; case IntSuffix::u16: max=65535; break; case IntSuffix::u32: max=std::numeric_limits<uint32_t>::max(); break; case IntSuffix::u: case IntSuffix::u64: case IntSuffix::u128: max=std::numeric_limits<uint64_t>::max(); break; case IntSuffix::i8: max=127; break; case IntSuffix::i16: max=32767; break; case IntSuffix::i32: max=std::numeric_limits<int32_t>::max(); break; case IntSuffix::i64: case IntSuffix::i128: case IntSuffix::L: case IntSuffix::None: max=std::numeric_limits<int64_t>::max(); break; }
     if (e->value>max) { ctx_.diags().emitSimple(DiagID::TYPE_IntLiteralTooBig,e->location(),"integer literal does not fit its declared type"); return false; }
     return true;
 }

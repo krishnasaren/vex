@@ -53,7 +53,22 @@ bool DecoratorProcessor::processDecl(DeclNode* decl) {
 }
 bool DecoratorProcessor::processInline(FnDecl* fn) { if (!fn) return false; fn->isInline = true; fn->isNoInline = false; return true; }
 bool DecoratorProcessor::processNoInline(FnDecl* fn) { if (!fn) return false; fn->isNoInline = true; fn->isInline = false; return true; }
-bool DecoratorProcessor::processExtern(FnDecl* fn) { if (!fn) return false; fn->isExtern = true; fn->body = nullptr; fn->isAbstract = true; return true; }
+bool DecoratorProcessor::processExtern(FnDecl* fn) {
+    if (!fn) return false;
+    fn->isExtern = true;
+    fn->body = nullptr;
+    fn->isAbstract = true;
+    // Preserve the ABI symbol supplied by @extern("symbol").  The function
+    // remains declaration-only; the linker must resolve this symbol from the
+    // runtime or an explicitly configured external-linking artifact.
+    for (auto* decorator : fn->decorators) {
+        if (decorator && decorator->name == "extern") {
+            fn->linkName = ctx_.astCtx().intern(argString(decorator));
+            break;
+        }
+    }
+    return !fn->linkName.empty();
+}
 bool DecoratorProcessor::processTest(FnDecl* fn) { if (!fn) return false; fn->isTest = true; return true; }
 bool DecoratorProcessor::processDeprecated(DeclNode*) { return true; }
 bool DecoratorProcessor::processCold(FnDecl* fn) { if (!fn) return false; fn->isCold = true; return true; }

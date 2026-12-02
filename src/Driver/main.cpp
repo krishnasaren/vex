@@ -21,6 +21,8 @@
 #include "vex/Driver/Options.h"
 #include "vex/Linker/VexLinker.h"
 #include "vex/Linker/LinkerOptions.h"
+#include "vex/Module/ImportResolver.h"
+#include "vex/Core/FileManager.h"
 
 #include "llvm/Support/raw_ostream.h"
 #include "llvm/IR/Verifier.h"
@@ -32,10 +34,9 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#include <unordered_set>
 #include <filesystem>
-
-#include <unistd.h>
-#include <sys/wait.h>
+#include <utility>
 
 namespace fs = std::filesystem;
 
@@ -66,6 +67,78 @@ struct CompilationJob {
     CompilerOptions compilerOptions;
 };
 
+// The command-line driver has its own output pipeline, so it must load the
+// import graph before semantic analysis just like Driver.cpp does.  Without
+// this, `import std::io` parses syntactically but io.println is never added to
+// the root module's declaration set.
+static ModuleDecl* parseImportedModule(VexContext& context,
+                                       const std::string& path,
+                                       ASTContext& astContext) {
+    auto buffer = MemoryBuffer::fromFile(path);
+    if (!buffer) {
+        std::fprintf(stderr, "vexc: error: cannot open imported module '%s'\n",
+                     path.c_str());
+        return nullptr;
+    }
+    FileID fileID = context.srcMgr().addBuffer(std::move(buffer), path);
+    const MemoryBuffer* source = context.srcMgr().getBuffer(fileID);
+    if (!source) return nullptr;
+
+    Lexer lexer(*source, fileID, context.srcMgr(), context.diags());
+    auto tokens = lexer.lexAll();
+    if (context.diags().hasErrors()) return nullptr;
+    Parser parser(std::move(tokens), astContext, context.srcMgr(), context.diags());
+    auto* module = parser.parseModule(fs::path(path).stem().string());
+    if (!module || context.diags().hasErrors()) return nullptr;
+    module->filePath = astContext.intern(fs::weakly_canonical(fs::path(path)).string());
+    return module;
+}
+
+static std::string importNameForCLI(const ImportDecl* importDecl) {
+    std::string name;
+    for (size_t i = 0; i < importDecl->pathSegments.size(); ++i) {
+        if (i) name += "::";
+        name += importDecl->pathSegments[i];
+    }
+    return name;
+}
+
+static bool loadImportsForCLI(VexContext& context, ModuleDecl* module,
+                              ASTContext& astContext, ImportResolver& resolver,
+                              std::unordered_set<std::string>& active,
+                              std::unordered_set<std::string>& loaded) {
+    if (!module) return false;
+    const std::string moduleFile(module->filePath);
+    if (!active.insert(moduleFile).second) {
+        context.diags().emitSimple(DiagID::SEMA_CircularImport,
+            module->location(), "circular import involving '" + moduleFile + "'");
+        return false;
+    }
+
+    std::vector<DeclNode*> importedDecls;
+    for (auto* importDecl : module->imports) {
+        const std::string name = importNameForCLI(importDecl);
+        const std::string path = resolver.resolve(name, moduleFile,
+                                                   importDecl->location());
+        if (path.empty()) { active.erase(moduleFile); return false; }
+        importDecl->resolvedPath = astContext.intern(path);
+        if (!loaded.insert(path).second) continue;
+
+        auto* imported = parseImportedModule(context, path, astContext);
+        if (!imported || !loadImportsForCLI(context, imported, astContext,
+                                             resolver, active, loaded)) {
+            active.erase(moduleFile);
+            return false;
+        }
+        importedDecls.insert(importedDecls.end(), imported->decls.begin(),
+                             imported->decls.end());
+    }
+    module->decls.insert(module->decls.begin(), importedDecls.begin(),
+                         importedDecls.end());
+    active.erase(moduleFile);
+    return !context.diags().hasErrors();
+}
+
 
 // ============================================================
 // Link object files
@@ -92,9 +165,33 @@ static int linkObjects(
     linkerOptions.libraryPaths = options.libraryPaths;
     linkerOptions.libraries = options.libraries;
     linkerOptions.shared = options.outputKind == OutputKind::SharedLibrary;
-    linkerOptions.static_ = options.staticLink;
+    // Executables are standalone by default. Libraries retain their selected
+    // shared/static output mode, while an explicit -static also applies to a
+    // non-shared executable link.
+    linkerOptions.static_ = !linkerOptions.shared &&
+                            (options.staticLink ||
+                             options.outputKind == OutputKind::Executable);
     linkerOptions.lto = options.enableLTO;
     linkerOptions.verbose = options.verbose;
+
+    if (!linkerOptions.shared && options.useRuntime) {
+#ifdef VEX_DEFAULT_RUNTIME_ARCHIVE
+        linkerOptions.inputObjects.emplace_back(VEX_DEFAULT_RUNTIME_ARCHIVE);
+#endif
+#ifdef VEX_DEFAULT_COMPILER_RT_BUILTINS
+        linkerOptions.inputObjects.emplace_back(VEX_DEFAULT_COMPILER_RT_BUILTINS);
+#endif
+#ifdef VEX_DEFAULT_STARTUP_ARCHIVE
+        linkerOptions.startupObjects.emplace_back(VEX_DEFAULT_STARTUP_ARCHIVE);
+#endif
+
+        // The runtime uses the normal C/POSIX APIs. With --static these names
+        // resolve to static archives when the target sysroot provides them.
+        linkerOptions.libraries.emplace_back("c");
+        linkerOptions.libraries.emplace_back("m");
+        linkerOptions.libraries.emplace_back("pthread");
+        linkerOptions.libraries.emplace_back("dl");
+    }
     return linker.link(linkerOptions) ? 0 : 1;
 }
 
@@ -196,6 +293,30 @@ static int compileFile(
 
     if (!module || context.diags().hasErrors())
         return 1;
+
+    // Resolve and parse imports before Sema.  The previous CLI pipeline
+    // skipped this step, so `import std::io` was accepted by the parser but
+    // the imported println declaration never reached name/type checking.
+    module->filePath = astContext.intern(fs::weakly_canonical(fs::path(inputFile)).string());
+    {
+        FileManager fileManager;
+        ImportResolver resolver(context.diags(), fileManager);
+        fs::path root = context.opts().projectRoot.empty()
+            ? fs::absolute(fs::path(inputFile)).parent_path()
+            : fs::path(context.opts().projectRoot);
+        root = fs::weakly_canonical(root);
+        const fs::path stdlib = context.opts().stdlibPath.empty()
+            ? root / "stdlib" : fs::path(context.opts().stdlibPath);
+        resolver.addStdlibPath(stdlib.string());
+        resolver.addSearchPath((root / "packages").string());
+        resolver.addSearchPath(root.string());
+        std::unordered_set<std::string> active;
+        std::unordered_set<std::string> loaded;
+        loaded.insert(std::string(module->filePath));
+        if (!loadImportsForCLI(context, module, astContext, resolver,
+                               active, loaded))
+            return 1;
+    }
 
 
     // --------------------------------------------------------

@@ -28,6 +28,8 @@ enum class IntSuffix : uint8_t {
     i16,        // i16 → int16
     i32,        // i32 → int32
     i64,        // i64 → int64
+    i128,       // i128 → signed 128-bit integer
+    u128,       // u128 → unsigned 128-bit integer
     // Duration suffixes
     ms,         // milliseconds → Duration
     s,          // seconds      → Duration

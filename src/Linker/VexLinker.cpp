@@ -41,6 +41,10 @@ std::vector<std::string> VexLinker::buildArgs(const LinkerOptions& opts) {
     if (!opts.rpath.empty()) { args.emplace_back("-rpath"); args.emplace_back(opts.rpath); }
     if (!opts.entryPoint.empty()) { args.emplace_back("-e"); args.emplace_back(opts.entryPoint); }
     for (const auto& path : opts.libraryPaths) { args.emplace_back("-L" + path); }
+    if (!opts.startupObjects.empty()) {
+        args.emplace_back("--undefined=_start");
+        for (const auto& startup : opts.startupObjects) args.emplace_back(startup);
+    }
     for (const auto& object : opts.inputObjects) args.emplace_back(object);
     for (const auto& library : opts.libraries) args.emplace_back("-l" + library);
     args.insert(args.end(), opts.extraFlags.begin(), opts.extraFlags.end());

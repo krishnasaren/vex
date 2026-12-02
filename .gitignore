@@ -1,2 +1,10 @@
 # .gitignore
 build
+build-conformance-check
+
+build-conformance-mingw
+build-conformance-check-ninja
+build-conformance-mingw-linuxllvm3
+build-conformance-mingw-linuxllvm
+build-conformance-mingw-linuxllvm2
+build-conformance-mingw-linuxllvm4

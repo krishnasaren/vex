@@ -205,6 +205,15 @@ vexc main.vex --static -L./lib -lmath -o app
 vexc main.vex --dynamic -L./lib -lmath -o app
 ```
 
+For an executable, `vexc main.vex -o app` uses standalone linking by default.
+The direct driver passes `--static` to the integrated LLD API and supplies the
+target VEX runtime archive, Compiler-RT builtins, Linux CRT startup objects,
+and the static C/POSIX libraries. Reachable standard-library VEX modules are
+compiled into the object graph rather than loaded as a runtime shared library.
+Use `-nostdlib` or `--no-runtime` only when supplying a custom startup/runtime
+link plan. Shared-library outputs remain dynamic and do not receive executable
+CRT startup objects.
+
 The exact CLI syntax can be refined, but every exposed option must have a real, tested implementation.
 
 ---
@@ -488,7 +497,11 @@ Contains the language-specific VEX runtime.
 Keep the VEX runtime separate from the standard library, LLVM Compiler-RT, and platform CRT.
 
 ### `Own startup Object`
-crt1.o, crti.o, or crtn.o and other necessary obejct, so my compiler will be standalone highstandard
+The executable link plan supplies a VEX-owned Linux x86-64 CRT startup archive
+with `_start` and the VEX `main` wrapper. It does not use GCC `crt1.o`,
+`crti.o`, `crtbeginT.o`, `crtend.o`, or `crtn.o`. The startup archive, static
+VEX runtime, Compiler-RT builtins, and static platform libraries are included
+for the default standalone executable link.
 
 
 ---

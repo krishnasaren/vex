@@ -3961,6 +3961,16 @@ union IpAddr {
 //    @packed @align(n) @test @bench @doc(str)
 //    @derive(Clone, Debug, Eq, Ord, Hash, Default, Display, C_Layout)
 
+
+@extern("vex_println")       fn println(s: str)
+@extern("vex_print")         fn print(s: str)
+@extern("vex_eprintln")      fn eprintln(s: str)
+@extern("vex_eprint")        fn eprint(s: str)
+@extern("vex_flush_stdout")  fn flush()
+
+
+
+
 @decorator_def
 comptime fn retry(times: int) -> fn(fn) -> fn {
     |f| -> || -> {

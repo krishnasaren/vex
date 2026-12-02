@@ -255,9 +255,11 @@ void Lexer::lexOctalDigits() {
 
 IntSuffix Lexer::parseIntSuffix() {
     // Check suffixes: L u u8 u16 u32 u64 i8 i16 i32 i64 ms s us ns
+    if (matchStr("u128")) return IntSuffix::u128;
     if (matchStr("u64"))  return IntSuffix::u64;
     if (matchStr("u32"))  return IntSuffix::u32;
     if (matchStr("u16"))  return IntSuffix::u16;
+    if (matchStr("i128")) return IntSuffix::i128;
     if (matchStr("i64"))  return IntSuffix::i64;
     if (matchStr("i32"))  return IntSuffix::i32;
     if (matchStr("i16"))  return IntSuffix::i16;

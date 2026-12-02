@@ -56,9 +56,13 @@ bool OverloadResolver::isConvertible(TypeNode* from, TypeNode* to) {
     if (!from || !to) return true;
     const auto a=typeName(from), b=typeName(to);
     if (a==b) return true;
-    const bool integer=a=="i8"||a=="i16"||a=="i32"||a=="i64"||a=="u8"||a=="u16"||a=="u32"||a=="u64";
-    if (integer && (b=="i64"||b=="u64"||b=="f64")) return true;
-    if ((a=="f32"||a=="i32"||a=="u32") && b=="f64") return true;
+    const bool integer=a=="i8"||a=="i16"||a=="i32"||a=="i64"||a=="i128"||
+                       a=="int8"||a=="int16"||a=="int32"||a=="int64"||a=="int128"||
+                       a=="u8"||a=="u16"||a=="u32"||a=="u64"||a=="u128"||
+                       a=="uint8"||a=="uint16"||a=="uint32"||a=="uint64"||a=="uint128";
+    if (integer && (b=="i64"||b=="int64"||b=="u64"||b=="uint64"||b=="f64"||b=="float64")) return true;
+    if ((a=="f32"||a=="float32"||a=="i32"||a=="int32"||a=="u32"||a=="uint32") &&
+        (b=="f64"||b=="float64")) return true;
     return false;
 }
 

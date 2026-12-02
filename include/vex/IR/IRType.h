@@ -16,7 +16,7 @@ namespace vex {
 enum class IRTypeKind : uint8_t {
     Void, Bool,
     Int1, Int8, Int16, Int32, Int64, Int128,
-    UInt8, UInt16, UInt32, UInt64,
+    UInt8, UInt16, UInt32, UInt64, UInt128,
     Float32, Float64, Float128,
     Pointer,
     Array,

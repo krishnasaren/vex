@@ -46,7 +46,11 @@ void TypeChecker::visitImplDecl(ImplDecl* n) {
 
 void TypeChecker::visitVarDeclStmt(VarDeclStmt* n) {
     for (auto& b : n->bindings) {
+        if (b.type && b.initializer && b.initializer->isa<IntLitExpr>())
+            b.initializer->as<IntLitExpr>()->contextualType = b.type;
         TypeNode* initTy = b.initializer ? inferType(b.initializer) : nullptr;
+        if (b.type && b.initializer && b.initializer->isa<IntLitExpr>())
+            initTy = b.type;
         if (b.type && initTy && !isCompatible(b.type, initTy)) {
             ctx_.diags().emitSimple(DiagID::TYPE_Mismatch, b.loc,
                 "type mismatch in variable binding");
@@ -81,7 +85,21 @@ void TypeChecker::visitForStmt(ForStmt* n) {
 TypeNode* TypeChecker::inferType(ExprNode* e) {
     if (!e) return nullptr;
     switch (e->kind()) {
-    case ASTNodeKind::IntLitExpr:    return makeNamedType("i64");
+    case ASTNodeKind::IntLitExpr: {
+        auto* lit = static_cast<IntLitExpr*>(e);
+        switch (lit->suffix) {
+        case IntSuffix::i8: return makeNamedType("i8");
+        case IntSuffix::i16: return makeNamedType("i16");
+        case IntSuffix::i32: return makeNamedType("i32");
+        case IntSuffix::i128: return makeNamedType("i128");
+        case IntSuffix::u8: return makeNamedType("u8");
+        case IntSuffix::u16: return makeNamedType("u16");
+        case IntSuffix::u32: return makeNamedType("u32");
+        case IntSuffix::u64: case IntSuffix::u: return makeNamedType("u64");
+        case IntSuffix::u128: return makeNamedType("u128");
+        default: return makeNamedType("i64");
+        }
+    }
     case ASTNodeKind::FloatLitExpr:  return makeNamedType("f64");
     case ASTNodeKind::StringLitExpr: return makeNamedType("str");
     case ASTNodeKind::BoolLitExpr:   return makeNamedType("bool");
@@ -169,9 +187,13 @@ bool TypeChecker::isCompatible(TypeNode* a, TypeNode* b) {
     if (typeSpelling(a)==typeSpelling(b) && !typeSpelling(a).empty()) return true;
     if (a->isa<NullableType>() && typeSpelling(a->as<NullableType>()->inner)==typeSpelling(b)) return false;
     const auto x=typeSpelling(a), y=typeSpelling(b);
-    const bool integer=x=="i8"||x=="i16"||x=="i32"||x=="i64"||x=="u8"||x=="u16"||x=="u32"||x=="u64";
-    if (integer && (y=="i64"||y=="u64"||y=="f64")) return true;
-    if ((x=="f32"||x=="i32"||x=="u32") && y=="f64") return true;
+    const bool integer=x=="i8"||x=="i16"||x=="i32"||x=="i64"||x=="i128"||
+                       x=="int8"||x=="int16"||x=="int32"||x=="int64"||x=="int128"||
+                       x=="u8"||x=="u16"||x=="u32"||x=="u64"||x=="u128"||
+                       x=="uint8"||x=="uint16"||x=="uint32"||x=="uint64"||x=="uint128";
+    if (integer && (y=="i64"||y=="int64"||y=="u64"||y=="uint64"||y=="f64"||y=="float64")) return true;
+    if ((x=="f32"||x=="float32"||x=="i32"||x=="int32"||x=="u32"||x=="uint32") &&
+        (y=="f64"||y=="float64")) return true;
     return false;
 }
 

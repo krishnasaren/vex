@@ -53,7 +53,7 @@ IRType* IRType::getInt(uint32_t bits, bool isSigned) {
     else if (bits == 16)  kind = isSigned ? IRTypeKind::Int16  : IRTypeKind::UInt16;
     else if (bits == 32)  kind = isSigned ? IRTypeKind::Int32  : IRTypeKind::UInt32;
     else if (bits == 64)  kind = isSigned ? IRTypeKind::Int64  : IRTypeKind::UInt64;
-    else if (bits == 128) kind = isSigned ? IRTypeKind::Int128 : IRTypeKind::UInt64;
+    else if (bits == 128) kind = isSigned ? IRTypeKind::Int128 : IRTypeKind::UInt128;
     else                  kind = isSigned ? IRTypeKind::Int64  : IRTypeKind::UInt64;
     t->setKind(kind); t->setWidth(bits); t->setSigned(isSigned);
     return t;
@@ -143,7 +143,8 @@ uint32_t IRType::bitWidth() const {
     case IRTypeKind::Int16:   return 16;   case IRTypeKind::UInt16: return 16;
     case IRTypeKind::Int32:   return 32;   case IRTypeKind::UInt32: return 32;
     case IRTypeKind::Int64:   return 64;   case IRTypeKind::UInt64: return 64;
-    case IRTypeKind::Int128:  return 128;
+    case IRTypeKind::Int128:
+    case IRTypeKind::UInt128: return 128;
     case IRTypeKind::Float32: return 32;
     case IRTypeKind::Float64: return 64;
     case IRTypeKind::Float128:return 128;
@@ -162,6 +163,7 @@ std::string IRType::toString() const {
     case IRTypeKind::Int32:   return "i32";   case IRTypeKind::UInt32: return "u32";
     case IRTypeKind::Int64:   return "i64";   case IRTypeKind::UInt64: return "u64";
     case IRTypeKind::Int128:  return "i128";
+    case IRTypeKind::UInt128: return "u128";
     case IRTypeKind::Float32: return "f32";
     case IRTypeKind::Float64: return "f64";
     case IRTypeKind::Pointer: return "ptr";

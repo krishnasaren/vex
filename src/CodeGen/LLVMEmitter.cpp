@@ -41,23 +41,26 @@ bool LLVMEmitter::emit(IRModule& vexMod) {
 llvm::Function* LLVMEmitter::declareFn(const IRFunction& fn) {
     if (auto* ex = llvmMod_.getFunction(fn.name())) return ex;
 
-    // Infer return type: if any return instruction carries a value → i64, else void.
+    llvm::Type* retTy = fn.returnType() ? typeMap_.map(fn.returnType()) : typeMap_.voidTy();
     // Special case: main() → i32 (C ABI requirement)
-    llvm::Type* retTy = typeMap_.voidTy();
-    for (const auto& blk : fn.blocks()) {
-        for (const auto& instr : blk->instrs()) {
-            if (instr->kind() == IRInstrKind::Return) {
-                const auto& r = static_cast<const IRReturnInstr&>(*instr);
-                if (r.value()) { retTy = typeMap_.i64Ty(); goto done; }
+    if (fn.name() == "main") retTy = typeMap_.i32Ty();
+    /* Preserve legacy IR functions which did not carry a declared return type. */
+    if (!fn.returnType()) {
+        for (const auto& blk : fn.blocks()) {
+            for (const auto& instr : blk->instrs()) {
+                if (instr->kind() == IRInstrKind::Return &&
+                    static_cast<const IRReturnInstr&>(*instr).value()) {
+                    retTy = typeMap_.i64Ty();
+                    goto done;
+                }
             }
         }
     }
-    if (fn.name() == "main") retTy = typeMap_.i32Ty();
     done:
 
     std::vector<llvm::Type*> paramTys;
     for (const auto& p : fn.params())
-        paramTys.push_back(typeMap_.i64Ty());
+        paramTys.push_back(p->type() ? typeMap_.map(p->type()) : typeMap_.i64Ty());
     auto* fty = llvm::FunctionType::get(retTy, paramTys, false);
     bool isInternal = !fn.name().empty() && fn.name()[0] == '_'
                    && fn.name().size() > 1 && fn.name()[1] == '_';
@@ -140,8 +143,19 @@ llvm::Value* LLVMEmitter::emitConst(const IRValue& v) {
     const auto& i = static_cast<const IRInstr&>(v);
     switch (i.kind()) {
     case IRInstrKind::IntConst:
-        return llvm::ConstantInt::get(typeMap_.i64Ty(),
-            static_cast<const IRIntConstInstr&>(i).value(), true);
+        { const auto& ic = static_cast<const IRIntConstInstr&>(i);
+          llvm::Type* ty = ic.contextualType() ? typeMap_.map(ic.contextualType()) : nullptr;
+          if (!ty) {
+              switch (ic.suffix()) {
+              case IntSuffix::i8: case IntSuffix::u8: ty = typeMap_.i8Ty(); break;
+              case IntSuffix::i16: case IntSuffix::u16: ty = llvm::Type::getInt16Ty(ctx_); break;
+              case IntSuffix::i32: case IntSuffix::u32: ty = typeMap_.i32Ty(); break;
+              case IntSuffix::i128: case IntSuffix::u128: ty = llvm::Type::getInt128Ty(ctx_); break;
+              default: ty = typeMap_.i64Ty(); break;
+              }
+          }
+        return llvm::ConstantInt::get(ty,
+            ic.value(), true); }
     case IRInstrKind::FloatConst:
         return llvm::ConstantFP::get(typeMap_.f64Ty(),
             static_cast<const IRFloatConstInstr&>(i).value());
@@ -220,11 +234,13 @@ llvm::Value* LLVMEmitter::emitMemory(const IRInstr& i) {
     switch (i.kind()) {
     case IRInstrKind::Alloca: {
         const auto& a = static_cast<const IRAllocaInstr&>(i);
-        return builder_.CreateAlloca(typeMap_.i64Ty(), nullptr, a.varName());
+        return builder_.CreateAlloca(a.type() ? typeMap_.map(a.type()) : typeMap_.i64Ty(), nullptr, a.varName());
     }
     case IRInstrKind::Load: {
         llvm::Value* ptr = lookup(static_cast<const IRLoadInstr&>(i).ptr());
         if (!ptr) return llvm::UndefValue::get(typeMap_.i64Ty());
+        if (auto* alloca = llvm::dyn_cast<llvm::AllocaInst>(ptr))
+            return builder_.CreateLoad(alloca->getAllocatedType(), ptr, "load");
         return builder_.CreateLoad(typeMap_.i64Ty(), ptr, "load");
     }
     case IRInstrKind::Store: {

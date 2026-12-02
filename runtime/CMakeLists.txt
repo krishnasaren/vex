@@ -17,9 +17,21 @@ set(VEX_RUNTIME_SOURCES
   src/vex_fs.c
   src/vex_net.c
   src/vex_init.c
+  src/vex_crt.c
 )
 
-add_library(vex_rt SHARED ${VEX_RUNTIME_SOURCES})
+# The VEX runtime is linked into generated executables by default. Keep it as
+# an archive so vexc/vexb can produce self-contained Linux executables without
+# a runtime libvexruntime.so dependency.
+add_library(vex_rt STATIC ${VEX_RUNTIME_SOURCES})
+
+# VEX-owned Linux x86-64 CRT archive. Keep this target platform-gated because
+# the source uses ELF assembly and is intentionally not a Windows CRT.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND
+   CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|amd64|AMD64")
+  add_library(vex_crt_start STATIC crt/linux_x86_64_start.S)
+  set_target_properties(vex_crt_start PROPERTIES OUTPUT_NAME vexcrt_start)
+endif()
 
 target_include_directories(vex_rt
   PUBLIC
@@ -48,6 +60,12 @@ install(TARGETS vex_rt
   LIBRARY DESTINATION "VEX-1.0.0-linux-x86_64/lib"
   ARCHIVE DESTINATION "VEX-1.0.0-linux-x86_64/lib"
 )
+
+if(TARGET vex_crt_start)
+  install(TARGETS vex_crt_start
+    ARCHIVE DESTINATION "VEX-1.0.0-linux-x86_64/lib"
+  )
+endif()
 
 install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/include/"
   DESTINATION "VEX-1.0.0-linux-x86_64/include/vex/rt"

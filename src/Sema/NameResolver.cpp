@@ -25,8 +25,11 @@ void NameResolver::defineBuiltins() {
     // Built-in constructors
     for (auto n : {"Ok", "Err", "Some", "None", "true", "false"})
         defineVisible(ctx_, SymbolKind::Builtin, n, nullptr, {});
-    for (auto n : {"i8","i16","i32","i64","i128","u8","u16","u32","u64","u128",
-                   "f32","f64","bool","str","char","void","never",
+    for (auto n : {"i8","i16","i32","i64","i128",
+                   "int8","int16","int32","int64","int128",
+                   "u8","u16","u32","u64","u128",
+                   "uint8","uint16","uint32","uint64","uint128",
+                   "f32","f64","float32","float64","bool","str","char","void","never",
                    "uint","int","usize","isize","byte","rune","any","string"})
         defineBuiltinType(n);
 }
@@ -63,7 +66,10 @@ void NameResolver::visitModuleDecl(ModuleDecl* n) {
     }
 }
 
-void NameResolver::visitImportDecl(ImportDecl*) { /* module system resolves */ }
+void NameResolver::visitImportDecl(ImportDecl* n) {
+    if (!collectingPhase_ && n && !n->alias.empty())
+        moduleAliases_.insert(std::string(n->alias));
+}
 
 void NameResolver::visitFnDecl(FnDecl* n) {
     if (collectingPhase_) {
@@ -184,6 +190,14 @@ void NameResolver::visitIdentExpr(IdentExpr* n) {
             DiagID::SEMA_UndefinedName, n->location(),
             "use of undeclared identifier '" + std::string(n->name) + "'");
     } // sym found — resolve in TypeChecker pass
+}
+
+void NameResolver::visitMemberExpr(MemberExpr* n) {
+    if (collectingPhase_ || !n || !n->base) return;
+    if (n->base->isa<IdentExpr>() &&
+        moduleAliases_.contains(std::string(n->base->as<IdentExpr>()->name)))
+        return;
+    visit(n->base);
 }
 
 } // namespace vex

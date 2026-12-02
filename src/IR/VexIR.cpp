@@ -70,6 +70,13 @@ IRValue* IRFunction::addParam(std::string_view name) {
     return ptr;
 }
 
+IRValue* IRFunction::addParam(std::string_view name, TypeNode* type) {
+    auto p = std::make_unique<IRParam>(name, type);
+    auto* raw = p.get();
+    params_.push_back(std::move(p));
+    return raw;
+}
+
 IRBlock* IRFunction::entryBlock() const {
     VEX_ASSERT(!blocks_.empty(), "IRFunction has no blocks");
     return blocks_.front().get();

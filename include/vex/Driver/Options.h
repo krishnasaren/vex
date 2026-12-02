@@ -58,6 +58,7 @@ struct DriverOptions {
 
     bool warningsAsErrors = false;
     bool staticLink = false;
+    bool useRuntime = true;
 
     // Optimization level 0-3 (derived from buildMode but overridable)
     int optLevel          = 0;

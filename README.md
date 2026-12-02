@@ -128,6 +128,26 @@ graph. `[external-linking.*]` is only for symbols that remain unresolved,
 including symbols declared with `@extern`; it is not a replacement for normal
 VEX imports.
 
+## Standalone `vexc` executables
+
+For executable output, this command uses standalone linking by default:
+
+```sh
+vexc main.vex -o app
+```
+
+The integrated LLD link includes the static VEX runtime, reachable VEX
+standard-library source, target Compiler-RT builtins, and the VEX-owned Linux
+CRT startup archive. It then links static C/POSIX libraries, so no GCC
+`crt1.o`/`crti.o`/`crtn.o` or VEX runtime `.so` is required for the generated
+executable. `-shared` is reserved for shared-library output.
+
+Use `-nostdlib` or `--no-runtime` only when providing a custom startup and
+runtime link plan. A truly portable single-file Linux binary still depends on
+the target platform's ability to provide static libc and other requested
+system archives; the compiler reports missing startup or archive files through
+the integrated linker.
+
 ## `vexb` manifest
 
 Run the builder with:

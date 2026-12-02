@@ -64,8 +64,11 @@ private:
 
 class IRParam final : public IRValue {
 public:
-    explicit IRParam(std::string_view name)
-        : IRValue(IRValueKind::Param, name) {}
+    explicit IRParam(std::string_view name, TypeNode* type = nullptr)
+        : IRValue(IRValueKind::Param, name), type_(type) {}
+    TypeNode* type() const { return type_; }
+private:
+    TypeNode* type_ = nullptr;
 };
 
 // ── IRGlobal ──────────────────────────────────────────────────────────────────
@@ -196,12 +199,14 @@ private:
 
 class IRAllocaInstr final : public IRInstr {
 public:
-    explicit IRAllocaInstr(std::string_view name)
-        : IRInstr(IRInstrKind::Alloca), name_(name) {}
+    explicit IRAllocaInstr(std::string_view name, TypeNode* type = nullptr)
+        : IRInstr(IRInstrKind::Alloca), name_(name), type_(type) {}
     std::string_view varName() const { return name_; }
+    TypeNode* type() const { return type_; }
     void dump(std::ostream& os) const override;
 private:
     std::string name_;
+    TypeNode* type_ = nullptr;
 };
 
 class IRStoreInstr final : public IRInstr {
@@ -328,11 +333,14 @@ public:
     uint64_t   value()  const { return value_; }
     IntSuffix  suffix() const { return suffix_; }
     uint8_t    base()   const { return base_; }
+    TypeNode*  contextualType() const { return contextualType_; }
+    void       setContextualType(TypeNode* type) { contextualType_ = type; }
     void dump(std::ostream& os) const override;
 private:
     uint64_t  value_;
     IntSuffix suffix_;
     uint8_t   base_;
+    TypeNode* contextualType_ = nullptr;
 };
 
 class IRFloatConstInstr final : public IRInstr {
@@ -476,6 +484,7 @@ public:
 
     IRBlock* createBlock(std::string_view label);
     IRValue* addParam(std::string_view name);
+    IRValue* addParam(std::string_view name, TypeNode* type);
     IRBlock* entryBlock() const;
 
     bool isAsync()     const { return async_; }
@@ -485,6 +494,8 @@ public:
 
     const std::vector<std::unique_ptr<IRBlock>>& blocks() const { return blocks_; }
     const std::vector<std::unique_ptr<IRParam>>& params() const { return params_; }
+    TypeNode* returnType() const { return returnType_; }
+    void setReturnType(TypeNode* type) { returnType_ = type; }
 
     void dump(std::ostream& os) const;
 
@@ -495,6 +506,7 @@ private:
     std::vector<std::unique_ptr<IRParam>>  params_;
     bool                                   async_     = false;
     bool                                   generator_ = false;
+    TypeNode*                              returnType_ = nullptr;
 };
 
 // ── IRModule ──────────────────────────────────────────────────────────────────
