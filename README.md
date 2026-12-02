@@ -1,2 +1,316 @@
-# README
-"# vex" 
+# VEX
+
+VEX is a Linux-oriented programming language and in-process toolchain. It
+provides a compiler, linker integration, project builder, package manager,
+runtime, and LLVM-based optimization pipeline.
+
+The project is developed and configured from Windows in this workspace, but
+the produced toolchain is intended to be built and tested on Linux.
+
+## Toolchain
+
+- `vexc` — compiles VEX source and performs parsing, semantic analysis, module
+  resolution, and LLVM IR/object generation.
+- `vexl` — standalone VEX linker interface.
+- `vexb` — project builder. It reads a project manifest with
+  `vexb --conf vexbuild.toml` and builds executables, static libraries, and
+  shared libraries.
+- `vpm` — package manager for downloading and publishing packages.
+- `libvexcore`, `libvexcompiler`, `libvexlinker`, and `libvexbuild` — reusable
+  implementation libraries.
+
+Compilation and linking are performed in-process. VEX does not launch
+`clang`, `opt`, `llc`, `ld.lld`, `lld-link`, `wasm-ld`, or a system linker as
+subprocesses for core toolchain operations. LLVM is integrated through its C++
+libraries and LLD is integrated through its library APIs.
+
+## Requirements
+
+Linux is the supported build and test platform.
+
+- CMake 3.20 or newer
+- A C++20 compiler
+- LLVM, LLD, Polly, and target Compiler-RT builtins
+- Git
+
+LLVM components must come from compatible builds. LLVM, LLD, Polly, and
+Compiler-RT should use the same LLVM version and target configuration.
+
+## Building VEX
+
+Configure with an LLVM installation that contains the LLVM and LLD CMake
+packages. For example:
+
+```sh
+cmake -S . -B build \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_CXX_STANDARD=20 \
+  -DLLVM_DIR=/usr/lib/llvm-18/lib/cmake/llvm \
+  -DLLD_DIR=/usr/lib/llvm-18/lib/cmake/lld \
+  -DPolly_DIR=/usr/lib/llvm-18/lib/cmake/polly \
+  -DVEX_BUILD_VEXC=ON \
+  -DVEX_BUILD_VEXL=ON \
+  -DVEX_BUILD_VEXB=ON \
+  -DVEX_BUILD_VPM=ON \
+  -DVEX_BUILD_CORE=ON \
+  -DVEX_BUILD_COMPILER=ON \
+  -DVEX_BUILD_LINKER=ON \
+  -DVEX_BUILD_BUILDER=ON \
+  -DVEX_BUILD_RUNTIME=ON \
+  -DVEX_BUILD_TESTS=ON \
+  -DVEX_ENABLE_POLLY=ON \
+  -DVEX_ENABLE_LTO=OFF \
+  -DVEX_BUILD_SHARED_LIBS=ON \
+  -DVEX_BUILD_STATIC_LIBS=OFF
+cmake --build build --parallel
+ctest --test-dir build --output-on-failure
+```
+
+`VEX_BUILD_SHARED_LIBS=ON` builds the VEX implementation libraries as shared
+libraries. This keeps the VEX executables smaller. The output type selected by
+an individual VEX project is controlled separately by its `vexbuild.toml`.
+
+If Compiler-RT builtins are not found automatically, provide the target archive:
+
+```sh
+cmake -S . -B build \
+  -DVEX_COMPILER_RT_BUILTINS=/path/to/libclang_rt.builtins-x86_64.a
+```
+
+## Project layout
+
+A VEX project commonly looks like this:
+
+```text
+project/
+├── vexbuild.toml
+├── src/
+│   ├── main.vex
+│   └── module.vex
+├── stdlib/
+│   └── std/
+│       └── io.vex
+├── packages/
+│   └── graphics/
+│       ├── vexbuild.toml
+│       ├── src/
+│       └── lib/
+└── dist/
+```
+
+The project root is the manifest directory. It is the default sysroot for
+module resolution, package discovery, relative artifacts, and relative native
+library search paths.
+
+`stdlib/` contains VEX standard-library source and does not require a
+`vexbuild.toml`. The runtime is linked by default; a project may explicitly
+disable it with `[runtime] use_runtime = false`.
+
+## VEX imports
+
+VEX imports are resolved automatically. Imported VEX files do not need to be
+listed individually in the build manifest.
+
+```vex
+import std::io
+```
+
+The resolver searches the project sysroot and maps this import to a matching
+module such as:
+
+```text
+stdlib/std/io.vex
+packages/std/io.vex
+```
+
+The compiler follows reachable imports and compiles the resulting source
+graph. `[external-linking.*]` is only for symbols that remain unresolved,
+including symbols declared with `@extern`; it is not a replacement for normal
+VEX imports.
+
+## `vexb` manifest
+
+Run the builder with:
+
+```sh
+vexb --conf vexbuild.toml
+```
+
+Every active TOML setting belongs inside a `<build>...</build>` block. A
+manifest may contain multiple blocks. Each block is complete and independent;
+configuration is not inherited from another block. Blocks execute in file
+order and the builder stops at the first failure with the block number and the
+underlying reason.
+
+Only comments and blank lines may appear outside build blocks.
+
+### Executable
+
+```toml
+<build>
+[project]
+name = "hello"
+version = "0.1.0"
+
+[build]
+type = "executable"
+entry = "src/main.vex"
+source_dir = "src"
+output = "build/bin/hello"
+build_dir = "build"
+target = "x86_64-unknown-linux-gnu"
+sysroot = "."
+
+[runtime]
+use_runtime = true
+
+[packages]
+directory = "packages"
+dist = "dist"
+</build>
+```
+
+An executable requires exactly one `entry`. Reachable imports are compiled
+automatically.
+
+### Static library
+
+```toml
+<build>
+[project]
+name = "math"
+version = "0.1.0"
+
+[build]
+type = "static"
+source_dir = "src"
+output = "build/lib/libmath.a"
+build_dir = "build"
+target = "x86_64-unknown-linux-gnu"
+sysroot = "."
+
+[runtime]
+use_runtime = true
+</build>
+```
+
+A static library has no entry point. Omit `entry`. VEXB compiles its selected
+source graph and creates an archive that can be used by another build block or
+package.
+
+### Shared library
+
+```toml
+<build>
+[project]
+name = "graphics"
+version = "0.1.0"
+
+[build]
+type = "shared"
+source_dir = "src"
+output = "build/lib/libgraphics.so"
+build_dir = "build"
+target = "x86_64-unknown-linux-gnu"
+sysroot = "."
+
+[runtime]
+use_runtime = true
+</build>
+```
+
+A shared library also has no entry point. VEXB stages shared artifacts into
+the distribution output and configures the runtime search path for consuming
+outputs.
+
+### External linking
+
+External link inputs belong inside the build block that uses them:
+
+```toml
+<build>
+[project]
+name = "native_app"
+version = "0.1.0"
+
+[build]
+type = "executable"
+entry = "src/main.vex"
+source_dir = "src"
+output = "build/bin/native_app"
+target = "x86_64-unknown-linux-gnu"
+sysroot = "."
+
+[external-linking.math]
+type = "shared"
+artifact = "/usr/lib/x86_64-linux-gnu/libm.so"
+target = "x86_64-unknown-linux-gnu"
+</build>
+```
+
+Supported external-linking forms include VEX static/shared artifacts and
+native static/shared libraries. Relative artifact and library paths are
+resolved from the project sysroot.
+
+## Packages
+
+Packages are placed under the project `packages/` directory. A package may
+contain VEX source, a precompiled static artifact, a precompiled shared
+artifact, or native external-linking material. Its own manifest records its
+source and artifact information.
+
+VEXB can use an existing precompiled package or rebuild a source package when
+the package manifest requests rebuilding. Static package artifacts are
+combined into the consuming static output when appropriate. Shared package
+artifacts are staged under the distribution directory and linked with the
+consumer.
+
+There is intentionally no ordinary dependency table. VEX source dependencies
+are handled by imports; unresolved native symbols are handled by explicit
+`[external-linking.<name>]` tables.
+
+## `vpm`
+
+`vpm` manages packages used by VEX projects. Its responsibilities include:
+
+- creating package metadata;
+- uploading package artifacts and source to the configured package server;
+- downloading packages into the project's `packages/` directory;
+- preserving package manifests and precompiled artifacts for VEXB.
+
+The exact server and authentication options are configured by the VPM command
+implementation and should be checked with:
+
+```sh
+vpm --help
+```
+
+## Architecture
+
+```text
+vexc / vexb
+        │
+        ├── libvexcore
+        ├── libvexcompiler ─── LLVM libraries
+        ├── libvexlinker   ─── LLD libraries
+        └── libvexbuild
+```
+
+Polly is available as an optional LLVM optimization integration. LTO can be
+enabled with `VEX_ENABLE_LTO=ON` when the selected LLVM installation supports
+the required target and linker configuration.
+
+## Documentation
+
+- [Architecture](architecture.md) — toolchain, module, package, linker, and
+  manifest design.
+- [Language rules](vex_final_rules.vex) — VEX language rules and syntax.
+- [Language specification](vex_spec_final.vex) — VEX specification.
+- [Build manifest](vexbuild.toml) — working manifest template.
+
+## Status
+
+VEX is under active development. Linux is the target platform for compiler and
+runtime validation. A Windows checkout can be used for editing and static
+inspection, but Linux should be used for the authoritative CMake build, link,
+test, and runtime checks.
