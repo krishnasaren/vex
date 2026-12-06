@@ -327,17 +327,20 @@ private:
 
 class IRIntConstInstr final : public IRInstr {
 public:
-    IRIntConstInstr(uint64_t val, IntSuffix suffix, uint8_t base)
+    IRIntConstInstr(uint64_t val, IntSuffix suffix, uint8_t base,
+                    std::string spelling = {})
         : IRInstr(IRInstrKind::IntConst)
-        , value_(val), suffix_(suffix), base_(base) {}
-    uint64_t   value()  const { return value_; }
+        , value_(val), spelling_(std::move(spelling)), suffix_(suffix), base_(base) {}
+    uint64_t value() const { return value_; }
+    const std::string& spelling() const { return spelling_; }
     IntSuffix  suffix() const { return suffix_; }
     uint8_t    base()   const { return base_; }
     TypeNode*  contextualType() const { return contextualType_; }
     void       setContextualType(TypeNode* type) { contextualType_ = type; }
     void dump(std::ostream& os) const override;
 private:
-    uint64_t  value_;
+    uint64_t value_;
+    std::string spelling_;
     IntSuffix suffix_;
     uint8_t   base_;
     TypeNode* contextualType_ = nullptr;

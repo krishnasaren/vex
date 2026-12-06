@@ -9,7 +9,7 @@
 //   1. Every symbol has ONE meaning — compiler-friendly, zero ambiguity
 //   2. Shorter code = more readable (not more cryptic)
 //   3. C-level power with Python-level clarity
-//   4. Consistent rules from top to bottom — no exceptions 
+//   4. Consistent rules from top to bottom — no exceptions
 
 // ──────────────────────────────────────────────────────────────────────────────
 // IMPORTS
@@ -151,7 +151,7 @@ fn variablesDemo() {
     let tid := typeid(x)         // unique integer ID of type (comptime)
 }
 
-fn expensiveButIgnored() -> int = 42
+fn expensiveButIgnored() -> int { return 42 }
 
 
 // ════════════════════════════════════════════════════════════════════════════════
@@ -199,7 +199,7 @@ fn typeInferenceDemo() {
     // let f3 := |x| -> x + 1                  // COMPILE ERROR: x type unknown
 
     // ── Generic inference ─────────────────────────────────────────────────────
-    fn wrap<T>(x: T) -> []T = [x]
+    fn wrap<T>(x: T) -> []T { return [x] }
     let wi := wrap(42)            // T inferred as int → []int
     let ws := wrap("hello")       // T inferred as str → []str
     // let wm := wrap(maxOf(3, 5.0))  // COMPILE ERROR: conflicting T (int vs float64)
@@ -211,7 +211,7 @@ fn typeInferenceDemo() {
     // var s := null                // COMPILE ERROR: cannot infer T in T?
 
     fn maybeInt(b2: bool) -> int? {
-        if b2 { 42 } else { null }  // OK — return type int? is annotated
+        return if b2 { 42 } else { null }  // OK — return type int? is annotated
     }
 
     // ── Tuple inference ───────────────────────────────────────────────────────
@@ -374,7 +374,11 @@ fn formatSpecDemo() {
     io.println(f"{pi:{width}.{precision}f}")   // "       3.142"  dynamic
 
     // ── Conversion flags ─────────────────────────────────────────────────────
-    struct MyType { x: int, y: int, op str() -> str = f"MyType({self.x},{self.y})" }
+    struct MyType {
+    x: int
+    y: int
+    op str() -> str { return f"MyType({self.x},{self.y})" }
+}
     let mt := MyType { x: 1, y: 2 }
     io.println(f"{mt}")          // "MyType(1,2)"   via op str()
     io.println(f"{mt!s}")        // "MyType(1,2)"   explicit !s conversion
@@ -485,7 +489,7 @@ fn operatorsDemo() {
 
     let a2 := [1, 2]
     let b2 := [3, 4]
-    let c2 := [...a2, ...b2, 5]
+    let c2 := [...a2, ..b2, 5]
 }
 
 
@@ -769,7 +773,7 @@ fn scopingDemo() {
         let f := fs.open(path, "r")?           // early-return on error
         defer f.close()                         // ALWAYS runs: normal, panic, early ?
         let contents := f.readAll()?
-        Ok(contents)
+        return Ok(contents)
     }
 
     // Multiple defers — LIFO (like a stack)
@@ -867,7 +871,7 @@ fn infiniteServer() -> never {
 
 fn divide(a: int, b: int) -> int {
     if b == 0 { abort("division by zero") }   // abort() -> never, so OK here
-    a / b
+    return a / b
 }
 
 // never is the BOTTOM TYPE — assignable to any position:
@@ -875,12 +879,12 @@ fn neverDemo() {
     // In a match, a never arm has no return type constraint (doesn't need to match)
     let x: int = match someCondition() {
         true  => 42
-        false => abort("unreachable")   // never — still type-checks as int
+        return false => abort("unreachable")   // never — still type-checks as int
     }
     io.println(x)
 }
 
-fn someCondition() -> bool = true
+fn someCondition() -> bool { return true }
 
 // ── is / as / as? — runtime type checks ──────────────────────────────────────
 
@@ -917,8 +921,8 @@ fn typeCheckDemo() {
 
     // is on interface/trait reference (dynamic dispatch)
     interface Animal { fn speak() -> str }
-    class Cat : Animal { fn speak() -> str = "meow" }
-    class Dog : Animal { fn speak() -> str = "woof" }
+    class Cat : Animal { fn speak() -> str { return "meow" } }
+    class Dog : Animal { fn speak() -> str { return "woof" } }
 
     let animals: []Animal = [Cat(), Dog(), Cat()]
     for a in animals {
@@ -936,7 +940,7 @@ trait Builder<T> {
 }
 
 trait Cloneable {
-    fn clone() -> Self   // returns the CONCRETE type, not just the trait type
+    return fn clone() -> Self   // returns the CONCRETE type, not just the trait type
 }
 
 @derive(Clone, Debug)
@@ -993,98 +997,176 @@ fn modKeywordDemo() {
 // ──────────────────────────────────────────────────────────────────────────────
 // SECTION 6 — FUNCTIONS
 // ──────────────────────────────────────────────────────────────────────────────
+//
+// ONE BODY FORM — block body with explicit return:
+//   fn name(params) -> Type { statements; return expr }
+//
+// NEVER:  fn f() -> int { a + b }         ← COMPILE ERROR: missing return
+// NEVER:  fn f() -> int = a + b           ← COMPILE ERROR: = body form does not exist
+// ALWAYS: fn f() -> int { return a + b }  ← only valid form
 
-fn add(a: int, b: int) -> int {
-    a + b
-}
-
-fn square(x: int) -> int = x * x
-
-fn greet(name: str) {
-    io.println(f"Hello, {name}!")
-}
-
-fn connect(host: str, port: int = 8080, tls: bool = false) -> str {
-    f"{if tls { 'https' } else { 'http' }}://{host}:{port}"
-}
-
-fn divmod(a: int, b: int) -> (int, int) = (a / b, a % b)
-
-fn stats(data: []float64) -> (mean: float64, variance: float64) {
-    mean = data.sum() / float64(data.len())
-    let diffs := data.map(|x| -> (x - mean) ** 2.0)
-    variance = diffs.sum() / float64(diffs.len())
-}
-
-fn sum(nums: ...int) -> int {
-    var total := 0
-    for n in nums { total += n }
-    total
-}
-
-fn printPoint(p: &Point) {
-    io.println(f"({p.x}, {p.y})")
-}
-
-fn scale(p: &mut Point, factor: float64) {
-    p.x *= factor
-    p.y *= factor
-}
-
-fn applyTwice(f: fn(int) -> int, x: int) -> int = f(f(x))
-
-fn compose<A, B, C>(f: fn(B) -> C, g: fn(A) -> B) -> fn(A) -> C {
-    |x| -> f(g(x))
-}
-
-fn adder(n: int) -> fn(int) -> int {
-    |x| -> x + n
-}
-
-// factorial — runtime version (returns int64)
-fn factorial(n: int) -> int64 {
-    if n <= 1 { 1L } else { int64(n) * factorial(n - 1) }
-}
-
-// comptimeFact — comptime version (different name — no conflict)
-comptime fn comptimeFact(n: int) -> int {
-    if n <= 1 { 1 } else { n * comptimeFact(n - 1) }
-}
-
-fn maxOf<T: Ord>(a: T, b: T) -> T {
-    if a > b { a } else { b }
-}
-
-fn zip<A, B>(a: []A, b: []B) -> [](A, B) {
-    let len := math.min(a.len(), b.len())
-    var out: [](A, B) = []
-    for i in 0..len { out.append((a[i], b[i])) }
-    out
-}
-
-async fn fetchUser(id: int) -> Result<User, str> {
-    let response := await net.get(f"https://api.example.com/users/{id}")?
-    let user     := await response.json<User>()?
-    Ok(user)
-}
-
-// sequence — renamed from `range` to avoid conflict with built-in range syntax
-// Use built-in 0..N for simple ranges; use sequence() for step/lazy iteration
-fn* sequence(start: int, end: int, step: int = 1) -> int {
-    var i := start
-    while i < end {
-        yield i
-        i += step
+// ── Block body — explicit return always required ────────────────────────────
+fn add(a: int, b: int)    -> int { return a + b }
+fn square(x: int)         -> int { return x * x }
+fn isEven(n: int)         -> bool { return n % 2 == 0 }
+fn absVal(x: int)         -> int { return if x < 0 { -x } else { x } }
+fn classify(n: int) -> str {
+    return match n {
+        0       => "zero"
+        1..=9   => "small"
+        10..=99 => "medium"
+        _       => "large"
     }
 }
 
+// ── Block body — multi-statement examples ───────────────────────────────────
+fn greet(name: str) {
+    io.println(f"Hello, {name}!")
+    // void function — no return value, no return statement needed at end
+}
 
-// ════════════════════════════════════════════════════════════════════════════════
-// [SPEC FILE] — paste after fn* sequence() in SECTION 6 (Functions)
-// as SECTION 6-A — GENERATORS
-// ════════════════════════════════════════════════════════════════════════════════
+fn describe(n: int) -> str {
+    var prefix := if n < 0 { "negative" } else { "non-negative" }
+    var suffix := if n % 2 == 0 { "even" } else { "odd" }
+    return f"{prefix} {suffix} number"    // explicit return required
+}
 
-// ──────────────────────────────────────────────────────────────────────────────
+fn connect(host: str, port: int = 8080, tls: bool = false) -> str {
+    let scheme := if tls { "https" } else { "http" }
+    return f"{scheme}://{host}:{port}"    // explicit return
+}
+
+// ── Multiple return values — tuple (no named returns) ─────────────────────────
+fn divmod(a: int, b: int) -> (int, int) {
+    return (a / b, a % b)                 // always a tuple literal
+}
+let (quotient, remainder) := divmod(17, 5)   // destructure at call site
+
+fn minMax(data: []int) -> (int, int) {
+    var lo := data[0]
+    var hi := data[0]
+    for v in data {
+        if v < lo { lo = v }
+        if v > hi { hi = v }
+    }
+    return (lo, hi)                       // tuple return
+}
+let (lo, hi) := minMax([3, 1, 7, 2, 8])  // lo=1 hi=8
+
+// ── Default + named arguments ─────────────────────────────────────────────────
+fn httpRequest(
+    url:     str,
+    method:  str    = "GET",
+    timeout: int    = 5000,
+    retry:   int    = 3,
+) -> str {
+    // ... implementation ...
+    return ""
+}
+httpRequest("https://example.com")                       // all defaults
+httpRequest("https://api.com", method: "POST")           // named arg
+httpRequest("https://slow.com", timeout: 30000, retry: 1) // two named args
+
+// ── Variadic parameters ───────────────────────────────────────────────────────
+fn sum(nums: ...int) -> int {
+    var total := 0
+    for n in nums { total += n }   // nums is []int inside the fn
+    return total
+}
+io.println(sum(1, 2, 3, 4, 5))    // 15
+let ns := [10, 20, 30]
+io.println(sum(...ns))             // 60   (spread)
+
+// ── Borrow and mutable borrow parameters ──────────────────────────────────────
+fn printPoint(p: &Point) {
+    io.println(f"({p.x}, {p.y})")  // read-only borrow — no copy
+}
+fn scalePoint(p: &mut Point, factor: float64) {
+    p.x *= factor                   // mutates through borrow
+    return p.y *= factor
+}
+var pt := Point(3.0, 4.0)
+printPoint(&pt)                     // pass borrow
+scalePoint(&mut pt, 2.0)           // pass mutable borrow
+io.println(pt.x)                   // 6.0
+
+// ── ALL PARAMETER TYPES — full table ─────────────────────────────────────────
+//   See RULE F10 for complete specification. Quick reference:
+//
+//   int, float64, bool, char  — primitive, passed by COPY
+//   str                       — immutable, passed by COPY (fat pointer copy)
+//   Point, Color, (int, str)  — struct/enum/tuple, passed by COPY
+//   &T                        — immutable borrow, no copy, read-only
+//   &mut T                    — mutable borrow, no copy, read-write
+//   ^T                        — owned pointer, ownership TRANSFERRED to callee
+//   ~T                        — shared ARC, refcount incremented
+//   *T                        — raw pointer (unsafe), no lifetime tracking
+//   T?                        — nullable (any type), null is a valid value
+//   fn(A) -> R                — first-class function or closure
+//   async fn(A) -> R          — async function type
+//   fn*(A) -> R               — generator function type
+//   InterfaceName / TraitName — dynamic dispatch (fat pointer, may allocate)
+//   T  (generic type param)   — static dispatch, monomorphized at compile time
+//   []T, [N]T, [K:V]          — list/array/map, passed by COPY (use &[]T to borrow)
+//   any                       — runtime-typed, type-check with `is` before use
+//   ...T                      — variadic (last param only), becomes []T inside fn
+
+// ── Function types as parameters and return values ────────────────────────────
+fn applyTwice(f: fn(int) -> int, x: int) -> int { return f(f(x)) }
+fn adder(n: int) -> fn(int) -> int { return |x| -> x + n    // returns a closure }
+
+io.println(applyTwice(square, 3))          // 81  (3² = 9, 9² = 81)
+io.println(applyTwice(adder(10), 5))       // 25  (5+10=15, 15+10=25)
+
+// ── Closures and captures ─────────────────────────────────────────────────────
+fn makeCounter(start: int) -> fn() -> int {
+    var count := start
+    return || -> {
+        count += 1
+        return count
+    }
+}
+let next := makeCounter(0)
+io.println(next())   // 1
+io.println(next())   // 2
+io.println(next())   // 3
+
+// ── Generic function ──────────────────────────────────────────────────────────
+fn maxOf<T: Ord>(a: T, b: T) -> T { return if a > b { a } else { b } }
+fn zip<A, B>(a: []A, b: []B) -> [](A, B) {
+    var out: [](A, B) = []
+    let len := if a.len() < b.len() { a.len() } else { b.len() }
+    for i in 0..len { out.append((a[i], b[i])) }
+    return out
+}
+
+// ── Higher-order + interface parameters ───────────────────────────────────────
+fn drawAll(shapes: []Drawable) {    // interface param → dynamic dispatch
+    for s in shapes { s.draw() }
+}
+fn sortBy<T>(items: &mut []T, cmp: fn(&T, &T) -> int) {
+    return items.sort_with(cmp)            // generic T + function parameter
+}
+
+// ── async fn ─────────────────────────────────────────────────────────────────
+async fn fetchData(url: str) -> Result<str, str> {
+    let resp := await net.get(url)?
+    return Ok(await resp.text()?)
+}
+
+// ── Recursion with explicit return ────────────────────────────────────────────
+fn factorial(n: int) -> int {
+    if n <= 1 { return 1 }
+    return n * factorial(n - 1)
+}
+
+fn fibonacci(n: int) -> int {
+    return match n {
+    0 | 1 => n
+    return _     => fibonacci(n - 1) + fibonacci(n - 2)
+}
+}
+
 // SECTION 6-A — GENERATORS (fn* / yield)
 // ──────────────────────────────────────────────────────────────────────────────
 
@@ -1094,7 +1176,7 @@ fn* range(start: int, end: int, step: int = 1) -> int {
     var i := start
     while i < end {
         yield i
-        i += step
+        return i += step
     }
     // body ends → generator exhausted → next() returns null
 }
@@ -1110,7 +1192,7 @@ fn* fibonacci() -> int64 {
     var a, b := 0L, 1L
     loop {
         yield a
-        a, b = b, a + b
+        return a, b = b, a + b
     }
 }
 
@@ -1118,7 +1200,7 @@ fn* fibonacci() -> int64 {
 
 fn* concat<T>(a: Generator<T>, b: Generator<T>) -> T {
     yield* a      // yields all values from a, then continues
-    yield* b      // yields all values from b
+    return yield* b      // yields all values from b
 }
 
 // ── Parameterized generator ───────────────────────────────────────────────────
@@ -1185,7 +1267,7 @@ fn generatorDemo() {
     fn sumGen(g: Generator<int>) -> int {
         var total := 0
         for v in g { total += v }
-        total
+        return total
     }
     io.println(sumGen(range(1, 6)))    // 15 (1+2+3+4+5)
 
@@ -1201,7 +1283,7 @@ fn generatorDemo() {
     async fn* streamInts(n: int) -> int {
         for i in 0..n {
             await async.sleep(1ms)    // simulate async I/O between yields
-            yield i
+            return yield i
         }
     }
 
@@ -1210,7 +1292,7 @@ fn generatorDemo() {
             io.println(f"streamed: {v}")
         }
     }
-    async.run(consumeStream())
+    return async.run(consumeStream())
 }
 
 
@@ -1334,7 +1416,7 @@ struct Point {
     fn distanceTo(other: Point) -> float64 {
         let dx := self.x - other.x
         let dy := self.y - other.y
-        math.sqrt(dx*dx + dy*dy)
+        return math.sqrt(dx*dx + dy*dy)
     }
 
     fn translate(dx: float64, dy: float64) -> Point {
@@ -1343,7 +1425,7 @@ struct Point {
 
     fn scale(factor: float64) {
         self.x *= factor
-        self.y *= factor
+        return self.y *= factor
     }
 
     // Static methods — called as Point.fromAngle(...)  NOT Point.fromAngle(...)
@@ -1351,18 +1433,18 @@ struct Point {
         Point { x: radius * math.cos(angle), y: radius * math.sin(angle) }
     }
 
-    static fn origin() -> Point = Point { x: 0.0, y: 0.0 }
+    static fn origin() -> Point { return Point { x: 0.0, y: 0.0 } }
 
     // Static field — accessed as Point.instanceCount  NOT Point.instanceCount
     pub static instanceCount: int = 0
 
     // Operator overloading
-    op +(other: Point)  -> Point = Point { x: self.x + other.x, y: self.y + other.y }
-    op -(other: Point)  -> Point = Point { x: self.x - other.x, y: self.y - other.y }
-    op *(s: float64)    -> Point = Point { x: self.x * s,       y: self.y * s       }
-    op ==(other: Point) -> bool  = self.x == other.x && self.y == other.y
-    op [](i: int)       -> float64 = if i == 0 { self.x } else { self.y }
-    op str()            -> str   = f"({self.x}, {self.y})"
+    op +(other: Point)  -> Point { return Point { x: self.x + other.x, y: self.y + other.y } }
+    op -(other: Point)  -> Point { return Point { x: self.x - other.x, y: self.y - other.y } }
+    op *(s: float64)    -> Point { return Point { x: self.x * s,       y: self.y * s       } }
+    op ==(other: Point) -> bool { return self.x == other.x && self.y == other.y }
+    op [](i: int)       -> float64 { return if i == 0 { self.x } else { self.y } }
+    op str()            -> str { return f"({self.x}, {self.y})" }
 
     // Properties
     prop magnitude: float64 {
@@ -1381,7 +1463,7 @@ struct Point {
 }
 
 // Struct update syntax:
-//   var p4 := Point { ...p1, x: 10.0 }   ← copies all from p1, overrides x
+//   var p4 := Point { ..p1, x: 10.0 }   ← copies all from p1, overrides x
 
 // Struct destructuring:
 //   let { x, y } := p1
@@ -1396,13 +1478,13 @@ struct Point {
 
 // Adding methods in a separate impl block (same module)
 impl Point {
-    fn isPolar() -> bool = self.x >= 0.0 && self.y >= 0.0
+    fn isPolar() -> bool { return self.x >= 0.0 && self.y >= 0.0 }
 }
 
 // impl on built-in types
 impl str {
-    fn isPalindrome() -> bool = self == self.reversed()
-    fn wordCount() -> int = self.split(" ").len()
+    fn isPalindrome() -> bool { return self == self.reversed() }
+    fn wordCount() -> int { return self.split(" ").len() }
 }
 
 // ──────────────────────────────────────────────────────────────────────────────
@@ -1421,10 +1503,10 @@ struct User {
         self.email = email
     }
 
-    fn greet() -> str = f"Hi, I'm {self.name}, age {self.age}"
-    fn getName() -> str = self.name
+    fn greet() -> str { return f"Hi, I'm {self.name}, age {self.age}" }
+    fn getName() -> str { return self.name }
 
-    static fn maxAge() -> int = 150
+    static fn maxAge() -> int { return 150 }
     pub static count: int = 0
 }
 
@@ -1457,10 +1539,10 @@ class Animal {
         Animal.count++    // access static field via type name, not self
     }
 
-    pub fn speak() -> str = f"{self.name} makes a sound"
-    pub fn getName() -> str = self.name
+    pub fn speak() -> str { return f"{self.name} makes a sound" }
+    pub fn getName() -> str { return self.name }
 
-    pub final fn identity() -> str = f"{self.name} the {self.species}"
+    pub final fn identity() -> str { return f"{self.name} the {self.species}" }
 
     // Property with visibility on getter/setter
     pub prop fullName: str {
@@ -1491,9 +1573,9 @@ class Dog : Animal {
     }
 
     @override
-    pub fn speak() -> str = f"{self.getName()} barks!"
+    pub fn speak() -> str { return f"{self.getName()} barks!" }
 
-    pub fn fetch() -> str = f"{self.breed} fetches!"
+    pub fn fetch() -> str { return f"{self.breed} fetches!" }
 }
 
 class GuideDog : Dog {
@@ -1505,7 +1587,7 @@ class GuideDog : Dog {
     }
 
     @override
-    pub fn speak() -> str = f"{self.getName()} guides quietly"
+    pub fn speak() -> str { return f"{self.getName()} guides quietly" }
 }
 
 sealed class Shape { }
@@ -1514,12 +1596,12 @@ abstract class Vehicle {
     pub speed: float64 = 0.0
     pub abstract fn maxSpeed() -> float64
     pub fn accelerate(delta: float64) {
-        self.speed = math.min(self.speed + delta, self.maxSpeed())
+        return self.speed = math.min(self.speed + delta, self.maxSpeed())
     }
 }
 
 class Car : Vehicle {
-    @override pub fn maxSpeed() -> float64 = 200.0
+    @override pub fn maxSpeed() -> float64 { return 200.0 }
 }
 
 // ──────────────────────────────────────────────────────────────────────────────
@@ -1538,14 +1620,14 @@ struct Counter {
     pub count: int
 
     // Static: creates a new Counter
-    static fn new() -> Counter = Counter { count: 0 }
-    static fn withStart(n: int) -> Counter = Counter { count: n }
+    static fn new() -> Counter { return Counter { count: 0 } }
+    static fn withStart(n: int) -> Counter { return Counter { count: n } }
 
     // Instance: mutates self
     fn increment(&mut self) { self.count += 1 }
     fn reset(&mut self)     { self.count = 0  }
-    fn value(self) -> int   = self.count
-    fn double(self) -> Counter = Counter { count: self.count * 2 }
+    fn value(self) -> int { return self.count }
+    fn double(self) -> Counter { return Counter { count: self.count * 2 } }
 }
 
 fn staticVsInstanceDemo() {
@@ -1616,7 +1698,7 @@ struct Matrix {
     }
 
     // Read: mat[row, col]
-    op [](row: int, col: int) -> float64 = self.data[row][col]
+    op [](row: int, col: int) -> float64 { return self.data[row][col] }
 
     // Write: mat[row, col] = val
     op []=(row: int, col: int, val: float64) {
@@ -1679,7 +1761,7 @@ fn destructuringDemo() {
 
     // Destructuring in function parameters
     fn magnitude({ x, y, z }: Point3D) -> float64 {
-        math.sqrt(x*x + y*y + z*z)
+        return math.sqrt(x*x + y*y + z*z)
     }
     io.println(magnitude(p))   // sqrt(1 + 6.25 + 9) ≈ 4.06
 
@@ -1703,7 +1785,7 @@ from std::math use {sqrt, PI}
 
 fn fromUseDemo() {
     // Direct access (no module prefix needed):
-    let r := sqrt(16.0)                     // = 4.0  (from std::math)
+    let r := sqrt(16.0)                     // = 4.0  (float64 argument — correct)
     io.println(r)
     io.println(PI)                           // 3.14159...
     io.println(math.sqrt(25.0))             // qualified still works
@@ -1739,7 +1821,7 @@ interface Drawable {
 
 interface Serializable {
     fn toJson() -> str
-    fn toBinary() -> []byte
+    return fn toBinary() -> []byte
 }
 
 trait Printable {
@@ -1753,28 +1835,28 @@ trait Printable {
 trait Comparable<T> {
     fn compareTo(other: T) -> int
 
-    fn lt(other: T) -> bool  = self.compareTo(other) < 0
-    fn gt(other: T) -> bool  = self.compareTo(other) > 0
-    fn eq(other: T) -> bool  = self.compareTo(other) == 0
-    fn lte(other: T) -> bool = self.compareTo(other) <= 0
-    fn gte(other: T) -> bool = self.compareTo(other) >= 0
+    fn lt(other: T) -> bool { return self.compareTo(other) < 0 }
+    fn gt(other: T) -> bool { return self.compareTo(other) > 0 }
+    fn eq(other: T) -> bool { return self.compareTo(other) == 0 }
+    fn lte(other: T) -> bool { return self.compareTo(other) <= 0 }
+    fn gte(other: T) -> bool { return self.compareTo(other) >= 0 }
 }
 
 trait Iterator<T> {
     fn next() -> T?
-    fn hasNext() -> bool = self.next() != null
+    fn hasNext() -> bool { return self.next() != null }
 }
 
 trait Iterable<T> {
-    fn iter() -> Iterator<T>
+    return fn iter() -> Iterator<T>
 }
 
 trait Clone {
-    fn clone() -> Self
+    return fn clone() -> Self
 }
 
 trait Hash {
-    fn hash() -> uint64
+    return fn hash() -> uint64
 }
 
 class Circle : Drawable, Printable, Comparable<Circle>, Serializable {
@@ -1783,10 +1865,10 @@ class Circle : Drawable, Printable, Comparable<Circle>, Serializable {
     init(r: float64) { self.radius = r }
 
     fn draw()       { io.println(f"○ r={self.radius}") }
-    fn area()       -> float64 = math.PI * self.radius ** 2.0
-    fn perimeter()  -> float64 = 2.0 * math.PI * self.radius
+    fn area()       -> float64 { return math.PI * self.radius ** 2.0 }
+    fn perimeter()  -> float64 { return 2.0 * math.PI * self.radius }
 
-    fn toString()   -> str = f"Circle(r={self.radius})"
+    fn toString()   -> str { return f"Circle(r={self.radius})" }
 
     fn compareTo(other: Circle) -> int {
         if self.radius < other.radius { -1 }
@@ -1794,8 +1876,8 @@ class Circle : Drawable, Printable, Comparable<Circle>, Serializable {
         else { 0 }
     }
 
-    fn toJson()     -> str = f"{{\"type\":\"circle\",\"radius\":{self.radius}}}"
-    fn toBinary()   -> []byte = mem.asBytes(self.radius)
+    fn toJson()     -> str { return f"{{\"type\":\"circle\",\"radius\":{self.radius}}}" }
+    fn toBinary()   -> []byte { return mem.asBytes(self.radius) }
 }
 
 fn drawAll(shapes: []Drawable) {
@@ -1834,24 +1916,24 @@ fn drawAll(shapes: []Drawable) {
 // ── Case 1: Shared ancestor, no override in either branch — no conflict ───────
 
 trait Animal {
-    fn speak() -> str = "..."    // default implementation
-    fn breathe() -> str = "O₂"  // another default
+    fn speak() -> str { return "..."    // default implementation }
+    fn breathe() -> str { return "O₂"  // another default }
 }
 
 trait Swimmer : Animal {
-    fn swim() -> str = "swimming"
+    fn swim() -> str { return "swimming" }
     // speak() NOT overridden here — Animal's default propagates
 }
 
 trait Runner : Animal {
-    fn run() -> str = "running"
+    fn run() -> str { return "running" }
     // speak() NOT overridden here — Animal's default propagates
 }
 
 class Amphibian : Swimmer, Runner {
     // speak() inherited from Animal (shared ancestor) — included ONCE, no conflict.
     // swim() from Swimmer, run() from Runner — no overlap.
-    fn identity() -> str = "amphibian"
+    fn identity() -> str { return "amphibian" }
 }
 
 fn diamondCase1Demo() {
@@ -1865,7 +1947,7 @@ fn diamondCase1Demo() {
 // ── Case 2: One branch overrides, the other doesn't — most-specific wins ──────
 
 trait BarkingAnimal : Animal {
-    fn speak() -> str = "WOOF!"  // overrides Animal.speak
+    fn speak() -> str { return "WOOF!"  // overrides Animal.speak }
 }
 
 trait QuietAnimal : Animal {
@@ -1877,13 +1959,13 @@ class QuietDog : BarkingAnimal, QuietAnimal {
     //   BarkingAnimal overrides speak() → more specific than Animal
     //   QuietAnimal does NOT override → defers to Animal's
     //   BarkingAnimal wins — it is the most specific, no conflict.
-    fn identity() -> str = "quiet dog (but still barks)"
+    fn identity() -> str { return "quiet dog (but still barks)" }
 }
 
 class LoudDog : QuietAnimal, BarkingAnimal {
     // Order reversed, but specificity — not listing order — decides.
     // BarkingAnimal still wins (it specializes Animal.speak).
-    fn identity() -> str = "loud dog"
+    fn identity() -> str { return "loud dog" }
 }
 
 fn diamondCase2Demo() {
@@ -1894,25 +1976,25 @@ fn diamondCase2Demo() {
 // ── Case 3: Both branches override differently — conflict, must resolve ────────
 
 trait Cat : Animal {
-    fn speak() -> str = "meow"   // override
+    fn speak() -> str { return "meow"   // override }
 }
 
 trait Dog : Animal {
-    fn speak() -> str = "woof"   // override (different from Cat's)
+    fn speak() -> str { return "woof"   // override (different from Cat's) }
 }
 
 // class BadHybrid : Cat, Dog { }
 // ↑ COMPILE ERROR:
 //   method `speak` is ambiguous in class `BadHybrid`.
-//   Defined in trait `Cat` (specializes Animal): fn speak() -> str = "meow"
-//   Defined in trait `Dog` (specializes Animal): fn speak() -> str = "woof"
+//   Defined in trait `Cat` (specializes Animal): fn speak() -> str { return "meow" }
+//   Defined in trait `Dog` (specializes Animal): fn speak() -> str { return "woof" }
 //   Both are equally specific — neither is a subtrait of the other.
 //   Fix: override `speak` in class `BadHybrid`.
 
 class GoodHybrid : Cat, Dog {
     // Explicitly resolve the conflict:
-    fn speak() -> str = "meow-woof"
-    fn identity() -> str = "cat-dog hybrid"
+    fn speak() -> str { return "meow-woof" }
+    fn identity() -> str { return "cat-dog hybrid" }
 }
 
 fn diamondCase3Demo() {
@@ -1933,12 +2015,12 @@ interface Serializable {
 
 interface JsonSerializable : Serializable {
     fn serialize() -> str    // still abstract — no default body
-    fn toJson() -> str
+    return fn toJson() -> str
 }
 
 interface BinarySerializable : Serializable {
     fn serialize() -> str    // still abstract — no default body
-    fn toBinary() -> []byte
+    return fn toBinary() -> []byte
 }
 
 class DataRecord : JsonSerializable, BinarySerializable {
@@ -1948,9 +2030,9 @@ class DataRecord : JsonSerializable, BinarySerializable {
     init(id, name)
 
     // ONE implementation satisfies all three interfaces simultaneously:
-    fn serialize() -> str = f"DataRecord({self.id},{self.name})"
-    fn toJson()    -> str = f"{{\"id\":{self.id},\"name\":\"{self.name}\"}}"
-    fn toBinary() -> []byte = mem.asBytes(self.id)
+    fn serialize() -> str { return f"DataRecord({self.id},{self.name})" }
+    fn toJson()    -> str { return f"{{\"id\":{self.id},\"name\":\"{self.name}\"}}" }
+    fn toBinary() -> []byte { return mem.asBytes(self.id) }
 }
 
 fn interfaceDiamondDemo() {
@@ -1980,19 +2062,19 @@ fn interfaceDiamondDemo() {
 // ── super and trait method access ─────────────────────────────────────────────
 
 trait Greeter {
-    fn greet() -> str = "Hello from Greeter"
+    fn greet() -> str { return "Hello from Greeter" }
 }
 
 trait FormalGreeter : Greeter {
-    fn greet() -> str = "Good day, from FormalGreeter"
+    fn greet() -> str { return "Good day, from FormalGreeter" }
 }
 
 class Diplomat : FormalGreeter {
     // Can reach parent CLASS with super.method(), but NOT trait defaults directly.
     // Workaround: extract logic into a helper free function that the trait default calls.
 
-    fn greet() -> str = f"Ambassador says: {self.formalGreeting()}"
-    fn formalGreeting() -> str = "Good day"  // extracted helper
+    fn greet() -> str { return f"Ambassador says: {self.formalGreeting()}" }
+    fn formalGreeting() -> str { return "Good day"  // extracted helper }
 }
 
 fn superTraitDemo() {
@@ -2011,13 +2093,13 @@ struct Box<T> {
 
     init(value: T) { self.value = value }
 
-    fn get()  -> T = self.value
+    fn get()  -> T { return self.value }
     fn set(v: T) { self.value = v }
 
-    fn map<R>(f: fn(T) -> R) -> Box<R> = Box<R>(f(self.value))
-    fn flatMap<R>(f: fn(T) -> Box<R>) -> Box<R> = f(self.value)
+    fn map<R>(f: fn(T) -> R) -> Box<R> { return Box<R>(f(self.value)) }
+    fn flatMap<R>(f: fn(T) -> Box<R>) -> Box<R> { return f(self.value) }
 
-    op str() -> str = f"Box({self.value})"
+    op str() -> str { return f"Box({self.value})" }
 }
 
 struct SortedVec<T: Ord + Clone> {
@@ -2027,21 +2109,21 @@ struct SortedVec<T: Ord + Clone> {
 
     fn push(item: T) {
         self.items.append(item.clone())
-        self.items.sortBy(|a, b| -> a.compareTo(b))
+        return self.items.sortBy(|a, b| -> a.compareTo(b))
     }
 
-    fn min() -> T? = if self.items.len() > 0 { self.items[0] } else { null }
-    fn max() -> T? = if self.items.len() > 0 { self.items[self.items.len()-1] } else { null }
-    fn contains(item: T) -> bool = self.items.any(|x| -> x == item)
+    fn min() -> T? { return if self.items.len() > 0 { self.items[0] } else { null } }
+    fn max() -> T? { return if self.items.len() > 0 { self.items[self.items.len()-1] } else { null } }
+    fn contains(item: T) -> bool { return self.items.any(|x| -> x == item) }
 }
 
-fn identity<T>(x: T) -> T = x
-fn first<T>(list: []T) -> T? = if list.len() > 0 { list[0] } else { null }
-fn last<T>(list: []T)  -> T? = if list.len() > 0 { list[list.len()-1] } else { null }
+fn identity<T>(x: T) -> T { return x }
+fn first<T>(list: []T) -> T? { return if list.len() > 0 { list[0] } else { null } }
+fn last<T>(list: []T)  -> T? { return if list.len() > 0 { list[list.len()-1] } else { null } }
 fn repeat<T>(item: T, n: int) -> []T {
     var out: []T = []
     for _ in 0..n { out.append(item) }
-    out
+    return out
 }
 
 
@@ -2079,7 +2161,7 @@ fn clampStatic<T: Ord>(value: T, lo: T, hi: T) -> T {
 
 // Dynamic dispatch — single compiled function, vtable call
 fn describeDrawable(shape: Drawable) -> str {
-    f"area={shape.area():.2f} perimeter={shape.perimeter():.2f}"
+    return f"area={shape.area():.2f} perimeter={shape.perimeter():.2f}"
 }
 
 fn dispatchDemo() {
@@ -2107,7 +2189,7 @@ fn dispatchDemo() {
     fn sumAreas<T: Drawable>(shapes: []T) -> float64 {
         var total := 0.0
         for s in shapes { total += s.area() }     // direct call — T is monomorphized
-        total
+        return total
     }
     io.println(sumAreas(circles))                 // static, no boxing
 }
@@ -2142,7 +2224,7 @@ enum Color {
         }
     }
 
-    fn isCustom() -> bool = match self { Custom(..) => true, _ => false }
+    fn isCustom() -> bool { return match self { Custom(..) => true, _ => false } }
 }
 
 enum Expr {
@@ -2158,7 +2240,7 @@ enum Expr {
             Add(l, r)     => l.eval(env) + r.eval(env)
             Mul(l, r)     => l.eval(env) * r.eval(env)
             Neg(e)        => -e.eval(env)
-            Var(n)        => env[n] ?? 0.0
+            return Var(n)        => env[n] ?? 0.0
         }
     }
 
@@ -2177,14 +2259,14 @@ enum Result<T, E> {
     Ok(value: T)
     Err(error: E)
 
-    fn isOk()           -> bool           = match self { Ok(_) => true,  _ => false }
-    fn isErr()          -> bool           = match self { Err(_) => true, _ => false }
-    fn unwrap()         -> T              = match self { Ok(v)  => v, Err(e) => panic(f"Unwrap on Err: {e}") }
-    fn unwrapErr()      -> E              = match self { Err(e) => e, Ok(_)  => panic("UnwrapErr on Ok") }
-    fn orElse(default: T) -> T            = match self { Ok(v) => v, _ => default }
-    fn map<R>(f: fn(T) -> R) -> Result<R, E> = match self { Ok(v)  => Ok(f(v)),  Err(e) => Err(e) }
-    fn mapErr<F>(f: fn(E) -> F) -> Result<T, F> = match self { Ok(v) => Ok(v),   Err(e) => Err(f(e)) }
-    fn andThen<R>(f: fn(T) -> Result<R, E>) -> Result<R, E> = match self { Ok(v) => f(v), Err(e) => Err(e) }
+    fn isOk()           -> bool { return match self { Ok(_) => true,  _ => false } }
+    fn isErr()          -> bool { return match self { Err(_) => true, _ => false } }
+    fn unwrap()         -> T { return match self { Ok(v)  => v, Err(e) => panic(f"Unwrap on Err: {e}") } }
+    fn unwrapErr()      -> E { return match self { Err(e) => e, Ok(_)  => panic("UnwrapErr on Ok") } }
+    fn orElse(default: T) -> T { return match self { Ok(v) => v, _ => default } }
+    fn map<R>(f: fn(T) -> R) -> Result<R, E> { return match self { Ok(v)  => Ok(f(v)),  Err(e) => Err(e) } }
+    fn mapErr<F>(f: fn(E) -> F) -> Result<T, F> { return match self { Ok(v) => Ok(v),   Err(e) => Err(f(e)) } }
+    fn andThen<R>(f: fn(T) -> Result<R, E>) -> Result<R, E> { return match self { Ok(v) => f(v), Err(e) => Err(e) } }
 }
 
 // const enum for C interop / bit flags
@@ -2274,7 +2356,7 @@ fn parseInt(s: str) -> Result<int, AppError> {
 fn readConfig(path: str) -> Result<str, AppError> {
     match fs.readFile(path) {
         Ok(content) => Ok(content)
-        Err(e)      => Err(AppError.IoError(path, e))
+        return Err(e)      => Err(AppError.IoError(path, e))
     }
 }
 
@@ -2282,7 +2364,7 @@ fn loadAndParse(path: str) -> Result<int, AppError> {
     let content := readConfig(path)?
     let trimmed := content.trim()
     let value   := parseInt(trimmed)?
-    Ok(value * 2)
+    return Ok(value * 2)
 }
 
 fn errorDemo() {
@@ -2317,7 +2399,7 @@ fn errorDemo() {
     assertEq(x, 42, "x should be 42")
 }
 
-fn riskyCalc() -> int = panic("not implemented") as int
+fn riskyCalc() -> int { return panic("not implemented") as int }
 
 
 // ══════════════════════════════════════════════════════════════════════════════
@@ -2385,18 +2467,18 @@ enum AppError2 {
 
 // Implement From<IoError> for AppError2 — enables ? at IoError → AppError2 boundary
 impl AppError2 {
-    static fn from(e: IoError) -> AppError2 = AppError2.Io(e)
+    static fn from(e: IoError) -> AppError2 { return AppError2.Io(e) }
 }
 
 // Implement From<ParseError> for AppError2 — enables ? at ParseError → AppError2 boundary
 impl AppError2 {
-    static fn from(e: ParseError) -> AppError2 = AppError2.Parse(e)
+    static fn from(e: ParseError) -> AppError2 { return AppError2.Parse(e) }
 }
 
 // These two fns return different error types
 fn readFile2(path: str) -> Result<str, IoError> {
     if path == "" { return Err(IoError.FileNotFound(path)) }
-    Ok("42")
+    return Ok("42")
 }
 
 fn parseValue(s: str) -> Result<int, ParseError> {
@@ -2412,7 +2494,7 @@ fn loadValue(path: str) -> Result<int, AppError2> {
     let raw    := readFile2(path)?       // IoError   automatically .into() AppError2
     let value  := parseValue(raw)?       // ParseError automatically .into() AppError2
     if value < 0 { return Err(AppError2.Logic("value must be non-negative")) }
-    Ok(value)
+    return Ok(value)
 }
 
 fn errorConversionDemo() {
@@ -2514,7 +2596,7 @@ fn stringDemo() {
     s.bytes()                                   // []byte
     s.repeat(2)
     s.reversed()
-    ", ".join(["a", "b", "c"])
+    return ", ".join(["a", "b", "c"])
 }
 
 // ──────────────────────────────────────────────────────────────────────────────
@@ -2549,7 +2631,7 @@ fn collectionsDemo() {
     // Spread merge
     let a2 := [1, 2, 3]
     let b2 := [4, 5, 6]
-    let c2 := [...a2, ...b2]
+    let c2 := [...a2, ..b2]
 
     // Functional methods
     let evens   := list.filter(|x| -> x % 2 == 0)
@@ -2848,18 +2930,48 @@ fn ownershipDeepDemo() {
     let final := counter.lock()
     io.println(f"counter = {*final}")     // 1
 
-    // ── Lifetime annotation (explicit, for functions returning borrows) ───────
-    // When compiler cannot infer: annotate with tick-prefixed lifetime names
-    fn longest<'a>(x: &'a str, y: &'a str) -> &'a str {
-        if x.len() >= y.len() { x } else { y }
+    // ── Borrow return lifetime — VEX rules (NO Rust-style 'a syntax) ───────────
+    //
+    // VEX has NO explicit lifetime annotation syntax ('a, 'static, etc.).
+    // Those are Rust-specific. VEX uses AUTOMATIC LIFETIME ELISION instead.
+    //
+    // RULE — returning a borrow &T from a function:
+    //   CASE 1: Exactly ONE &T input exists → returned &T automatically tied to it.
+    //     fn first(items: &[]Point) -> &Point = &items[0]  // OK — inferred
+    //
+    //   CASE 2: Multiple &T inputs, return borrows from ONE of them → OK if
+    //     the compiler can prove which one (e.g. one branch returns only from a).
+    //
+    //   CASE 3: Multiple &T inputs, ambiguous which one the return comes from
+    //     → COMPILE ERROR. Fix: return a COPY or use ~T (shared ARC).
+    //
+    // str is a VALUE TYPE in VEX (immutable fat pointer, always Copy).
+    // Returning str never needs a borrow. Just return the value:
+
+    // No lifetime annotation needed — str is a value type (immutable fat pointer)
+    fn longest(x: str, y: str) -> str {
+        return if x.len() >= y.len() { x } else { y }   // explicit return
     }
     let s := "hello"
     let t2 := "hi"
-    let result := longest(&s, &t2)         // result lifetime tied to shorter of s, t2
-    io.println(result)
+    let result := longest(s, t2)         // str passed by value (fat pointer copy)
+    io.println(result)                   // "hello"
 
-    // 'static lifetime — valid for the entire program (string literals)
-    fn staticStr() -> &'static str = "I live forever"
+    // String literals are always valid — no 'static annotation needed in VEX
+    fn staticStr() -> str {
+        return "I live forever"           // explicit return, string literal always valid
+    }
+    io.println(staticStr())
+
+    // Struct borrow returning &T — single input: compiler infers lifetime
+    fn firstPoint(pts: &[]Point) -> &Point {
+        return &pts[0]                   // OK — one &T input, lifetime inferred
+    }
+
+    // Ambiguous multi-input borrow — return a copy, not a borrow
+    fn bigger(a: Point, b: Point) -> Point {
+        return if a.x > b.x { a } else { b }  // copy returned, no borrow
+    }
     io.println(staticStr())
 }
 
@@ -3312,10 +3424,10 @@ async fn asyncMain() {
 
 async fn fetchData(url: str) -> Result<str, str> {
     let resp := await net.get(url)?
-    Ok(resp.body)
+    return Ok(resp.body)
 }
 
-async fn fetchSomething() -> Result<str, str> = Ok("data")
+async fn fetchSomething() -> Result<str, str> { return Ok("data") }
 
 
 
@@ -3516,7 +3628,7 @@ async fn properAsyncIO() -> Result<str, str> {
     // RIGHT: async HTTP — yields thread
     let resp := await net.get("https://api.example.com/data")?
 
-    Ok(content + resp.body)
+    return Ok(content + resp.body)
 }
 
 // WRONG pattern (shown as comment — do not do this):
@@ -3568,27 +3680,55 @@ async fn structuredConcurrencyDemo() {
 //  Everything else calls INTO Vex (.so or .wasm).
 //  Vex never embeds another language's runtime.
 
+// ── IMPORTING FOREIGN FUNCTIONS — TWO TOOLS, NO OVERLAP ────────────────────────────
+//
+//  TOOL 1  extern "ABI" { }  — Block form. VEX name == C symbol name.
+//          ABI options: "C"  "C++"  "stdcall"  "fastcall"
+//
+//  TOOL 2  @extern("c_symbol") fn vexName(...)  — Rename form.
+//          String is ALWAYS the C symbol name. Always C ABI.
+//          VEX name may differ from C symbol name.
+//
+//  NOTE: @extern("C") is valid syntax — it links to a C symbol literally
+//        named "C". This is unusual but not an error. If you want C calling
+//        convention with the same VEX name, use extern "C" { fn name(...) }.
+//
+//  Both tools: no body { }. Every call site inside unsafe { }.
+
+// Tool 1 — Block form (VEX name = C name):
 extern "C" {
-    fn printf(fmt: *byte, ...any) -> int32
-    fn malloc(size: uint) -> *any
-    fn free(ptr: *any) -> void
-    fn strlen(s: *byte) -> uint
-    fn strcmp(a: *byte, b: *byte) -> int32
-    fn exit(code: int32) -> never
+    fn printf(fmt: *byte, ..any) -> int32    // linker sym: "printf",  ABI: C
+    fn malloc(size: uint) -> *any             // linker sym: "malloc",  ABI: C
+    fn free(ptr: *any) -> void                // linker sym: "free",    ABI: C
+    fn strlen(s: *byte) -> uint               // linker sym: "strlen",  ABI: C
+    fn strcmp(a: *byte, b: *byte) -> int32    // linker sym: "strcmp",  ABI: C
+    fn exit(code: int32) -> never             // linker sym: "exit",    ABI: C
 }
+
+// Decorator Form A — single-function shorthand for the block form:
+// Block form: ABI + same name
+extern "C" { fn strlen2(s: *byte) -> uint }         // VEX "strlen2" → C "strlen2"
+extern "stdcall" {
+    fn MessageBoxA(hwnd: *any, text: *byte,
+                   return caption: *byte, ty: uint32) -> int32
+}
+
+// // Tool 2 — Rename form:
+@extern("vex_println") fn println(s: str)   // VEX: println → C: vex_println
+@extern("_internal_hash") fn hashStr(s: *byte, len: uint) -> uint64
 
 extern "C" link("libssl") {
     fn SSL_CTX_new(method: *any) -> *any
     fn SSL_new(ctx: *any) -> *any
     fn SSL_connect(ssl: *any) -> int32
     fn SSL_free(ssl: *any) -> void
-    fn SSL_CTX_free(ctx: *any) -> void
+    return fn SSL_CTX_free(ctx: *any) -> void
 }
 
 extern "C" link("libsqlite3") {
     fn sqlite3_open(filename: *byte, db: **any) -> int32
     fn sqlite3_exec(db: *any, sql: *byte, cb: *any, arg: *any, err: **byte) -> int32
-    fn sqlite3_close(db: *any) -> int32
+    return fn sqlite3_close(db: *any) -> int32
 }
 
 fn cInteropDemo() {
@@ -3626,7 +3766,7 @@ struct CPoint { x: float32, y: float32 }
 
 // Exporting Vex to C / Python / any language
 @export("vex_add")
-pub fn vexAdd(a: int32, b: int32) -> int32 = a + b
+pub fn vexAdd(a: int32, b: int32) -> int32 { return a + b }
 
 @export("vex_fibonacci")
 pub fn vexFibonacci(n: int32) -> int64 {
@@ -3638,7 +3778,7 @@ pub fn vexFibonacci(n: int32) -> int64 {
 
 // Exporting to WebAssembly
 @wasmExport("add")
-pub fn wasmAdd(a: int32, b: int32) -> int32 = a + b
+pub fn wasmAdd(a: int32, b: int32) -> int32 { return a + b }
 
 // Inline assembly
 fn rdtsc() -> uint64 {
@@ -3646,7 +3786,7 @@ fn rdtsc() -> uint64 {
         "rdtsc"
         "shl rdx, 32"
         "or rax, rdx"
-        out("rax") result
+        return out("rax") result
     }
 }
 
@@ -3919,11 +4059,11 @@ fn abiLayoutDemo() {
 // This function follows System V AMD64 ABI when exported:
 // a→rdi, b→rsi, c→rdx; return→rax
 @export("vex_three_args")
-pub fn threeArgs(a: int64, b: int64, c: int64) -> int64 = a + b + c
+pub fn threeArgs(a: int64, b: int64, c: int64) -> int64 { return a + b + c }
 
 // Struct > 16 bytes passed by hidden pointer
 struct BigResult { x: float64, y: float64, z: float64 }  // 24 bytes
-fn computeBig(n: float64) -> BigResult = BigResult { x: n, y: n*2.0, z: n*3.0 }
+fn computeBig(n: float64) -> BigResult { return BigResult { x: n, y: n*2.0, z: n*3.0 } }
 // caller allocates space on stack; hidden pointer passed as first arg
 
 // WASM boundary — only primitives cross; str passed as (ptr, len) pair
@@ -3931,7 +4071,7 @@ fn computeBig(n: float64) -> BigResult = BigResult { x: n, y: n*2.0, z: n*3.0 }
 pub fn processLen(offset: int32, byteLen: int32) -> int32 {
     // In WASM: caller writes str bytes to linear memory, passes offset+len
     // Real implementation would read from WASM memory here
-    byteLen
+    return byteLen
 }
 
 // ──────────────────────────────────────────────────────────────────────────────
@@ -3961,16 +4101,6 @@ union IpAddr {
 //    @packed @align(n) @test @bench @doc(str)
 //    @derive(Clone, Debug, Eq, Ord, Hash, Default, Display, C_Layout)
 
-
-@extern("vex_println")       fn println(s: str)
-@extern("vex_print")         fn print(s: str)
-@extern("vex_eprintln")      fn eprintln(s: str)
-@extern("vex_eprint")        fn eprint(s: str)
-@extern("vex_flush_stdout")  fn flush()
-
-
-
-
 @decorator_def
 comptime fn retry(times: int) -> fn(fn) -> fn {
     |f| -> || -> {
@@ -3990,7 +4120,7 @@ comptime fn retry(times: int) -> fn(fn) -> fn {
 @retry(3)
 @hot
 fn fetchWithRetry(url: str) -> str {
-    net.get(url).unwrap().body
+    return net.get(url).unwrap().body
 }
 
 @derive(Clone, Debug, Eq, Hash, Default)
@@ -4005,28 +4135,28 @@ struct Config {
 fn testAddition() {
     assertEq(add(2, 3), 5, "2+3 must equal 5")
     assertEq(add(-1, 1), 0, "-1+1 must equal 0")
-    assertEq(add(0, 0), 0, "0+0 must equal 0")
+    return assertEq(add(0, 0), 0, "0+0 must equal 0")
 }
 
 @test
 fn testDivmod() {
     let (q, r) := divmod(17, 5)
     assertEq(q, 3, "quotient")
-    assertEq(r, 2, "remainder")
+    return assertEq(r, 2, "remainder")
 }
 
 @test
 fn testDistinctTypes() {
     let oid := OrderId(42)
     assertEq(oid, OrderId(42), "same order id")
-    assertEq(oid.rawValue, 42L, "raw value")
+    return assertEq(oid.rawValue, 42L, "raw value")
 }
 
 @test
 fn testIntOverflow() {
     var x: int8 = 100
     assertEq(x +% 50, int8(-106), "wrapping add")
-    assertEq(x +| 50, int8(127),  "saturating add")
+    return assertEq(x +| 50, int8(127),  "saturating add")
 }
 
 @bench
@@ -4332,11 +4462,11 @@ type Stack10int = makeArrayStruct(10, int)
 
 // Conditional compilation
 #if OS == "windows" {
-    fn pathSeparator() -> char = '\\'
-    fn newline()      -> str  = "\r\n"
+    fn pathSeparator() -> char { return '\\' }
+    fn newline()      -> str { return "\r\n" }
 } elif OS == "linux" || OS == "macos" {
-    fn pathSeparator() -> char = '/'
-    fn newline()      -> str  = "\n"
+    fn pathSeparator() -> char { return '/' }
+    fn newline()      -> str { return "\n" }
 }
 
 // Comptime reflection using .(field.name) syntax (CT13–CT15)
@@ -4346,9 +4476,9 @@ comptime fn sumAllIntFields<T>(val: T) -> int {
     comptime for field in T.fields {
         // field.name is a comptime str value (from T.fields / FieldDesc)
         // .(field.name) is valid here because we are in a comptime fn (CT13)
-        total += val.(field.name)
+        return total += val.(field.name)
     }
-    total
+    return total
 }
 
 // Example struct for reflection demo
@@ -4407,8 +4537,8 @@ fn init() {
     io.println(f"Module vex_spec v{VERSION} loaded")
 }
 
-pub fn publicApi() -> str = "I am public"
-priv fn helper()   -> str = "I am private to this file"
+pub fn publicApi() -> str { return "I am public" }
+priv fn helper()   -> str { return "I am private to this file" }
 
 // ── Form 2: selective import ──────────────────────────────────────────────────
 
@@ -4488,7 +4618,7 @@ class Config {
         // modify each independently
         appName      = "new local"
         self.appName = "new Config"
-        mod.appName  = "new MyApp"
+        return mod.appName  = "new MyApp"
     }
 }
 
@@ -4531,7 +4661,7 @@ class Config {
 
 pub struct PublicPoint { pub x: float64, pub y: float64 }    // usable by any importer
 priv struct InternalCache { data: []int }                    // only this file
-internal fn sharedHelper() -> str = "same dir only"          // same project directory
+internal fn sharedHelper() -> str { return "same dir only"          // same project directory }
 
 // ── Re-export pattern (no pub import syntax — must wrap) ─────────────────────
 
@@ -4539,7 +4669,7 @@ internal fn sharedHelper() -> str = "same dir only"          // same project dir
 pub type Vec2 = Point                              // importers get Vec2 = Point
 
 // Re-export a function as a wrapper
-pub fn mathSqrt(x: float64) -> float64 = math.sqrt(x)
+pub fn mathSqrt(x: float64) -> float64 { return math.sqrt(x) }
 
 // ── Alias scoping — alias lives only in this file ────────────────────────────
 
@@ -4585,8 +4715,8 @@ fn nameResolutionShowcase() {
 //    — a free function `f` exists whose first parameter matches x's type
 //  UFCS is tried LAST in method resolution (after direct methods, impl blocks, traits).
 
-fn double(x: int) -> int = x * 2
-fn triple(x: int) -> int = x * 3
+fn double(x: int) -> int { return x * 2 }
+fn triple(x: int) -> int { return x * 3 }
 
 fn ufcsDemo() {
     let a := 5.double()           // UFCS: double(5)  → 10
@@ -4637,8 +4767,8 @@ class SecureBase {
     priv secret: str = "hidden"          // this class only
     prot internalId: str = "base-001"   // this class + subclasses
 
-    pub fn getSecret() -> str = self.secret
-    prot fn protectedOp() -> str = f"op on {self.internalId}"
+    pub fn getSecret() -> str { return self.secret }
+    prot fn protectedOp() -> str { return f"op on {self.internalId}" }
 }
 
 class SecureChild : SecureBase {
@@ -4647,7 +4777,7 @@ class SecureChild : SecureBase {
     pub fn childOp() -> str {
         // self.secret        // COMPILE ERROR: priv field of parent
         self.internalId       // OK: prot field accessible in subclass
-        self.protectedOp()    // OK: prot method accessible in subclass
+        return self.protectedOp()    // OK: prot method accessible in subclass
     }
 }
 
@@ -4658,7 +4788,7 @@ fn protVisDemo() {
     // b.protectedOp()         // COMPILE ERROR: prot not accessible outside class hierarchy
 
     let c := SecureChild()
-    c.childOp()                // OK: childOp is pub, internally accesses prot members
+    return c.childOp()                // OK: childOp is pub, internally accesses prot members
 }
 
 

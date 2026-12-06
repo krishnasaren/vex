@@ -23,6 +23,7 @@ class GenericParamList;
 class WhereClause;
 class Decorator;
 class PatternNode;
+class ModuleDecl;
 
 // ── SelectiveImportItem ───────────────────────────────────────────────────────
 
@@ -64,6 +65,7 @@ public:
 
     // Resolved module path (set by ImportResolver after name resolution)
     std::string_view resolvedPath;
+    ModuleDecl* resolvedModule = nullptr;
 };
 
 // ── Param ─────────────────────────────────────────────────────────────────────

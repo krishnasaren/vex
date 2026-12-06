@@ -29,10 +29,10 @@ std::unique_ptr<IRModule> IRGen::generate(ModuleDecl* mod) {
     auto irMod = std::make_unique<IRModule>(mod->name);
     ctx_.setModule(irMod.get());
 
-    // Imports are flattened into the root module before IR generation.  Keep
-    // the ABI name from every @extern declaration so source/module names are
-    // never emitted as unresolved linker symbols.
     externSymbols_.clear();
+    std::unordered_set<ModuleDecl*> visited;
+    collectExternSymbols(mod, visited);
+
     for (auto* decl : mod->decls) {
         if (auto* fn = decl && decl->isa<FnDecl>()
                          ? decl->as<FnDecl>() : nullptr) {
@@ -48,6 +48,37 @@ std::unique_ptr<IRModule> IRGen::generate(ModuleDecl* mod) {
     }
 
     return irMod;
+}
+
+void IRGen::collectExternSymbols(ModuleDecl* mod,
+                                 std::unordered_set<ModuleDecl*>& visited) {
+    if (!mod || !visited.insert(mod).second) return;
+    for (auto* decl : mod->decls) {
+        if (auto* fn = decl && decl->isa<FnDecl>()
+                         ? decl->as<FnDecl>() : nullptr) {
+            if (fn->isExtern && !fn->linkName.empty())
+                externSymbols_[std::string(fn->name)] = std::string(fn->linkName);
+        }
+    }
+    for (auto* import : mod->imports) {
+        if (!import || !import->resolvedModule) continue;
+
+        // Keep an alias-qualified binding as well as the source-name binding.
+        // This prevents two imported modules that both declare `fg` from
+        // accidentally sharing whichever bare name was visited last.
+        const std::string alias = std::string(import->alias);
+        if (!alias.empty()) {
+            for (auto* decl : import->resolvedModule->decls) {
+                auto* fn = decl && decl->isa<FnDecl>()
+                         ? decl->as<FnDecl>() : nullptr;
+                if (fn && fn->isExtern && !fn->linkName.empty()) {
+                    externSymbols_[alias + "__" + std::string(fn->name)] =
+                        std::string(fn->linkName);
+                }
+            }
+        }
+        collectExternSymbols(import->resolvedModule, visited);
+    }
 }
 
 void IRGen::lowerTopLevelDecl(DeclNode* decl) {
@@ -518,7 +549,8 @@ IRValue* IRGen::lowerExpr(ExprNode* expr) {
     switch (expr->kind()) {
         case ASTNodeKind::IntLitExpr: {
             auto* e = static_cast<IntLitExpr*>(expr);
-            return ctx_.emit<IRIntConstInstr>(e->value, e->suffix, e->base);
+            return ctx_.emit<IRIntConstInstr>(e->value, e->suffix, e->base,
+                                              std::string(e->spelling));
         }
         case ASTNodeKind::FloatLitExpr: {
             auto* e = static_cast<FloatLitExpr*>(expr);
@@ -594,7 +626,15 @@ IRValue* IRGen::lowerExpr(ExprNode* expr) {
                 if (it != externSymbols_.end()) declaredExtern = it->second;
             } else if (e->callee && e->callee->is(ASTNodeKind::MemberExpr)) {
                 auto* member = static_cast<MemberExpr*>(e->callee);
-                auto it = externSymbols_.find(std::string(member->member));
+                std::string aliasQualified;
+                if (member->base && member->base->is(ASTNodeKind::IdentExpr)) {
+                    aliasQualified =
+                        std::string(member->base->as<IdentExpr>()->name) +
+                        "__" + std::string(member->member);
+                }
+                auto it = externSymbols_.find(aliasQualified);
+                if (it == externSymbols_.end())
+                    it = externSymbols_.find(std::string(member->member));
                 if (it != externSymbols_.end()) declaredExtern = it->second;
             }
             if (!declaredExtern.empty())
@@ -603,9 +643,18 @@ IRValue* IRGen::lowerExpr(ExprNode* expr) {
             if (e->callee && e->callee->is(ASTNodeKind::MemberExpr)) {
                 auto* member = static_cast<MemberExpr*>(e->callee);
                 if (member->base && member->base->is(ASTNodeKind::IdentExpr)) {
-                    std::string name =
+                    const std::string qualifiedName =
                         std::string(member->base->as<IdentExpr>()->name) +
                         "__" + std::string(member->member);
+
+                    // A module alias is a source-level lookup qualifier.  It
+                    // is not part of the emitted symbol for an ordinary VEX
+                    // function: lowerFnDecl() emits that function using its
+                    // declared name.  @extern is handled above and replaces
+                    // the name with the declaration's explicit ABI name.
+                    // Keep the qualified spelling only for legacy runtime
+                    // compatibility mappings.
+                    std::string name = std::string(member->member);
                     static const struct { const char* vex; const char* rt; } rtMap[] = {
                         {"io__println", "vex_println"},
                         {"io__print", "vex_print"},
@@ -615,7 +664,7 @@ IRValue* IRGen::lowerExpr(ExprNode* expr) {
                         {nullptr, nullptr}
                     };
                     for (auto* p = rtMap; p->vex; ++p)
-                        if (name == p->vex) { name = p->rt; break; }
+                        if (qualifiedName == p->vex) { name = p->rt; break; }
                     return ctx_.emit<IRCallInstr>(name, args);
                 }
             }

@@ -1,12 +1,13 @@
 # VEX Toolchain — Complete Architecture and Implementation Requirements
 
-## 1. Overall Goal
+## 1. Overall Goal 
 
-Build a complete, production-quality VEX toolchain consisting of three executable programs:
+Build a complete, production-quality VEX toolchain consisting of four executable programs:
 
 1. **`vexc` — VEX Compiler**
 2. **`vexl` — VEX Linker**
 3. **`vexb` — VEX Project Builder**
+4. **`vpm` — VEX Package Manager**
 
 The toolchain must be implemented using proper C++ architecture, native APIs, reusable libraries, and a modular build system.
 
@@ -18,7 +19,28 @@ All core compilation, optimization, linking, and project-building functionality 
 
 ---
 
-# 2. Three Executables and Their Responsibilities
+# 2. Four Executables and Their Responsibilities
+
+The current command contract is authoritative over older illustrative `vex`
+commands in this document:
+
+* `vexc` compiles explicitly named VEX source roots. Imports provide cached
+  module interfaces for checking and name resolution; they do not create output
+  objects. `vexc -c` emits only the requested roots.
+* `vexl` links existing objects and libraries, creates executables/shared
+  libraries, and creates static archives with `--archive`. It does not parse
+  VEX source and does not launch external compiler/linker processes.
+* `vexb --conf vexbuild.toml` executes explicit `<build>...</build>` blocks in
+  order. Each block compiles only its `entry` and `scripts`, resolves imports
+  transitively for checking, links the selected external-linking inputs, and
+  stages the result. A failed block stops with its exact diagnostic.
+* `vpm` creates, validates, packs, publishes, installs, and downloads package
+  directories. Downloaded packages are placed under `packages/`; package
+  source is selected by vexb, not inferred by a directory scan.
+
+The obsolete single-command `vex build`, `vex run`, and `vex test` examples in
+the historical rules are not implemented commands. Use `vexb --conf`, `vexc`,
+`vexl`, and `vpm` as defined above.
 
 The three executables must have a clear capability hierarchy.
 
@@ -98,11 +120,10 @@ Its responsibility is linking only.
 
 ## 2.2 `vexc` — Complete VEX Compiler
 
-`vexc` is the main compiler and complete compiler driver.
-
-It must support everything that `vexl` supports, in addition to the complete VEX compilation pipeline.
-
-**`vexc` must be a superset of `vexl`.**
+`vexc` is the source compiler and object-file driver. It owns parsing, semantic
+analysis, module resolution, IR generation, optimization, and native object
+generation. For the convenient single-command executable flow it may call the
+shared linker library directly; it never launches `vexl` as a subprocess.
 
 ### Compiler pipeline
 
@@ -189,20 +210,15 @@ vexc main.vex --emit-bc -o main.bc
 # Generate assembly
 vexc main.vex -S -o main.s
 
-# Create a static VEX library
-vexc math.vex --static-lib -o libmath.vxa
+# Create a static VEX library from explicitly generated objects
+vexc -c math.vex util.vex
+vexl --archive math.o util.o -o libmath.vxa
 
-# Create a shared VEX library
-vexc math.vex --shared-lib -o libmath.vxd
+# Link existing objects and libraries with the standalone linker
+vexl main.o math.o -L./lib -lmath -o app
 
-# Link existing object files through vexc
-vexc --link-only main.o math.o -o app
-
-# Link against a static library
-vexc main.vex --static -L./lib -lmath -o app
-
-# Link against a shared library
-vexc main.vex --dynamic -L./lib -lmath -o app
+# Create a shared library with the standalone linker
+vexl math.o util.o --shared -o libmath.vxd
 ```
 
 For an executable, `vexc main.vex -o app` uses standalone linking by default.
@@ -214,17 +230,16 @@ Use `-nostdlib` or `--no-runtime` only when supplying a custom startup/runtime
 link plan. Shared-library outputs remain dynamic and do not receive executable
 CRT startup objects.
 
-The exact CLI syntax can be refined, but every exposed option must have a real, tested implementation.
+Every documented option must have a real implementation. Unsupported legacy
+aliases must not be advertised as current commands.
 
 ---
 
 ## 2.3 `vexb` — Complete VEX Project Builder
 
-`vexb` is the highest-level tool in the VEX ecosystem.
-
-It must support everything available in `vexc` and `vexl`, while adding complete project management and build orchestration.
-
-**`vexb` must be a superset of both `vexc` and `vexl`.**
+`vexb` is the highest-level tool in the VEX ecosystem. It orchestrates the
+shared compiler and linker libraries, while direct compiler and linker
+operations remain the responsibility of `vexc` and `vexl`.
 
 It should provide an integrated project-building experience comparable to Cargo and CMake, with a dedicated VEX-oriented TOML configuration system.
 
@@ -1045,7 +1060,7 @@ version = "0.1.0"
 [build]
 type = "executable" # executable | static | shared
 entry = "src/main.vex" # required only for executable
-source_dir = "src"
+scripts = ["src/main.vex", "src/app/extra.vex"]
 output = "build/bin/app"
 build_dir = "build"
 target = "x86_64-unknown-linux-gnu"
@@ -1090,7 +1105,7 @@ name = "app"
 version = "0.1.0"
 [build]
 type = "shared"
-source_dir = "src/core"
+scripts = ["src/core/math.vex", "src/core/util.vex"]
 output = "build/lib/libapp_core.so"
 build_dir = "build"
 target = "x86_64-unknown-linux-gnu"
@@ -1115,7 +1130,7 @@ version = "0.1.0"
 [build]
 type = "executable"
 entry = "src/app/main.vex"
-source_dir = "src/app"
+scripts = ["src/app/main.vex"]
 output = "build/bin/app"
 sysroot = "."
 [runtime]
@@ -1149,8 +1164,9 @@ Required and optional fields:
 - `[project] name` identifies the package and is required.
 - `[build] type` selects `executable`, `static`, or `shared` and is required.
 - `[build] entry` is required for an executable and is invalid for a library.
-- `[build] source_dir` is the source root and defaults to `src` for the root
-  project. Package manifests default to their own package directory.
+- `[build] scripts` lists the explicit VEX compilation roots. `source_dir` is
+  not a compilation selector. Unlisted and unreachable `.vex` files are not
+  compiled.
 - `[build] sysroot` defaults to `.` and is resolved from the manifest's
   project root. This root is also the base for module resolution, package
   discovery, relative artifacts, and relative library search paths.
@@ -1178,22 +1194,22 @@ caused the error.
 ### Executable
 
 An executable has exactly one entry module. The entry module must provide the
-program entry point. Its imported VEX modules are discovered automatically;
-they must not be repeated in the manifest merely because they are imported.
-The compiler emits one object per reachable source module, and the linker
-receives all resulting objects plus explicitly resolved external-linking artifacts.
+program entry point. Additional compilation roots may be listed in
+`[build].scripts`. Imports reachable from the entry and scripts are discovered
+automatically, but unrelated VEX files are never selected.
 
 ### Static library
 
-A static library has no entry point. `entry` must be absent. `vexb` compiles
-all source modules selected by `source_dir` and package visibility rules, then
-creates a VEX static archive. A later executable or shared-library build links
-that archive and supplies the final entry point itself.
+A static library has no entry point. `entry` must be absent. Its implementation
+roots must be listed in `[build].scripts`; `vexb` follows imports from those
+roots and creates a VEX static archive. A later executable or shared-library
+build links that archive and supplies the final entry point itself.
 
 ### Shared library
 
-A shared library has no executable entry point. `entry` must be absent. It
-compiles the selected modules, links a shared artifact, and records its ABI,
+A shared library has no executable entry point. `entry` must be absent. Its
+implementation roots are listed in `[build].scripts`; it compiles those roots
+and their imports, links a shared artifact, and records its ABI,
 target, exported symbols, and runtime requirements. A shared library must not
 be treated as an executable simply because it contains a function named
 `main`.
@@ -1238,15 +1254,22 @@ use `type = "source"` instead.
 
 VEX imports are handled by the compiler and are not manifest external-linking
 entries.
-`vexb` gives the compiler the project entry or source roots; the compiler
-resolves imports, follows the complete reachable VEX source graph, and emits
-the required object files automatically.
+`vexb` gives the compiler the project entry or source roots. The compiler
+resolves imports, follows the reachable VEX source graph, and emits one object
+per implementation module when a final link is requested. Import processing is
+Java-style name/module resolution: it parses and validates declarations and
+stores a module symbol view in a per-invocation cache; it never copies imported
+declarations into the importing AST.
 
 The source graph rules are:
 
-1. An executable starts at its single `entry`; a library starts at its declared
-   source roots. No imported source file is listed manually in TOML.
-2. Every canonical source file is compiled at most once per build plan.
+1. An executable starts at its single `entry` and may add explicit roots in
+   `[build].scripts`. A static or shared library has no entry and must list its
+   implementation roots in `[build].scripts`. No directory scan selects VEX
+   files, and imported source files are not listed manually merely because they
+   are reachable.
+2. Every canonical source file is resolved at most once per compilation
+   session and compiled at most once per build plan.
 3. Import resolution, visibility, and imported-module validation remain the
    compiler's responsibility and must use the existing VEX import rules.
 4. An import cycle or unresolved VEX import is a compiler diagnostic, not an
@@ -1261,9 +1284,13 @@ Therefore, this is valid without any manifest external-linking entry:
 main.vex -> import math.vex -> import vectors.vex
 ```
 
-`vexb` compiles `main.vex`, `math.vex`, and `vectors.vex` automatically through
-the compiler library and passes all resulting objects to the in-process
-linker.
+`vexb` resolves `main.vex`, `math.vex`, and `vectors.vex` through one cache,
+then compiles each implementation module to a separate object and passes all
+resulting objects to the in-process linker. `vexc -c main.vex` emits only
+`main.o`; `vexc main.vex other.vex -o app` emits and links only the explicitly
+requested roots. An imported implementation is not silently compiled by
+`vexc`; `vexb` is the mode that expands an entry point into its reachable
+implementation graph.
 
 ## 14.6 External-linking rules
 
@@ -1464,7 +1491,9 @@ dist/
 `stdlib/` is an existing source directory beside `packages/`. It never needs
 and must not contain `vexbuild.toml`; VEXB never builds it as a package. When
 an import references a standard-library module, the compiler resolves the VEX
-source from `<project-root>/stdlib` and compiles that reachable module graph.
+source from `<project-root>/stdlib` and checks its cached interface. It does not
+emit an object for that imported source unless it is also explicitly listed as
+a build script.
 The C runtime, startup support, and precompiled VEX runtime are separate from
 these VEX source files.
 
@@ -1487,7 +1516,7 @@ version = "1.2.0"
 type = "source" # source | static | shared | external-linking
 
 [build]
-source_dir = "."
+scripts = ["src/lib.vex"]
 artifact = "lib/libgraphics.vxd"
 target = "x86_64-unknown-linux-gnu"
 sysroot = "."

@@ -49,6 +49,13 @@ public:
         std::string_view name = "<inline>"
     );
 
+    static std::unique_ptr<MemoryBuffer> fromString(
+        const char* content,
+        std::string_view name = "<inline>"
+    ) {
+        return fromString(std::string_view(content), name);
+    }
+
     // Create a buffer from an existing string (moves the data, no copy).
     static std::unique_ptr<MemoryBuffer> fromString(
         std::string&& content,

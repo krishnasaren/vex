@@ -56,17 +56,3 @@ target_compile_options(vex_rt PRIVATE
 # Link pthread and dl for threading / dynamic loading
 target_link_libraries(vex_rt PRIVATE pthread dl m)
 
-install(TARGETS vex_rt
-  LIBRARY DESTINATION "VEX-1.0.0-linux-x86_64/lib"
-  ARCHIVE DESTINATION "VEX-1.0.0-linux-x86_64/lib"
-)
-
-if(TARGET vex_crt_start)
-  install(TARGETS vex_crt_start
-    ARCHIVE DESTINATION "VEX-1.0.0-linux-x86_64/lib"
-  )
-endif()
-
-install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/include/"
-  DESTINATION "VEX-1.0.0-linux-x86_64/include/vex/rt"
-)

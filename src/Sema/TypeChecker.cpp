@@ -166,12 +166,29 @@ TypeNode* TypeChecker::inferCallType(CallExpr* e) {
         auto* sym=ctx_.symbols().lookup(e->callee->as<IdentExpr>()->name);
         if (sym && sym->decl() && sym->decl()->isa<FnDecl>()) return sym->decl()->as<FnDecl>()->returnType;
     }
+    if (e->callee && e->callee->isa<MemberExpr>()) {
+        auto* member = e->callee->as<MemberExpr>();
+        if (member->base && member->base->isa<IdentExpr>()) {
+            if (auto* module = ctx_.moduleForAlias(member->base->as<IdentExpr>()->name)) {
+                for (auto* decl : module->decls)
+                    if (decl && decl->isa<FnDecl>() && decl->as<FnDecl>()->name == member->member)
+                        return decl->as<FnDecl>()->returnType;
+            }
+        }
+    }
     if (calleeTy && calleeTy->isa<FnType>()) return calleeTy->as<FnType>()->returnType;
     return nullptr;
 }
 
 TypeNode* TypeChecker::inferMemberType(MemberExpr* e) {
-    inferType(e->base);
+    if (e && e->base && e->base->isa<IdentExpr>()) {
+        if (auto* module = ctx_.moduleForAlias(e->base->as<IdentExpr>()->name)) {
+            for (auto* decl : module->decls)
+                if (decl && decl->isa<FnDecl>() && decl->as<FnDecl>()->name == e->member)
+                    return decl->as<FnDecl>()->returnType;
+        }
+    }
+    inferType(e ? e->base : nullptr);
     return nullptr;
 }
 

@@ -22,11 +22,15 @@ class BlockStmt;
 
 class IntLitExpr final : public ExprNode {
 public:
-    IntLitExpr(SourceLocation loc, uint64_t val, IntSuffix suffix, uint8_t base)
+    IntLitExpr(SourceLocation loc, uint64_t val, IntSuffix suffix, uint8_t base,
+               std::string_view spelling = {})
         : ExprNode(ASTNodeKind::IntLitExpr, loc)
         , value(val), suffix(suffix), base(base) {}
 
-    uint64_t  value;
+    // The original digit sequence is retained so values wider than uint64_t
+    // can be reconstructed by semantic analysis and the LLVM APInt backend.
+    uint64_t value;
+    std::string_view spelling;
     IntSuffix suffix;
     uint8_t   base;    // 2, 8, 10, 16
     TypeNode* contextualType = nullptr;

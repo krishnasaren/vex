@@ -29,7 +29,10 @@ static constexpr uint32_t VER_PATCH = 0;
 
 constexpr std::string_view VEX_VERSION_STRING      = "1.0.0";
 constexpr std::string_view VEX_LANGUAGE_VERSION     = "4.0";
-constexpr std::string_view VEX_TARGET_LLVM_VERSION  = "18";
+#ifndef VEX_LLVM_VERSION_STRING
+#define VEX_LLVM_VERSION_STRING "unknown"
+#endif
+constexpr std::string_view VEX_TARGET_LLVM_VERSION = VEX_LLVM_VERSION_STRING;
 constexpr uint32_t VXL_FORMAT_VERSION = 1;
 constexpr uint32_t VXL_MAGIC = 0x5658'4C20u;
 

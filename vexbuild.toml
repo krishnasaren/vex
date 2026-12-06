@@ -4,8 +4,8 @@
 # Every active TOML setting belongs to one <build>...</build> block. A file
 # may contain several blocks; each block repeats all settings it needs and is
 # executed in order. Only comments and blank lines may appear between blocks.
-# VEX imports are compiled automatically; use external-linking only for symbols
-# that remain unresolved, such as @extern declarations.
+# Only entry/scripts are compilation roots. Imports are resolved from those
+# roots; unrelated .vex files are not compiled automatically.
 
 <build>
 [project]
@@ -17,7 +17,7 @@ edition = "2024"
 [build]
 type = "executable"
 entry = "src/main.vex"
-source_dir = "src"
+scripts = ["src/main.vex"]
 output = "build/bin/vex_application"
 build_dir = "build"
 target = "x86_64-unknown-linux-gnu"
@@ -73,7 +73,7 @@ dist = "dist"
 # version = "0.1.0"
 # [build]
 # type = "shared"
-# source_dir = "src/core"
+scripts = ["src/core/api.vex", "src/core/impl.vex"]
 # output = "build/lib/libvex_core.so"
 # build_dir = "build"
 # target = "x86_64-unknown-linux-gnu"

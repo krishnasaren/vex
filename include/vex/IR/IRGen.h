@@ -12,6 +12,7 @@
 #include "vex/Core/DiagnosticEngine.h"
 #include <memory>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace vex {
 
@@ -29,6 +30,8 @@ private:
     // External ABI names collected from imported and local @extern declarations.
     // The source-level/module-level name is replaced at call lowering time.
     std::unordered_map<std::string, std::string> externSymbols_;
+    void collectExternSymbols(ModuleDecl* mod,
+                              std::unordered_set<ModuleDecl*>& visited);
 
     // ── Top-level declarations ────────────────────────────────────────────────
     void lowerTopLevelDecl(DeclNode* decl);

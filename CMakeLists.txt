@@ -2,7 +2,7 @@
 # VEX Compiler — Production Build System
 # =============================================================================
 cmake_minimum_required(VERSION 3.20)
-project(VEX VERSION 1.0.0 LANGUAGES C CXX)
+project(VEX VERSION 1.0.0 LANGUAGES C CXX ASM)
 
 # ── C++ standard ──────────────────────────────────────────────────────────────
 set(CMAKE_CXX_STANDARD 20)
@@ -33,19 +33,14 @@ option(VEX_BUILD_STATIC_LIBS "Build VEX libraries as static libraries" OFF)
 option(VEX_WARNINGS_AS_ERRORS "Treat warnings as errors" OFF)
 option(VEX_USE_PREBUILT_LLVM "Use prebuilt LLVM from llvm-prebuilt/" OFF)
 set(VEX_LLVM_ROOT "" CACHE PATH "LLVM installation root containing lib/cmake/llvm")
+set(VEX_LLVM_SOURCE_DIR "" CACHE PATH "LLVM source root for license files and toolchain provenance")
 set(VEX_COMPILER_RT_BUILTINS "" CACHE FILEPATH "Target-specific Compiler-RT builtins archive")
 set(VEX_TARGET_TRIPLE "" CACHE STRING "Target triple; empty means the host target")
 
-if(NOT VEX_BUILD_SHARED_LIBS AND NOT VEX_BUILD_STATIC_LIBS)
-  message(FATAL_ERROR "Enable at least one of VEX_BUILD_SHARED_LIBS or VEX_BUILD_STATIC_LIBS")
+if(NOT VEX_BUILD_SHARED_LIBS OR VEX_BUILD_STATIC_LIBS)
+  message(FATAL_ERROR "VEX toolchain libraries must be shared; only the generated-program runtime is static")
 endif()
-if(VEX_BUILD_SHARED_LIBS AND VEX_BUILD_STATIC_LIBS)
-  message(FATAL_ERROR "Enable exactly one of VEX_BUILD_SHARED_LIBS or VEX_BUILD_STATIC_LIBS")
-endif()
-set(VEX_LIBRARY_TYPE STATIC)
-if(VEX_BUILD_SHARED_LIBS)
-  set(VEX_LIBRARY_TYPE SHARED)
-endif()
+set(VEX_LIBRARY_TYPE SHARED)
 
 # ── LLVM discovery ────────────────────────────────────────────────────────────
 # Priority: 1) caller-provided LLVM_DIR, 2) VEX_LLVM_ROOT, 3) repository prebuilt dir, 4) system LLVM.
@@ -88,9 +83,7 @@ endif()
 if(NOT TARGET zstd::libzstd_static)
   add_library(zstd::libzstd_static INTERFACE IMPORTED)
 endif()
-if(NOT TARGET Terminfo::terminfo)
-  add_library(Terminfo::terminfo INTERFACE IMPORTED)
-endif()
+find_library(VEX_TERMINFO_LIBRARY NAMES tinfo ncursesw ncurses)
 
 find_package(LLVM REQUIRED CONFIG)
 message(STATUS "VEX: Using LLVM ${LLVM_VERSION} from ${LLVM_DIR}")
@@ -107,9 +100,10 @@ if(VEX_BUILD_LINKER OR VEX_BUILD_VEXL OR VEX_BUILD_VEXC OR VEX_BUILD_VEXB)
   find_package(LLD CONFIG REQUIRED)
 endif()
 
+
 # ── LLVM shared library strategy ──────────────────────────────────────────────
-# Prefer the monolithic LLVM shared library. It keeps the VEX executables small
-# and ensures every VEX component uses the same LLVM ABI.
+# Resolve LLVM components through the selected installation. Shared component
+# builds are preferred when available so LLD and VEX use the same LLVM DSOs.
 set(_vex_llvm_components
   core support target targetparser
   X86CodeGen X86AsmParser X86Desc X86Info
@@ -126,8 +120,13 @@ find_library(_llvm_dylib
   NAMES "LLVM-${LLVM_VERSION_MAJOR}" "LLVM-${LLVM_VERSION}" LLVM
   PATHS "${LLVM_LIBRARY_DIR}" NO_DEFAULT_PATH)
 if(_llvm_dylib)
-  set(VEX_LLVM_LIBS "${_llvm_dylib}")
-  message(STATUS "VEX: Using monolithic LLVM dylib: ${_llvm_dylib}")
+  message(STATUS "VEX: Found monolithic LLVM dylib: ${_llvm_dylib}; linking shared components")
+endif()
+if(NOT _llvm_dylib)
+  message(FATAL_ERROR "VEX requires shared libLLVM. Build it from LLVM sources with LLVM_BUILD_LLVM_DYLIB=ON and set VEX_LLVM_ROOT to that installation")
+endif()
+if(VEX_TERMINFO_LIBRARY)
+  list(APPEND VEX_LLVM_LIBS "${VEX_TERMINFO_LIBRARY}")
 endif()
 
 # LLD publishes static component targets. They are linked once into the shared
@@ -148,10 +147,12 @@ message(STATUS "VEX: LLD targets: ${VEX_LLD_LIBS}")
 set(VEX_HAS_POLLY OFF)
 if(VEX_ENABLE_POLLY)
   find_package(Polly CONFIG REQUIRED)
-  find_library(_polly_lib LLVMPolly PATHS "${LLVM_LIBRARY_DIR}" NO_DEFAULT_PATH)
+  find_library(_polly_lib NAMES Polly LLVMPolly PATHS "${LLVM_LIBRARY_DIR}" NO_DEFAULT_PATH)
   if(TARGET Polly OR _polly_lib)
     set(VEX_HAS_POLLY ON)
-    if(_polly_lib)
+    if(TARGET Polly)
+      list(APPEND VEX_LLVM_LIBS Polly)
+    elseif(_polly_lib)
       list(APPEND VEX_LLVM_LIBS "${_polly_lib}")
     endif()
     message(STATUS "VEX: Polly enabled")
@@ -437,6 +438,7 @@ target_include_directories(vexcompiler
 
 target_compile_definitions(vexcompiler
   PUBLIC ${LLVM_DEFINITIONS}
+    VEX_LLVM_VERSION_STRING="${LLVM_VERSION_MAJOR}"
   PRIVATE
     VEX_VERSION_MAJOR=${PROJECT_VERSION_MAJOR}
     VEX_VERSION_MINOR=${PROJECT_VERSION_MINOR}
@@ -446,7 +448,7 @@ target_compile_definitions(vexcompiler
 
 target_link_libraries(vexcompiler PUBLIC ${VEX_LLVM_LIBS})
 
-target_compile_features(vexcompiler PUBLIC cxx_std_17)
+target_compile_features(vexcompiler PUBLIC cxx_std_20)
 
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
   target_compile_options(vexcompiler PRIVATE
@@ -537,12 +539,20 @@ if(VEX_BUILD_TOOLS)
   add_subdirectory(tools/vex-fmt)
   add_subdirectory(tools/vex-doc)
   add_subdirectory(tools/vex-lsp)
-  add_subdirectory(tools/vpm)
 endif()
 
 # ── Tests ─────────────────────────────────────────────────────────────────────
 if(VEX_BUILD_TESTS)
   enable_testing()
+  find_package(GTest QUIET)
+  if(NOT GTest_FOUND)
+    include(FetchContent)
+    set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
+    FetchContent_Declare(googletest
+      GIT_REPOSITORY https://github.com/google/googletest.git
+      GIT_TAG v1.14.0)
+    FetchContent_MakeAvailable(googletest)
+  endif()
   add_subdirectory(tests)
 endif()
 
@@ -558,7 +568,7 @@ message(STATUS "  ╠═══════════════════�
 message(STATUS "  ║  LLVM:       ${LLVM_VERSION}")
 message(STATUS "  ║  LLD:        ${VEX_LLD_LIBS}")
 message(STATUS "  ║  Polly:      ${VEX_HAS_POLLY}")
-message(STATUS "  ║  Library:    $<IF:$<BOOL:${VEX_BUILD_SHARED}>,shared,static>")
+message(STATUS "  ║  Library:    ${VEX_LIBRARY_TYPE}")
 message(STATUS "  ║  Runtime:    ${VEX_BUILD_RUNTIME}")
 message(STATUS "  ║  Tests:      ${VEX_BUILD_TESTS}")
 message(STATUS "  ║  Build type: ${CMAKE_BUILD_TYPE}")

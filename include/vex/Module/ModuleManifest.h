@@ -19,6 +19,9 @@ struct ManifestDependency {
 
 struct ManifestBuild {
     std::string entry;
+    // Explicit compilation roots. Imports are resolved from these roots, but
+    // unrelated .vex files are never selected implicitly by vexb.
+    std::vector<std::string> scripts;
     std::string output;
     std::string type = "executable";
     std::string target = "host";

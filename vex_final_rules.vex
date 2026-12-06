@@ -9,7 +9,7 @@
 //  externally — everything is written out in full here.
 
 // ═══════════════════════════════════════════════════════════════════════════════
-// CHAPTER 1 — SYMBOL DISAMBIGUATION TABLE
+// CHAPTER 1 — SYMBOL DISAMBIGUATION TABLE 
 // ═══════════════════════════════════════════════════════════════════════════════
 //
 //  This is the most important table for compiler writers. 
@@ -23,6 +23,81 @@
 //    from std::io use {fn}   → same search order, selective import
 //    import myapp::utils     → resolves to <project>/myapp/utils.vex
 
+//  IMPORT IMPLEMENTATION RULE: import resolves and caches the target module's
+//  interface for checking and name resolution; it does not emit an object for
+//  the imported file. Only explicit vexc roots or vexb build scripts produce
+//  object files.
+
+//  CURRENT TOOLCHAIN COMMAND CONTRACT:
+//  vexc compiles explicitly named .vex roots and caches imported interfaces.
+//  vexl links objects/libraries and creates executables, shared libraries, or
+//  static archives; it never parses VEX or launches external tools.
+//  vexb --conf FILE executes sequential <build>...</build> TOML blocks. Each
+//  block lists its entry/scripts, resolves imports transitively, compiles only
+//  those selected roots, links/stages the result, and stops on exact errors.
+//  vpm manages package directories and artifacts. Downloads create
+//  packages/<name>/; vpm does not invent a dependency graph or replace vexb.
+//  Any unqualified `vex ...` command appearing in legacy examples below is
+//  non-normative and obsolete. The only supported executables are `vexc`,
+//  `vexl`, `vexb`, and `vpm`; the current command contract above is binding.
+//  BUILD/MODULE OVERRIDE: the project manifest is `vexbuild.toml`; there is no
+//  active `vex.toml` dependency graph. `import std::x` searches
+//  <project>/stdlib/std/x.vex, then <project>/packages/std/x.vex. Other imports
+//  search the project/module roots and packages directory according to the
+//  resolver. All imported source is interface-only for the current session.
+//  `[build] scripts` and `entry` are the only source compilation selectors.
+//  `[external-linking.*]` is the only manifest mechanism for precompiled native
+//  artifacts. The old dependency, libs/official, libs/external, .vxl, and
+//  recursive-import-compilation descriptions below are historical and do not
+//  override these rules.
+//  DRIVER OPTION RULE: `vexc` accepts GCC-shaped options only where VEX has an
+//  equivalent implementation. Supported groups include `-c`, `-S`,
+//  `--emit-llvm`, `--emit-bc`, `--check`, `-O0..-O3`, `-Os`, `-Oz`, `-g`,
+//  `-I`, `-L`, `-l`, `--target`, `--sysroot`, `-shared`, `-static`, `-pie`,
+//  `-no-pie`, `-nostdlib`, `-nostartfiles`, `-nodefaultlibs`, `-rpath`,
+//  `-soname`, `-e`, `-rdynamic`, `-s`, `-Wl,...`, `--gc-sections`,
+//  `--no-undefined`, `--lto`, and `--sanitize=...`. `-fuse-ld=lld` is accepted;
+//  `bfd` and `gold` are rejected because VEX integrates LLD in-process.
+//  VEXL accepts object/archive inputs, `--archive`/`--static-lib`, shared or
+//  static links, target/sysroot, library paths and libraries, PIE/entry/rpath/
+//  soname, group/whole-archive/as-needed controls, and `-Wl,...`. It performs
+//  linking through the embedded LLD API only. Unsupported flags are rejected,
+//  never silently ignored.
+//  This supersession applies to every later example mentioning `vex build`,
+//  `vex run`, `vex test`, `vex.toml`, `libs/official`, `libs/external`, `.vxl`
+//  module imports, recursive imported-object compilation, or automatic source
+//  discovery. Those examples are retained only as historical design notes.
+//  declarations for name/type checking. It is not textual inclusion. Imported
+//  declarations are never copied into the importing AST. `vexc -c` and `vexb`
+//  emit objects only for explicitly supplied roots or explicitly listed build
+//  scripts. A final link consumes those selected objects; it never compiles an
+//  imported module. The resolved interface metadata remains cached for reuse
+//  by later roots in the same compilation session.
+//  The cache stores canonical module identity, exported names, signatures,
+//  types, visibility, attributes, and @extern bindings. It does not store
+//  executable function bodies and it is discarded when the compilation session
+//  ends unless a future persistent module-cache format is explicitly enabled.
+//  EXTERN RULE: `@extern("ab") fn fg(a: str) -> int` is a declaration-only
+//  function. The parser stores the decorator and complete signature in the
+//  module AST. Interface preparation marks it extern and records linkName=ab.
+//  An importing call such as `import api; api.fg("x")` resolves `fg`, checks
+//  the argument and return types against that cached signature, and emits an
+//  external call to symbol `ab`; it does not emit a function body or compile
+//  the imported module as an object. The final linker must resolve `ab` from
+//  the runtime or an `[external-linking.*]` artifact, otherwise linking fails.
+//  ABI-NAME CONSISTENCY: the source name (`fg`) is never used as the native
+//  linker symbol after @extern processing. Every reference to that declaration
+//  — `api.fg(...)`, a selective `fg(...)` import, or a call inside api.vex —
+//  lowers to the recorded `linkName` (`ab`). Compiling api.vex and compiling a
+//  caller that imports api therefore produce the identical unresolved symbol
+//  `ab`; `fg` is only a VEX name used during semantic lookup.
+//  NORMAL MODULE FUNCTION RULE: for a non-extern function, the module alias
+//  (`api` in `api.def()`) is used only for source-level name resolution. The
+//  emitted symbol is the declaration name (`def`), matching the object made
+//  when `api.vex` is explicitly compiled. Thus module-interface resolution
+//  never invents an `api__def` linker symbol. Runtime compatibility mappings
+//  such as `std::io.println` remain explicit exceptions.
+//
 //  :: NEVER appears in expressions, qualified access, or anywhere outside an
 //  import/from statement. The last :: segment is always a module filename.
 //
@@ -82,10 +157,13 @@ parsing **
 //                Cannot be used as identifier, variable, parameter, or import alias.
 //                Parallel to self (instance scope) and super (parent class scope).
 //  |>          pipe operator                    x |> f
-//  ..          exclusive range                  0..10 = [0,9]
 //  ..=         inclusive range                  0..=10 = [0,10]
 //  ...         variadic param / spread          fn f(x:...int) / [...a, b]
-//  ..          struct fill remaining fields     { x: 1, .. }  (only in struct literal)
+//  ..          exclusive range (between integers) 0..10 = [0,9]
+//  ..          struct fill remainder (in struct literal, end position) { x: 1, .. }
+//  ..other     struct update from instance (in struct literal)  { x: 1, ..other }
+//              The source `other` must be the same struct type.
+//              Copy all unspecified fields from `other`.
 //  _           discard / wildcard               let _ = f()  /  match x { _ => }
 //  @           decorator prefix                 @inline fn f()
 //  #           compile directive                #if OS == "linux"
@@ -243,7 +321,7 @@ parsing **
 //   move copy
 //   unsafe extern
 //   import type distinct
-//   comptime defer use
+//   comptime defer use mod
 //   try catch panic assert assertEq
 //   select timeout
 //   asm inline
@@ -458,7 +536,9 @@ parsing **
 //   ─────────   ────────────────────────────────────────────────────────────
 //   pub         Any code in any module (no restriction)
 //   priv        Only this file (the .vex file where it is declared)
-//   internal    All files in the same project directory (not subdirectories)
+//   internal    All files within the SAME PROJECT (all .vex files compiled
+//               together in the same build). NOT visible to external importers
+//               (other projects that import this module as a .vxl library).
 //   prot        This class AND subclasses only (classes only, not structs)
 //
 // RULE VIS3:  `prot` is ONLY valid on class fields and methods.
@@ -476,7 +556,7 @@ parsing **
 //
 //       pub fn deposit(amount: float64) { self.balance += amount }
 //       priv fn validatePin(pin: str) -> bool { ... }
-//       prot fn getAccountId() -> str = self.accountId
+//       prot fn getAccountId() -> str { return self.accountId }
 //       internal fn writeAudit(msg: str) { self.auditLog.append(msg) }
 //   }
 
@@ -539,9 +619,15 @@ parsing **
 // RULE T4:  Reference types nullable only when declared with ?:  var s: str? = null
 // RULE T5:  Null is NOT a value of any type except T?. null by itself has type null.
 // RULE T6:  T? is a distinct type from T. Cannot pass T? where T expected without unwrap.
-// RULE T7:  Implicit numeric promotion: int8→int16→int32→int64→int128
-//           int→float64 (when used in float expression). NO other implicit conversions.
-                JUST LIKE JAVA DOES EXACTLY similar
+// RULE T7:  IMPLICIT NUMERIC WIDENING (safe, same family, no data loss):
+//           Signed integers widen automatically:  int8→int16→int32→int64→int128
+//           Unsigned integers widen automatically: uint8→uint16→uint32→uint64→uint128
+//           NO implicit int→float conversion. Ever.
+//           Mixing int and float in one expression: COMPILE ERROR.
+//           Use explicit cast: float64(myInt) + 3.14
+//           RATIONALE: int→float is lossy for large integers (int64 > 2^53 loses
+//           precision in float64). Making it explicit prevents silent data loss.
+//           NO implicit signed→unsigned or unsigned→signed conversion.
 
 // RULE T8:  Narrowing cast always explicit: int32(x)
 // RULE T9:  str(x) calls x.toString() or the built-in formatter.
@@ -746,14 +832,20 @@ parsing **
 // RULE V2:  All variables MUST be initialized before first use. Compile error otherwise.
 // RULE V3:  `:=` infers type from right-hand side. Type cannot change after inference.
 // RULE V4:  Type annotation form: `var name: Type = value`
-//           If type given but no value: zero-initialized (0, false, "", null, etc.)
-            Numeric types → zero.
-            Boolean → false.
-            String → empty string.
-            Nullable types → null.
-            Collections → empty collection.
-            ^T → compile error; explicit initialization required.
-            Other non-zeroable types → compile error unless they define a valid default initializer.
+//           If type given but no value:
+//             int/uint/float → 0 / 0.0
+//             bool           → false
+//             char           → '\0'
+//             str            → ""
+//             T?             → null
+//             []T / [K:V]    → [] / [:]
+//             struct         → each field zero-initialized by its own rule
+//             ^T             → COMPILE ERROR: owned pointer has no default value.
+//                             Must initialize with mem.new(val).
+//             ~T             → COMPILE ERROR: shared pointer has no default value.
+//                             Must initialize with mem.share(val).
+//             *T             → COMPILE ERROR: raw pointer has no safe default.
+//                             Must initialize explicitly.
 
 // RULE V5:  Multiple declaration: `var a, b := expr1, expr2` (right side evaluated first)
 // RULE V6:  Swap: `a, b = b, a` (right side evaluated before any assignment)
@@ -772,14 +864,33 @@ parsing **
 //
 // RULE F1:  fn name(params) -> ReturnType { body }
 // RULE F2:  Return type omitted = void. Compiler infers void.
-// RULE F3:  Single-expression body: fn name(p) -> T = expr
-//           Identical to: fn name(p) -> T { return expr }
-// RULE F4:  Last expression in a block = implicit return value.
-//           `return value` for early return. `return` alone = early void return.
-// RULE F5:  Named return values: fn f() -> (x: int, y: str)
-//           Named returns are Non zero-initialized return their proper value. Plain `return` returns them.
-                The automatic return should happen when control reaches the end of the function,
-                 not merely when a named variable becomes non-zero
+// RULE F3:  ONE BODY FORM ONLY — the block body:
+//           fn name(params) -> Type { statements; return expr }
+//
+//           ALL functions that return a value MUST use `return expr`.
+//           There is NO expression body shorthand (= expr) in VEX.
+//           There is NO implicit last-expression return.
+//
+// RULE F4:  RETURN RULES:
+//           `return expr`  — exits the function and returns expr.
+//           `return`       — early exit from a void function (no value).
+//           A non-void function with a code path that reaches the closing
+//           brace without hitting `return` = COMPILE ERROR.
+//           A void function does not need a `return` statement at the end.
+//
+//           COMPILE ERROR — no return:
+//             fn add(a: int, b: int) -> int { a + b }   // missing return
+//           CORRECT:
+//             fn add(a: int, b: int) -> int { return a + b }
+//             fn greet(name: str) { io.println(f"Hi {name}") }  // void — OK
+// RULE F5:  MULTIPLE RETURN VALUES — tuple return type, NO names:
+//           fn f() -> (int, str)        ← types only, no names
+//           fn f() -> (int, str, bool)  ← any number of types
+//           Always return a tuple literal: return (42, "hi")
+//           Caller destructures: let (n, s) := f()
+//           Named return values DO NOT EXIST in VEX.
+//           return (a/b, a%b)  — always explicit, always a tuple literal.
+
 // RULE F6:  Default parameters: fn f(a: int, b: int = 10)
 //           Defaults evaluated at CALL SITE each time (not once at definition).
 // RULE F7:  Named arguments: f(b: 20, a: 5) — order doesn't matter when named.
@@ -788,15 +899,80 @@ parsing **
 //           Must be LAST parameter. Spread: f(...list) expands list into variadic.
 // RULE F9:  Function type: fn(A, B) -> R  or  fn(A, B) (void return)
 //           Generic function type: fn<T>(T, T) -> T
-// RULE F10: Pass-by-value (copy) for primitive types and structs.
-//           Pass-by-reference with &T (borrow) or &mut T (mutable borrow).
-//           Classes always passed by reference (they are reference types).
+// RULE F10: PARAMETER TYPES — any VEX type is valid as a parameter.
+//
+//   ┌──────────────────────────────┬──────────────────────────────────────────────────┐
+//   │ Parameter type               │ What the callee receives                         │
+//   ├──────────────────────────────┼──────────────────────────────────────────────────┤
+//   │ T  (primitive / struct)      │ A COPY of the value. Caller keeps its copy.      │
+//   │   int, float64, bool, char   │ All primitive types are Copy by default.         │
+//   │   Point, Color, (int, str)   │ Struct/enum/tuple: copied field-by-field.        │
+//   │   str                        │ str is immutable; passing copies the fat pointer. │
+//   ├──────────────────────────────┼──────────────────────────────────────────────────┤
+//   │ &T  (immutable borrow)       │ Read-only reference. Caller keeps ownership.     │
+//   │   &Point, &str, &[]int       │ No copy. Callee cannot modify the value.         │
+//   │                              │ Lifetime: borrowed value must outlive the call.  │
+//   ├──────────────────────────────┼──────────────────────────────────────────────────┤
+//   │ &mut T  (mutable borrow)     │ Read-write reference. Caller keeps ownership.    │
+//   │   &mut Point, &mut []int     │ No copy. Callee can modify the value in place.   │
+//   │                              │ Only valid if caller bound value with `var`.     │
+//   ├──────────────────────────────┼──────────────────────────────────────────────────┤
+//   │ ^T  (owned pointer)          │ Ownership TRANSFERRED to callee.                │
+//   │   ^str, ^Dog, ^[]byte        │ Caller loses the value after the call.           │
+//   │                              │ Callee responsible for freeing.                 │
+//   ├──────────────────────────────┼──────────────────────────────────────────────────┤
+//   │ ~T  (shared ARC pointer)     │ Refcount incremented. Both own a share.         │
+//   │   ~Dog, ~Mutex<int>          │ Freed when last reference drops.                │
+//   ├──────────────────────────────┼──────────────────────────────────────────────────┤
+//   │ *T  (raw pointer)            │ Unsafe. Untracked. Lifetime not checked.        │
+//   │   *byte, *any, *int32        │ Used in FFI and manual memory management.       │
+//   │                              │ Call site must be inside unsafe { }.            │
+//   ├──────────────────────────────┼──────────────────────────────────────────────────┤
+//   │ T?  (nullable)               │ Any type can be nullable. null is a valid value. │
+//   │   int?, ^Dog?, fn(int)->int? │ Callee must check for null before use.          │
+//   ├──────────────────────────────┼──────────────────────────────────────────────────┤
+//   │ fn(A, B) -> R  (function)    │ A first-class function value (or closure).      │
+//   │   fn(int) -> int             │ Can be called, stored, returned.                │
+//   │   fn(str, int) -> bool       │ Closures capture their environment.             │
+//   │   async fn(str) -> int       │ Async function type.                            │
+//   │   fn*(int) -> str            │ Generator function type.                        │
+//   ├──────────────────────────────┼──────────────────────────────────────────────────┤
+//   │ Interface / Trait type       │ DYNAMIC DISPATCH (trait object = fat pointer).  │
+//   │   Drawable, Comparable<T>    │ Struct coercion → one heap allocation.         │
+//   │                              │ Class coercion  → no extra allocation.          │
+//   │                              │ Use for heterogeneous collections.              │
+//   ├──────────────────────────────┼──────────────────────────────────────────────────┤
+//   │ Generic T  (type param)      │ STATIC DISPATCH. Monomorphized at compile time. │
+//   │   fn f<T: Trait>(x: T)       │ No allocation. Fast. Type resolved at call site.│
+//   │   fn f<T: Eq + Hash>(x: T)   │ Multiple bounds with +.                        │
+//   ├──────────────────────────────┼──────────────────────────────────────────────────┤
+//   │ []T, [N]T, [K:V]             │ Dynamic list, fixed array, map — by value.     │
+//   │   Pass &[]T or &mut []T      │ To avoid copy, pass a borrow reference.        │
+//   ├──────────────────────────────┼──────────────────────────────────────────────────┤
+//   │ (A, B, C)  (tuple)           │ Tuple — passed by value (each field copied).   │
+//   ├──────────────────────────────┼──────────────────────────────────────────────────┤
+//   │ any                          │ Runtime-typed value. Type check with `is`.      │
+//   │                              │ No static type information at call site.        │
+//   ├──────────────────────────────┼──────────────────────────────────────────────────┤
+//   │ ...T  (variadic — last only) │ Caller passes 0 or more T values.              │
+//   │   fn f(x: int, rest: ...str) │ Inside fn, rest is []str.                      │
+//   │                              │ Spread: f(1, ...myList) expands list.           │
+//   └──────────────────────────────┴──────────────────────────────────────────────────┘
+//
+//   RULE: Every type that can appear as a variable type can appear as a parameter type.
+//   RULE: Generic type parameters and interface types enable polymorphic parameters.
+//   RULE: Passing a class by value is not possible — classes are always reference types.
+//         Pass ^Dog (owned), ~Dog (shared), or &Dog / &mut Dog (borrowed reference).
+
 // RULE F11: async fn: always returns Future<ReturnType>. Cannot call await outside async fn.
 // RULE F12: fn* (generator): returns an iterator. Each `yield` produces one value.
 //           Generator is lazy — code only runs when iterated.
-// RULE F13: Overloading: allowed by parameter TYPES but not count alone.
-Overloads are distinguished by their complete function signatures, including parameter count, parameter types and parameter ordering.
-Return type alone cannot distinguish overloads.
+// RULE F13: Overloading: two functions with the SAME NAME are allowed when their
+//           PARAMETER SIGNATURES differ (different number of params, OR different
+//           param types at any position, OR both). The compiler picks the most
+//           specific match at each call site. If two signatures match equally
+//           well: COMPILE ERROR (ambiguous call). Variadic fns (RULE F8) can
+//           coexist with fixed-param fns of the same name.
 
 // RULE F14: Recursion: always allowed. Tail-call optimization applied when:
 //           the recursive call is the LAST operation before return.
@@ -883,7 +1059,7 @@ Return type alone cannot distinguish overloads.
 //
 // RULE GEN_Y10: GENERATOR TYPE IN FUNCTION SIGNATURES
 //   fn consumeGen(g: Generator<int>) { for v in g { io.println(v) } }
-//   fn makeGen() -> Generator<int> = naturals()
+//   fn makeGen() -> Generator<int> = {return naturals()}
 //   Generator<T> is a concrete type: can be stored in variables, passed, returned.
 
 
@@ -919,15 +1095,46 @@ Return type alone cannot distinguish overloads.
 //
 // RULE S1:  struct = value type. Assignment copies the value.
 // RULE S2:  Default field visibility: pub. Use `priv` on field for module-private.
-// RULE S3:  `init` constructor: fn init(params) { body }
-//           Short form: init(x, y) = auto-assigns self.x=x, self.y=y.
-//           Multiple init overloads allowed (distinguished by parameter types).
+// RULE S3:  CONSTRUCTORS — the `init` keyword:
+//           Long form:  init(x: T, y: U) { self.x = x; self.y = y; ... }
+//           Short form: init(x, y)   — parameter name MUST match a field name.
+//                       Equivalent to: init(x: FieldType, y: FieldType) {
+//                                          self.x = x; self.y = y }
+//                       The compiler reads the type from the matching field.
+//           Overloads:  Multiple init declarations allowed. Compiler picks the
+//                       one whose parameter types match the call site arguments.
+//                       If two inits have the same parameter type list in the
+//                       same order: COMPILE ERROR (identical signature).
+//           Class init must call super(args) as its FIRST statement if the
+//           class has a parent class. COMPILE ERROR otherwise.
 // RULE S4:  `static fn name()` = method on the type itself, no self param.
 //           Called as TypeName.name()  — dot on the TYPE NAME.
-//           TypeName.name()  ← WRONG — :: is only for module paths.
-// RULE S5:  `self` = reference to current instance. Always explicit.
+//           TypeName::name() ← COMPILE ERROR — :: never valid in expressions.
+// RULE S5:  `self` — the INSTANCE RECEIVER. Three forms, each with different ownership:
+//
+//   fn name(self)        — MOVE self into the method. The caller loses the value.
+//                          Used for consuming operations (into(), drop(), build()).
+//
+//   fn name(&self)       — IMMUTABLE BORROW. Method reads but cannot mutate self.
+//                          The caller keeps ownership. Most common for queries.
+//
+//   fn name(&mut self)   — MUTABLE BORROW. Method can mutate self's fields.
+//                          The caller keeps ownership. Used for update operations.
+//
+//   self is ALWAYS the first parameter. It is NEVER implicit/omitted in the
+//   parameter list (but it IS implicit at call sites: instance.method()).
+//
+//   COMPILE ERROR: calling a &mut self method on an immutable binding.
+//     let p := Point(1.0, 2.0)   // immutable binding
+//     p.scale(2.0)               // ERROR if scale() takes &mut self
+//     var p := Point(1.0, 2.0)   // mutable binding — var required
+//     p.scale(2.0)               // OK
+//
+//   RULE: a method without self is a STATIC method (see RULE S4).
 // RULE S6:  Struct literal: TypeName { field1: val, field2: val }
-// RULE S7:  Struct update / spread: TypeName { ...other, field1: new_val }
+// RULE S7:  Struct update:  TypeName { ..other, field1: new_val }
+//           ALWAYS uses .. (two dots) before the source instance. Never three dots.
+//           Fields not listed are copied from `other`. Listed fields override.
 // RULE S8:  Struct destructuring: let { x, y } := point
 //           Rename: let { x: px, y: py } := point
 //           Ignore rest: let { x, .. } := point
@@ -936,8 +1143,14 @@ Return type alone cannot distinguish overloads.
 //           Read-only: omit set.
 // RULE S11: `ref struct` = struct allocated on heap, passed by reference.
 //           Behaves like a class but without inheritance.
-// RULE S12: `impl TypeName { fn extraMethod() {} }` adds methods outside struct body.
-//           Can be in a different file (but same module). Cannot be in a different module.
+// RULE S12: `impl TypeName { fn extraMethod() {} }` adds methods outside the struct body.
+//           RULES:
+//           a. Can be in any file within the SAME MODULE (same .vex file OR same project
+//              directory for internal-visibility types).
+//           b. Cannot extend a type defined in a different module (orphan rule, RULE I12).
+//           c. impl blocks are merged at compile time — declaration order does not matter.
+//           d. impl block methods follow the same visibility rules as direct body methods.
+//           e. impl cannot add FIELDS — only methods, static methods, and properties.
 // RULE S13: Structs can implement any number of interfaces and traits.
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -954,9 +1167,28 @@ Return type alone cannot distinguish overloads.
 // RULE CL5:  `abstract class` = cannot instantiate directly. Abstract methods have no body.
 // RULE CL6:  `sealed class` = can only be subclassed within the SAME FILE.
 //            Good for exhaustive matching.
-// RULE CL7:  Class instances are memory-managed:
-//            Default: owned (^ClassName). When assigned to another var, it moves.
-//            Shared: ~ClassName. Clone increments refcount.
+// RULE CL7:  Class instances are REFERENCE TYPES (always heap-allocated).
+//            There are two ownership modes:
+//
+//            OWNED  (^ClassName):
+//              Exactly ONE variable owns the class instance at any time.
+//              Assignment transfers ownership (the old variable becomes invalid).
+//                var a: ^Dog = Dog("Rex")  ← a owns the Dog
+//                var b := move a           ← b owns it now; a is invalid
+//                var c := a                ← COMPILE ERROR: a was moved
+//              The instance is freed when the owner goes out of scope.
+//
+//            SHARED (~ClassName):
+//              Multiple variables can hold the instance. Reference-counted (ARC).
+//              Assignment copies the reference and increments the refcount.
+//                var s: ~Dog = mem.share(Dog("Rex"))  ← refcount = 1
+//                var t := s                            ← refcount = 2
+//              Freed when ALL references drop (refcount → 0).
+//
+//            Default class creation returns ^ClassName (owned, single owner).
+//            Use mem.share(Dog("Rex")) to get ~Dog (shared/ARC).
+//            There is NO implicit copy of class instances — always explicit.
+
 // RULE CL8:  deinit { } block: runs when object is freed. No parameters.
 // RULE CL9:  `static` fields/methods belong to the class, not instances.
 //            Access with . on the CLASS NAME:  ClassName.field   ClassName.method()
@@ -1025,20 +1257,28 @@ Return type alone cannot distinguish overloads.
 // RULE OVL5:  Overloaded operators must return the declared type.
 //             op ==(other: Self) MUST return bool.
 //
-// RULE OVL6:  Compound assignment operators (+=, -=, *=, /=, etc.) are
-//             AUTOMATICALLY derived from their binary counterparts.
-//             If you define op +, then += works automatically.
-//             You can optionally define op += separately for efficiency (in-place mutation).
-+= from +
--= from -
-*= from *
-/= from /
-%= from %
-&= from &
-|= from |
-^= from ^
-and other
-//
+// RULE OVL6:  Compound assignment operators are AUTOMATICALLY derived:
+//             op +  defined → +=  derived automatically
+//             op -  defined → -=  derived automatically
+//             op *  defined → *=  derived automatically
+//             op /  defined → /=  derived automatically
+//             op %  defined → %=  derived automatically
+//             op ** defined → **= derived automatically
+//             op &  defined → &=  derived automatically
+//             op |  defined → |=  derived automatically
+//             op ^  defined → ^=  derived automatically
+//             op << defined → <<= derived automatically
+//             op >> defined → >>= derived automatically
+//           Overflow variant compound assignments:
+//             +%  defined → +%=  derived  (wrapping add-assign)
+//             -%  defined → -%=  derived  (wrapping sub-assign)
+//             *%  defined → *%=  derived  (wrapping mul-assign)
+//             +|  defined → +|=  derived  (saturating add-assign)
+//             -|  defined → -|=  derived  (saturating sub-assign)
+//             *|  defined → *|=  derived  (saturating mul-assign)
+//           You can optionally define any compound form separately for
+//           efficiency (in-place mutation instead of copy+replace).
+
 // RULE OVL7:  Overloaded operators obey the same PRECEDENCE TABLE as built-in operators.
 //             You cannot change operator precedence through overloading.
 //
@@ -1066,12 +1306,29 @@ and other
 // RULE I7:  Interface/trait inheritance: trait B : A (B extends A's contract).
 // RULE I8:  Generic traits: trait Comparable<T> means the compareTo takes T.
 // RULE I9:  Interface as type enables dynamic dispatch: fn f(x: Drawable)
-// RULE I10: Interface type is always by-reference. Passing a struct as interface
-//           automatically boxes it (heap allocation if needed).
+// RULE I10: TRAIT OBJECTS (dynamic dispatch via interface/trait reference):
+//           An interface or trait used as a parameter type or variable type
+//           becomes a TRAIT OBJECT (also called "fat pointer"):
+//             struct:  2-word fat pointer { data_ptr: *any, vtable_ptr: *Vtable }
+//                      Data is COPIED to the heap exactly once at the point
+//                      where the struct is coerced to the interface type.
+//             class:   2-word fat pointer { obj_ptr: *any, vtable_ptr: *Vtable }
+//                      No extra allocation — class is already on the heap.
+//           The vtable is a compile-time constant array of function pointers.
+//           One vtable per (implementing type, interface) pair — shared globally.
+//           COST: one heap allocation for struct coercion; zero for class.
+//           Avoid repeated coercion in hot loops.
+//           To avoid allocation: use generics (static dispatch, monomorphized).
+//             fn draw<T: Drawable>(shape: T)  ← no allocation, inlined
+//             fn draw(shape: Drawable)        ← fat pointer, may allocate
 // RULE I11: Self in trait = the implementing type.
-// RULE I12: Orphan rule: you can implement a trait for a type ONLY IF:
-//           the type is defined in the current module, OR
-//           the trait is defined in the current module (or both).
+// RULE I12: ORPHAN RULE — you may implement trait T for type X only if:
+//             a. X is defined in the current module,  OR
+//             b. T is defined in the current module,  OR
+//             c. Both X and T are defined in the current module.
+//           COMPILE ERROR if both X and T are from external imported modules.
+//           RATIONALE: prevents two libraries from implementing the same trait
+//           for the same type, which would create ambiguity at the caller.
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -1101,17 +1358,17 @@ and other
 //   AND neither is overridden in the class body:
 //   → COMPILE ERROR: ambiguous method. Must override in the class.
 //
-//   trait Flyable   { fn move() = io.println("flying")  }
-//   trait Swimmable { fn move() = io.println("swimming") }
+//   trait Flyable   { fn move() { io.println("flying")  } }
+//   trait Swimmable { fn move() { io.println("swimming") } }
 //
 //   class Duck : Flyable, Swimmable {
 //       // COMPILE ERROR without this override — both define move():
-//       fn move() = io.println("waddling")
+//       fn move() { io.println("waddling") }
 //   }
 //
 // RULE MRO3:  FULL MRO EXAMPLE:
 //
-//   trait Show { fn show() = io.println("trait Show default") }
+//   trait Show { fn show() { io.println("trait Show default") } }
 //   class A    { fn show() { io.println("A.show") } }
 //   class B : A { }         // B inherits show() from A
 //   class C : B { }         // C inherits show() from B (which came from A)
@@ -1157,7 +1414,7 @@ and other
 //   If the common ancestor method is NOT overridden in EITHER T1 or T2:
 //   → A's implementation is included EXACTLY ONCE. No conflict. No error.
 //
-//   trait Animal   { fn breathe() = io.println("breathing") }
+//   trait Animal   { fn breathe() { io.println("breathing") } }
 //   trait Swimmer  : Animal { }                // no override of breathe()
 //   trait Runner   : Animal { }                // no override of breathe()
 //   class Duck : Swimmer, Runner { }           // OK — breathe() uses Animal's default
@@ -1170,8 +1427,8 @@ and other
 //   → The overriding trait's implementation wins (it is MORE SPECIFIC).
 //     The unoverriding branch defers to the most-specific available.
 //
-//   trait Animal { fn speak() = io.println("...") }
-//   trait Cat    : Animal { fn speak() = io.println("meow") }  // overrides
+//   trait Animal { fn speak() { io.println("...") } }
+//   trait Cat    : Animal { fn speak() { io.println("meow") }  // overrides }
 //   trait Silent : Animal { }                                   // no override
 //
 //   class CatSilent : Cat, Silent { }
@@ -1186,13 +1443,13 @@ and other
 //   → COMPILE ERROR. The implementing class MUST provide its own override.
 //     Two equally-specific but different implementations = ambiguous = error.
 //
-//   trait Animal { fn speak() = io.println("...") }
-//   trait Cat  : Animal { fn speak() = io.println("meow") }
-//   trait Dog  : Animal { fn speak() = io.println("woof") }
+//   trait Animal { fn speak() { io.println("...") } }
+//   trait Cat  : Animal { fn speak() { io.println("meow") } }
+//   trait Dog  : Animal { fn speak() { io.println("woof") } }
 //   class CatDog : Cat, Dog { }
 //   // COMPILE ERROR: `speak` has conflicting implementations from Cat and Dog.
 //   // Both are equally specific (siblings, neither inherits the other).
-//   // Fix: class CatDog : Cat, Dog { fn speak() = io.println("meow-woof") }
+//   // Fix: class CatDog : Cat, Dog { fn speak() { io.println("meow-woof") } }
 //
 // RULE MRO10: INTERFACE DIAMOND — ALWAYS SAFE (interfaces have no default impl):
 //
@@ -1202,7 +1459,7 @@ and other
 //   interface A { fn foo() }
 //   interface B : A { fn foo() }  // still abstract (no body)
 //   interface C : A { fn foo() }  // still abstract (no body)
-//   class D : B, C { fn foo() = io.println("D") }  // ONE impl — OK
+//   class D : B, C { fn foo() { io.println("D") }  // ONE impl — OK }
 //
 // RULE MRO11: NO DATA DIAMOND IN VEX:
 //
@@ -1245,8 +1502,8 @@ and other
 //                             specific trait's default impl from outside it.
 //
 //   Workaround pattern when you need a trait's logic:
-//     trait FlyHelper { fn flyLogic() = io.println("flying") }
-//     trait Flyable : FlyHelper { fn move() = self.flyLogic() }
+//     trait FlyHelper { fn flyLogic() { io.println("flying") } }
+//     trait Flyable : FlyHelper { fn move() { self.flyLogic() } }
 //     class MixedMover : Flyable, Swimmable {
 //         fn move() {
 //             self.flyLogic()   // reach the trait logic via its helper
@@ -1258,8 +1515,8 @@ and other
 //
 //   Error format when diamond conflict detected:
 //     COMPILE ERROR: method `speak` is ambiguous in class `CatDog`.
-//       Defined in trait `Cat` (via Animal) with impl: fn speak() = "meow"
-//       Defined in trait `Dog` (via Animal) with impl: fn speak() = "woof"
+//       Defined in trait `Cat` (via Animal) with impl: fn speak() { "meow" }
+//       Defined in trait `Dog` (via Animal) with impl: fn speak() { "woof" }
 //       Both are equally specific — neither is a subtrait of the other.
 //     Fix: add `fn speak()` to class `CatDog` to resolve the conflict.
 //
@@ -1450,7 +1707,8 @@ and other
 //           range:            1..10  1..=10
 //           OR:               1 | 2 | 3
 //           tuple:            (a, b)  or  (_, b)
-//           struct:           { x, y }  or  { x: 0, y }
+//           struct:           { x, y }  or  { x: 0, y }  — only valid inside match arm
+//                             (not standalone — parser resolves by context)
 //           enum:             VariantName(a, b)
 //           type:             as TypeName binding  (matches if runtime type is TypeName)
 //           guard:            pattern if condition  (extra boolean condition)
@@ -1461,20 +1719,27 @@ and other
 //           for i, x in expr      — enumerate: i=index, x=value
 //           for k, v in map       — map iteration: k=key, v=value
 //           for i in a..b         — range iteration
-//           for i in a..b step n  — range with step
+//           for i in a..b step n  — range with custom step (n must be int > 0)
 //           for var i:=e1;c;e2   — C-style (e1=init, c=condition, e2=step)
 //           while cond
 //           do { } while cond
-//           loop                  — infinite (must stop with `stop`)
+//           loop                  — infinite (requires explicit stop/break or return)
+//
+// RULE C8a: `stop` and `break` are SYNONYMS. Both exit the innermost loop.
+//           `skip` and `continue` are SYNONYMS. Both skip to next iteration.
+//           Use whichever reads better. The compiler treats them identically.
 // RULE C9:  `skip` = continue (jump to next iteration).
 // RULE C10: `stop` = break (exit innermost loop, or labeled loop).
 // RULE C11: Labeled loops: label: for ... { skip label / stop label }
 // RULE C12: `defer expr` — evaluated at SCOPE EXIT (not function exit).
 //           Multiple defers in same scope run in REVERSE ORDER (LIFO).
 //           defer runs on: normal exit, early return, AND panic.
-// RULE C13: `use let x := resource { body }` — x's .close() called at end of block.
-//           x must implement the Closeable trait.
-//           Equivalent to: let x := resource; defer x.close(); { body }
+// RULE C13: `use x = resource { body }` — x's lifetime is exactly the block.
+//           At block end, the compiler calls x.close() automatically.
+//           x must implement the Closeable trait (must have fn close()).
+//           Multiple resources: use x = r1, y = r2 { body }
+//           x and y are closed in REVERSE declaration order (LIFO) at block end.
+//           Equivalent desugaring: let x = resource; defer x.close(); { body }
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // CHAPTER 18 — MEMORY & OWNERSHIP RULES
@@ -1519,7 +1784,8 @@ and other
 // RULE MEM14: ~T → ^T  (shared → owned)
 //             NOT DIRECTLY ALLOWED. Cannot demote shared to owned.
 //             Reason: other references to ~T may exist.
-//             Workaround: clone the VALUE — fn extractOwned(s: ~T) -> ^T = mem.new(*s)
+//             Workaround: clone the VALUE — fn extractOwned(s: ~T) -> ^T { return mem.new(*s) }
+//
 //
 // RULE MEM15: *T → ^T  (raw → owned)
 //             ALLOWED only inside unsafe { } blocks.
@@ -1730,7 +1996,8 @@ and other
 // RULE NR1:  NAME RESOLUTION RUNS IN TWO PASSES:
 //
 //   PASS 1 — DECLARATION COLLECTION (before type-checking):
-//     For every file in dependency order:
+//     For every explicitly selected source root and its cached module
+//     interfaces (import order is used only for deterministic diagnostics):
 //       a. Scan all top-level declarations (fn, struct, class, enum, trait,
 //          interface, impl, const, type, var, import).
 //       b. Insert each pub/internal name into the module's EXPORT TABLE.
@@ -1942,11 +2209,25 @@ and other
 //
 // RULE ERR6:  Error types SHOULD be enums with one variant per error category.
 //
-// RULE ERR7:  THE ? OPERATOR — exact behavior:
-//             On Result<T, E>:  if Err(e), execute `return Err(e.into())` in enclosing fn.
-//                               if Ok(v), evaluates to v (unwraps).
-//             On T?:            if null, execute `return null` in enclosing fn.
-//                               if non-null, evaluates to the value.
+// RULE ERR7:  THE ? OPERATOR — exact desugaring:
+//
+//   On Result<T, E> in a fn returning Result<T2, E2>:
+//     expr?  →  match expr {
+//                   Ok(v)  => v               (continues with unwrapped value)
+//                   Err(e) => return Err(e.into())  (early return)
+//               }
+//     The .into() conversion is only called if E != E2. Requires From<E> for E2.
+//     If the enclosing fn does NOT return Result: COMPILE ERROR.
+//
+//   On T? in a fn returning T2? (or Result with nullable):
+//     expr?  →  match expr {
+//                   null => return null        (early return null)
+//                   v    => v                  (continues with unwrapped value)
+//               }
+//     If the enclosing fn does NOT return a nullable type: COMPILE ERROR.
+//
+//   ? is NEVER valid at module top level (outside any function).
+//
 //
 // RULE ERR8:  ERROR CONVERSION with ?.into():
 //             If the error types don't match exactly, define a From<SourceErr>
@@ -2181,7 +2462,9 @@ and other
 // CHAPTER 22 — MODULE RULES
 // ═══════════════════════════════════════════════════════════════════════════════
 //
-// RULE MOD1:  Every .vex or .vxl file is a module. No `package` or `module` keyword.
+// RULE MOD1:  Every .vex source file is a module. Native libraries are link
+//             artifacts, not importable VEX modules. No `package` or `module`
+//             keyword is required.
 // RULE MOD2:  Module name = filename without extension. Must be a valid identifier.
 //             File: math_utils.vex  → module name: math_utils
 //             File: std/io.vex      → module path written in imports as: std::io
@@ -2202,15 +2485,22 @@ and other
 //                 b.vex → imports a.vex
 //               To fix: extract shared code into a third module that both import.
 //
-// RULE MOD6:  fn init() at module level: runs once when module is first loaded.
-//             fn deinit() at module level: runs at program exit.
+// RULE MOD6:  fn init() at module level runs only for a module that is an
+//             explicitly compiled root. An imported interface-only module has
+//             no emitted init/deinit code. `fn deinit()` runs for emitted
+//             modules at program exit.
 //
-// RULE MOD7:  TWO MODULE FILE FORMATS:
-//             .vex = source file (compiled fresh each build)
-//             .vxl = compiled library (pre-compiled, no source exposed)
-//             Import syntax is IDENTICAL for both. Caller never writes the extension.
+// RULE MOD7:  MODULE INTERFACES AND NATIVE ARTIFACTS:
+//             .vex files are source modules used for interface resolution.
+//             Precompiled native libraries are not VEX imports; they are
+//             declared under `[external-linking.<name>]` and consumed by vexl.
+//             Package manifests may describe source and native artifacts, but
+//             an imported source file still produces no object automatically.
 //
-//             .vxl FILE STRUCTURE (binary format):
+//             Any historical `.vxl` binary-format notes are non-normative;
+//             current native libraries are handled through external-linking.
+//             The active interface cache is an in-memory compiler structure.
+/*
 //               Section 1 — HEADER
 //                 magic bytes: "VXL "
 //                 version: uint32
@@ -2227,24 +2517,20 @@ and other
 //                 priv functions are anonymous — names stripped
 //               Section 4 — DEBUG SYMBOLS (optional, only with -g flag)
 //               NOT PRESENT: source code, priv function names, internal logic
+*/
 //
 // RULE MOD8:  IMPORT RESOLUTION ORDER (for: import X::Y):
 //             :: in import paths maps to / in the filesystem.
 //             Compiler searches in this order, stops at first match:
-//               1. <project_root>/X/Y.vex       local source (highest priority)
-//               2. <project_root>/X/Y.vxl       local compiled
-//               3. <project_root>/libs/official/X@version/Y.vex   installed official pkg
-//               4. <project_root>/libs/official/X@version/Y.vxl   installed official pkg
-//               5. <project_root>/libs/external/X@version/Y.vex   installed external pkg
-//               6. <project_root>/libs/external/X@version/Y.vxl   installed external pkg
-//               7. <vex_stdlib>/lib/X/Y.vxl     standard library (pre-compiled)
-//               8. <vex_stdlib>/lib/X/Y.vex     stdlib source fallback
+//               1. <project_root>/X/Y.vex       local source
+//               2. <project_root>/stdlib/X/Y.vex standard library source
+//               3. <project_root>/packages/X/Y.vex installed package source
 //               9. COMPILE ERROR: module X::Y not found
 //
-// RULE MOD9:  WHAT COMPILER DOES WITH EACH FORMAT:
-//             .vex found → lex, parse, type-check, borrow-check, compile, link
-//             .vxl found → read type metadata header, type-check caller against it,
-//                          link pre-compiled machine code directly
+// RULE MOD9:  WHAT COMPILER DOES WITH A SOURCE IMPORT:
+//             .vex found → lex, parse, type-check, and cache its interface.
+//             No imported object is emitted. Native artifacts are handled only
+//             by external-linking and the linker; they are not module imports.
 //
 // RULE MOD10: FOUR IMPORT FORMS — COMPLETE SPECIFICATION:
 //
@@ -2382,18 +2668,19 @@ and other
 //             Alias must be unique among all aliases in the current file.
 //             Forbidden as alias: mod, self, super, Self, any keyword.
 //
-// RULE MOD15: MODULE INITIALIZATION ORDER
+// RULE MOD15: MODULE INITIALIZATION ORDER FOR EMITTED ROOTS ONLY
 //
-//   STEP 1 — DEPENDENCY ORDER (always):
-//     Modules are sorted topologically (leaves of the dependency graph first).
-//     A module is initialized only AFTER all modules it imports are initialized.
+//   STEP 1 — ROOT ORDER:
+//     Only explicitly emitted roots participate in initialization. Imported
+//     interface-only modules have no initialization code in the output.
 //
 //   STEP 2 — IMPORT ORDER as tiebreaker:
 //     If two modules are at the same dependency depth, they are initialized
 //     in the order they appear in the importing file's import list.
 //
 //   STEP 3 — fn init() execution:
-//     After all module globals are initialized, each module's fn init() is called.
+//     After emitted root globals are initialized, each emitted root's fn init()
+//     is called in deterministic script order.
 //
 //   STEP 4 — fn main() execution.
 //
@@ -2843,7 +3130,7 @@ and other
 //           All fields zero-initialized: int→0, float→0.0, bool→false, str→"",
 //           []T→[], ?T→null, ^T→ ERROR (owned ptr cannot be null — must init).
 //
-// RULE SI3: Struct spread: TypeName { ...other, field: new_val }
+// RULE SI3: Struct spread: TypeName { ..other, field: new_val }
 //           Copies all fields from `other`, overrides specified fields.
 //           `other` must be the same struct type.
 //
@@ -2901,8 +3188,27 @@ and other
 //
 // ── C INTEROP RULES ──────────────────────────────────────────────────────────
 //
-// RULE FFI1:  extern "C" { } declares C function signatures for linking.
-// RULE FFI2:  extern "C" link("libname") { } links a specific C shared library.
+// RULE FFI1:  extern "ABI" { } — BLOCK FORM for importing foreign functions.
+//             VEX function name == linker symbol name (no rename in block form).
+//             ABI options:  "C"       System V AMD64 (Linux/macOS) or MSVC x64 (Windows)
+//                           "C++"     C++ name-mangled symbols (fragile — prefer CPP1)
+//                           "stdcall" 32-bit Windows stdcall (WinAPI legacy)
+//                           "fastcall" 32-bit register ABI (rare)
+//             All functions in the block use the same ABI.
+//             All VEX names in the block MUST be unique.
+//
+//             extern "C" {
+//                 fn strlen(s: *byte) -> uint        // VEX "strlen" → C "strlen"
+//                 fn malloc(size: uint) -> *any      // VEX "malloc" → C "malloc"
+//                 fn free(ptr: *any)                 // VEX "free"   → C "free"
+//             }
+//
+// RULE FFI2:  extern "ABI" link("libname") { } — same as FFI1 but also links
+//             the named shared library at link time.
+//             The library name is WITHOUT path or extension:
+//               extern "C" link("ssl") { fn SSL_new(ctx: *any) -> *any }
+//             Equivalent to passing -lssl to the linker.
+//             Multiple link() declarations for the same library are deduplicated.
 // RULE FFI3:  All C function calls must be inside unsafe { } blocks.
 // RULE FFI4:  C type mapping (complete):
 //               C type          Vex type      Notes
@@ -2929,13 +3235,41 @@ and other
 //               ffi.fromCString(ptr: *byte) -> str   C → Vex (copies data)
 //               ffi.fromCStringLen(ptr, len) -> str
 // RULE FFI6:  @export("c_name") makes a Vex fn callable from C.
-// RULE FFI7:  @extern("c_name") links a C fn under a different Vex name.
-** iportant : vex function name ultimately call extern c function, after compile the file directly dont replacethe name 
-of the function otherwise in .vex file if it happen then original function name will be vanished,
-like one main.vex i defined @extern("my_c_fun") fn vex_fn(s:str) now if it replace the original vex function namethen if main.vex is used 
-in other vex file then it call function vex_fn, then compiler generate vex_name function but i alredy replaced it,
-so it created problem, so dont replace name just from vex_fn -> my_c_fun call **
+// RULE FFI7:  @extern("c_symbol") fn vexName(params) -> ReturnType
+//
+//   The string is ALWAYS the C linker symbol name. No exceptions.
+//   "C", "stdcall", "fastcall" are treated as literal C symbol names — not keywords.
+//   There are no reserved strings. Any valid identifier string is a symbol name.
+//   The calling convention is ALWAYS C (the platform native ABI).
+//   To set a different ABI (stdcall, fastcall), use the extern "ABI" block form.
+//
+//   Examples:
+//     @extern("vex_println")  fn println(s: str)
+//       VEX name: println      Linker resolves: vex_println
+//
+//     @extern("strlen")       fn stringLen(s: *byte) -> uint
+//       VEX name: stringLen    Linker resolves: strlen
+//
+//     @extern("C")            fn someFunc(x: int32) -> int32
+//       VEX name: someFunc     Linker resolves: "C"  (a C symbol literally named C)
+//       Unusual — only valid if a C library actually exports a symbol named "C".
+//       No compile error. The linker will error if no such symbol exists.
+//
+//     @extern("stdcall")      fn doThing(x: int32) -> int32
+//       VEX name: doThing      Linker resolves: "stdcall"  (C symbol named stdcall)
+//       Unusual — only valid if a C library exports a symbol named "stdcall".
+//       To use stdcall calling convention, use: extern "stdcall" { fn doThing(...) }
+//
+//   KEY RULE: ABI is NEVER set by @extern. It is ALWAYS set by the extern "ABI" block.
+//   @extern only controls the linker symbol name. The ABI is always C.
+//
+//   SHARED RULES (always enforced):
+//     a. No body { }. The external library provides the implementation.
+//     b. Every call site must be inside unsafe { }.
+//     c. Types must be C-ABI-compatible (see RULE FFI4 for type mapping).
+
 // RULE FFI8:  C callbacks: the Vex function passed to C MUST be @export.
+//             @export forces C calling convention on the Vex side so C can call it.
 // RULE FFI9:  syscall(number, ...args) = direct OS system call (unsafe).
 //
 // ── C++ INTEROP RULES ────────────────────────────────────────────────────────
@@ -3350,10 +3684,46 @@ so it created problem, so dont replace name just from vex_fn -> my_c_fun call **
 // RULE SC2: Lexical scoping: inner scope can read outer scope variables.
 // RULE SC3: Shadowing: inner scope can redeclare same name (outer still exists).
 // RULE SC4: Lifetime of a value = the scope where it's declared.
-// RULE SC5: Borrow (&T) lifetime: borrow must not outlive the borrowed value.
-//           Compiler tracks this. Returning a borrow to a local variable = error.
+// RULE SC5: BORROW LIFETIME — &T references are lifetime-tracked at compile time.
+//           A borrow must NEVER outlive the value it borrows from.
+//           Returning a &T that points to a local variable = COMPILE ERROR.
+//
+// RULE SC5a: AUTOMATIC LIFETIME ELISION — VEX has NO explicit lifetime annotation
+//            syntax (no Rust-style 'a, 'b, 'static keywords in source code).
+//            The compiler infers borrow lifetimes automatically using these rules:
+//
+//   ELISION CASE 1 — single &T input, returning &T:
+//     The returned &T is automatically tied to the input &T lifetime.
+//     fn first(items: &[]Point) -> &Point { return &items[0] }  // OK — inferred
+//     fn head(s: &[]byte) -> &byte { return &s[0] }             // OK — inferred
+//
+//   ELISION CASE 2 — &self method returning &T:
+//     The returned &T is automatically tied to the &self lifetime.
+//     fn name(&self) -> &str { return &self.name }              // OK — tied to self
+//     fn get(&self, i: int) -> &Item { return &self.items[i] }  // OK
+//
+//   ELISION CASE 3 — multiple &T inputs, unambiguous source:
+//     If the compiler can prove which input the return borrows from,
+//     it infers correctly. All branches must return from the same input.
+//
+//   ELISION CASE 4 — multiple &T inputs, AMBIGUOUS source:
+//     Cannot determine which input the return borrows from.
+//     COMPILE ERROR: "Cannot infer which input the returned &T borrows from."
+//     Fix: return a copy (T), or return ~T (shared ARC), or
+//          restructure so only one input could be the source.
+//
+//   str IS A VALUE TYPE — str is an immutable fat pointer (ptr + len).
+//   Returning str NEVER requires a borrow. Return str by value:
+//     fn longest(x: str, y: str) -> str { return if x.len() >= y.len() { x } else { y } }
+//     fn greeting() -> str { return "hello" }  // string literal — always valid
+//
+//   THERE IS NO 'static KEYWORD IN VEX.
+//   String literals live for the entire program automatically.
+//   Returning a str that is a string literal is always valid.
+//
 // RULE SC6: defer runs at the END of the scope it's declared in (not function end).
-// RULE SC7: use let x := resource { } — resource's lifetime IS the block.
+// RULE SC7: use x = resource { body } — resource's lifetime IS the block.
+//           x.close() called automatically at the closing brace (LIFO for multiple).
 // RULE SC8: Closures extending lifetime: copy/move capture extends lifetime of
 //           captured values to match the closure's lifetime.
 
@@ -3523,7 +3893,7 @@ so it created problem, so dont replace name just from vex_fn -> my_c_fun call **
 //
 //   Type safety:
 //     — Every expression has a known, correct static type.
-//     — No implicit type coercion (except defined implicit promotions in RULE T7).
+//     — No implicit type coercion (RULE T7: only same-family widening: int8→int64, uint8→uint64).
 //     — Generic type parameter satisfaction (trait bounds checked at instantiation).
 //     — Exhaustiveness of match (all variants covered).
 //     ALL enforced at compile time.
@@ -3690,7 +4060,8 @@ so it created problem, so dont replace name just from vex_fn -> my_c_fun call **
 //        b. Installs stack-overflow guard signal handler (SIGSEGV on guard page).
 //        c. Initializes thread-local storage for the main thread.
 //        d. Initializes async runtime thread pool (if async is used).
-//        e. Calls fn init() for each module in topological dependency order.
+//        e. Calls fn init() for each emitted compilation root in script order;
+//           interface-only imports do not contribute runtime initialization.
 //   3. vex_rt_init() calls fn main().
 //   4. fn main() returns (or calls process.exit(code)).
 //   5. vex_rt_deinit():
@@ -3833,11 +4204,11 @@ so it created problem, so dont replace name just from vex_fn -> my_c_fun call **
 //
 // ── RUNNING AND BUILDING ─────────────────────────────────────────────────────
 //
-//   By default, `vex` run with no arguments compiles and IMMEDIATELY RUNS
-//   the entry file (main.vex or whatever is set in vex.toml as the entry).
+//   The build tool is invoked as `vexb --conf vexbuild.toml`. It builds the
+//   configured blocks but does not execute the produced program.
 //
-//   `vex build` compiles and produces an executable. No special flags needed
-//   when fn main() is present. The output is a native executable binary.
+//   `vexc main.vex -o app` compiles and produces an executable. Project builds
+//   use `vexb --conf vexbuild.toml` and explicit entry/scripts roots.
 //
 //   The LLVM backend is used. The compiler can produce:
 //     - Native executable binaries (default when fn main() is present)
@@ -3864,8 +4235,8 @@ so it created problem, so dont replace name just from vex_fn -> my_c_fun call **
 //
 // ── HOW IMPORTS ARE RESOLVED DURING BUILD ────────────────────────────────────
 //
-//  You NEVER manually list files — the imports ARE the build specification.
-//  The compiler follows imports recursively to build a complete dependency graph.
+//  Imports are used for interface/name resolution only. Build inputs are the
+//  explicit vexc command-line roots or vexb `entry`/`scripts` entries.
 //
 //  BUILD GRAPH EXAMPLE:
 //    main.vex  →  import std::io          ← stdlib
@@ -3875,35 +4246,38 @@ so it created problem, so dont replace name just from vex_fn -> my_c_fun call **
 //    shapes.vex → import std::math        ← already compiled, skip
 //    app/user.vex → import std::io        ← already compiled, skip
 //
-//  Compiler compiles each file ONCE, in dependency order.
+//  The compiler resolves each imported interface once per compilation session.
+//  It does not emit an object for an imported file unless that file is also an
+//  explicit compilation root.
 //
 // ── HOW YOUR OWN LIBRARY IS BUILT AND USED ───────────────────────────────────
 //
 //  BUILDING YOUR LIBRARY — THREE OUTPUTS, DIFFERENT AUDIENCES:
 //
-//    vex build --lib mylib.vex -o mylib.vxl
-//      → mylib.vxl          Vex compiled library (no source exposed)
+//    vexc -c mylib.vex -o mylib.o
+//    vexl --archive mylib.o -o libmylib.vxa
+//      → libmylib.vxa       VEX static archive (no source exposed)
 //
-//    vex build --shared mylib.vex -o libmylib.so
+//    vexc mylib.vex --shared-lib -o libmylib.so
 //      → libmylib.so        Shared library (for C/Python/etc.)
 //      → libmylib.vex.h     C header (auto-generated)
 //
-//    vex build --lib --shared mylib.vex
-//      → mylib.vxl  +  libmylib.so  +  libmylib.vex.h  (all three at once)
+//    vexb --conf vexbuild.toml
+//      → separate static/shared outputs are selected by their build blocks
 //
 //  USING YOUR LIBRARY FROM VEX — SOURCE (open source):
 //    Other Vex programs import your .vex source directly.
-//    import mylib::shapes       ← finds mylib/shapes.vex, compiles it
+//    import mylib::shapes       ← finds mylib/shapes.vex and checks its interface
 //
 //  USING YOUR LIBRARY FROM VEX — COMPILED (closed source):
-//    Build: vex build --lib mylib.vex -o mylib.vxl
-//    Distribute: mylib.vxl only — no source exposed
-//    import mylib               ← finds mylib.vxl, links pre-compiled code
-//    Same import syntax. Users get full type checking. Source stays private.
+//    Build: vexl --archive mylib.o -o libmylib.vxa
+//    Distribute: libmylib.vxa plus the module interface metadata
+//    Link it through vexl/vexb external-linking; VEX imports resolve source
+//    interfaces and do not silently link an imported implementation.
 //
 //  USING YOUR LIBRARY FROM C/PYTHON/OTHER LANGUAGES (.so):
 //    Compile to .so first:
-//      vex build --shared mylib.vex -o libmylib.so
+//      vexc mylib.vex --shared-lib -o libmylib.so
 //
 //    Python example:
 //      import ctypes
@@ -3916,9 +4290,9 @@ so it created problem, so dont replace name just from vex_fn -> my_c_fun call **
 //      int main() { int r = vex_add(3, 4); }
 //      // compile: gcc main.c -L. -lmylib -o myapp
 //
-// ── vex.toml — PROJECT CONFIGURATION FILE ────────────────────────────────────
+// ── vexbuild.toml — PROJECT CONFIGURATION FILE ───────────────────────────────
 //
-//  vex.toml lives at the project root. Created by `vex init` or `vpm install`.
+//  vexbuild.toml lives at the project root. Created by `vexb init` or `vpm create`.
 //
 //  [project]
 //  name    = "myapp"           ← project name
@@ -3926,24 +4300,26 @@ so it created problem, so dont replace name just from vex_fn -> my_c_fun call **
 //  entry   = "main.vex"        ← entry point file (must have fn main())
 //  authors = ["Your Name"]
 //
-//  [dependencies]
-//  json    = { source = "official", version = "v2.1.0" }
-//  vectors = { source = "https://github.com/user/mathlib", version = "v1.2.3" }
+//  [build]
+//  entry   = "src/main.vex"                 // executable root
+//  scripts = ["src/main.vex", "src/extra.vex"]
+//  // scripts are explicit compilation roots; vexb never scans a directory.
+//  // Imports reachable from these roots are resolved recursively. Unlisted
+//  // and unreachable .vex files are not compiled.
+//
+//  Packages are installed under ./packages by vpm. Native unresolved symbols
+//  are declared under [external-linking.<name>], not [dependencies].
 //
 //  [build]
 //  optimization = "O2"         ← default: O2 for release, O0 for debug
 //  target       = "linux-x64"  ← default: current platform
 //  output       = "myapp"      ← default: same as project name
 //
-//  [lib]                       ← only if building a library
-//  vxl    = true               ← produce mylib.vxl (Vex library, no source)
-//  shared = true               ← produce libmylib.so (for C/Python callers)
-//  exports = ["main.vex"]      ← which files have @export functions for .so
+//  Library output is selected with [build] type = "static" or "shared".
 //
-//  [c_interop]                 ← only if linking C libraries
-//  link      = ["ssl", "sqlite3"]
-//  link_path = ["/usr/local/lib"]
-//  include   = ["/usr/local/include"]
+//  [external-linking.ssl]
+//  type = "shared"
+//  artifact = "/usr/lib/libssl.so"
 //
 // ── OPTIMIZATION FLAGS ────────────────────────────────────────────────────────
 //
@@ -3975,39 +4351,46 @@ so it created problem, so dont replace name just from vex_fn -> my_c_fun call **
 // ── COMPLETE COMMAND REFERENCE ───────────────────────────────────────────────
 //
 //  INIT:
-//  vex init                         create new project with vex.toml
-//  vex init --lib                   create new library project
+//  vexb --conf vexbuild.toml        execute manifest build blocks
+//  vexc -c library.vex -o library.o compile an explicit source root
+//  vexc -c a.vex b.vex                 compile only the named roots
+//  vexc main.vex -o app                 compile and link a standalone executable
+//  vexc --shared-lib main.vex -o libx.so compile and link a shared library
+//  vexc --static-lib a.vex b.vex -o libx.a compile roots into a static archive
+//  vexc --link-only a.o b.o -o app      link existing objects through LLD
+//  vexl --archive a.o b.o -o libx.a     create an indexed static archive
+//  vexl a.o b.o --shared -o libx.so     link a shared library
+//  vexc --check main.vex                parse, resolve, and type-check only
+//  vexc -O2 -g --target=x86_64-unknown-linux-gnu main.vex -o app
+//  vexc -L./lib -lmath -Wl,-z,now main.vex -o app
+//
+//  OBSOLETE LEGACY SECTION: the following old `vex` commands are retained
+//  only as historical text and are not part of the VEX command interface.
+//  Use the CURRENT TOOLCHAIN COMMAND CONTRACT at the top of this file.
 //
 //  RUN (compile + immediately execute, no output file kept):
-//  vex                              compile + run entry from vex.toml (DEFAULT — no args needed)
-//  vex run                          same as above (explicit form)
-//  vex run main.vex                 run specific file
-//  vex run -- arg1 arg2             pass arguments to the program
+//  vexb --conf vexbuild.toml        build the configured entry
+//  vexc main.vex -o app             compile and link an executable
+//  vexb --conf vexbuild.toml        runtime execution is outside the builder
 //
 //  BUILD (compile to output file):
-//  vex build                        build using vex.toml settings → executable
-//  vex build main.vex               build specific file → executable
-//  vex build main.vex -o myapp      named output executable
-//  vex build --lib mylib.vex        build .vxl (no source exposed)
-//  vex build --lib mylib.vex -o mylib.vxl   named .vxl output
-//  vex build --shared mylib.vex     build .so (for C/Python/Ruby callers)
-//  vex build --lib --shared mylib.vex  build both .vxl and .so at once
+//  vexb --conf vexbuild.toml        build using explicit TOML blocks
+//  vexc main.vex -o myapp           compile and link an executable
+//  vexc -c mylib.vex -o mylib.o     compile a library source root
+//  vexl --archive mylib.o -o lib.vxa create a static library
+//  vexc mylib.vex --shared-lib -o libmylib.so compile shared output
+//  vexl mylib.o --shared -o libmylib.so link shared output
 //  vex build --target wasm main.vex build WebAssembly module
 //
 //  DEVELOPMENT:
-//  vex check main.vex               type-check only — no code generation
-//  vex fmt main.vex                 auto-format source file in place
-//  vex fmt .                        format all .vex files in project
+//  vexc --check main.vex            type-check only — no code generation
+//  vexb clean --conf vexbuild.toml  remove build artifacts
 //
 //  TESTING & BENCHMARKS:
-//  vex test                         run all @test functions in project
-//  vex test main.vex                run @test functions in specific file
-//  vex test --filter "testAdd"      run tests matching pattern
-//  vex bench                        run all @bench functions
+//  vexc --check test.vex             validate test source
 //
 //  DOCUMENTATION:
-//  vex doc                          generate HTML docs from /// comments
-//  vex doc --out ./docs             output to specific directory
+//  vex-doc is reserved for the documentation generator
 //
 //  DEFINES (set comptime variables):
 //  -D DEBUG=true               enable debug mode (#DEBUG = true)
@@ -4566,7 +4949,7 @@ so it created problem, so dont replace name just from vex_fn -> my_c_fun call **
 // ── std.process ─────────────────────────────────────────────────────────────
 //
 //  fn exit(code: int) -> never         terminate process immediately
-//  fn args() -> []str                  command-line arguments (args[0] = program name)
+//  fn args() -> []str                  command-line arguments (args[0] { return program name) }
 //  fn env(key: str) -> str?            read environment variable
 //  fn setEnv(key: str, val: str)       set environment variable
 //  fn exec(cmd: str, args: []str) -> Result<ExitStatus, str>   run child process
@@ -4757,8 +5140,8 @@ so it created problem, so dont replace name just from vex_fn -> my_c_fun call **
 // SET                var s: {}str = {"x","y"}    s | t   s & t   s - t
 // TUPLE              let t: (int,str) = (1,"hi") t.0  t.1
 //
-// FUNCTION           fn add(a: int, b: int) -> int = a + b
-// GENERIC FN         fn max<T: Ord>(a: T, b: T) -> T = if a>b {a} else {b}
+// FUNCTION           fn add(a: int, b: int) -> int { return a + b }
+// GENERIC FN         fn max<T: Ord>(a: T, b: T) -> T { return if a>b {a} else {b} }
 // MULTIPLE RETURN    fn f() -> (int, str) { (1, "hi") }
 // LAMBDA             |x: int| -> x * 2
 // NO-PARAM LAMBDA    || -> io.println("hi")
@@ -4791,10 +5174,10 @@ so it created problem, so dont replace name just from vex_fn -> my_c_fun call **
 // STATIC METHOD      User.maxAge()                        Point.origin()
 // INSTANCE METHOD    u.greet()   u.name   alice.promote(Role.Editor)
 // INTERFACE          interface Drawable { fn draw(); fn area() -> float64 }
-// TRAIT              trait Printable { fn toString() -> str; fn print() = io.print(toString()) }
-// IMPL BLOCK         impl str { fn shout() -> str = self.upper() + "!" }
+// TRAIT              trait Printable { fn toString() -> str; fn print() { return io.print(toString()) } }
+// IMPL BLOCK         impl str { fn shout() -> str { return self.upper() + "!" } }
 //
-// GENERIC STRUCT     struct Box<T> { value: T, init(value), fn get() -> T = self.value }
+// GENERIC STRUCT     struct Box<T> { value: T, init(value), fn get() -> T { return self.value } }
 // ENUM DATA          enum Shape { Circle(r: float64), Rect(w,h: float64) }
 // ENUM VARIANT       Shape.Circle(5.0)   Color.Red   Role.Admin   AppError.NotFound("x")
 // CONST ENUM         const enum Flags: uint32 { A=1, B=2, C=4 }
@@ -4816,14 +5199,14 @@ so it created problem, so dont replace name just from vex_fn -> my_c_fun call **
 //
 // COMPTIME CONST     comptime const N := factorial(10)
 // COMPTIME FN        comptime fn f(n: int) -> int { ... }
-// COND COMPILE       #if OS == "linux" { fn f() -> str = "linux" }
+// COND COMPILE       #if OS == "linux" { fn f() -> str { return "linux" } }
 //
 // C CALL             extern "C" { fn printf(fmt: *byte, ...any) -> int32 }
 // C LINK             extern "C" link("libssl") { fn SSL_new(ctx: *any) -> *any }
 // UNSAFE BLOCK       unsafe { *raw_ptr = 42 }
 // C STRING           ffi.withCString(s, |ptr| -> { unsafe { strlen(ptr) } })
-// EXPORT .so         @export("fn_name") pub fn f(a: int32) -> int32 = a
-// EXPORT WASM        @wasmExport("fn_name") pub fn f(a: int32) -> int32 = a
+// EXPORT .so         @export("fn_name") pub fn f(a: int32) -> int32 { return a }
+// EXPORT WASM        @wasmExport("fn_name") pub fn f(a: int32) -> int32 { return a }
 // DYNAMIC LOAD       let lib := ffi.dlopen("lib.so").unwrap()
 // INLINE ASM         asm x86_64 { "rdtsc"; out("rax") result }
 //
@@ -4925,7 +5308,7 @@ so it created problem, so dont replace name just from vex_fn -> my_c_fun call **
 //   By default, importing a symbol does NOT re-export it.
 //   To re-export: declare a `pub` type alias or wrapper in your module:
 //     pub type Vec3 = math.Vec3          // re-exports math's Vec3 under your module
-//     pub fn sqrt(x: float64) -> float64 = math.sqrt(x)   // wrapper fn
+//     pub fn sqrt(x: float64) -> float64 { return math.sqrt(x)   // wrapper fn }
 //   There is no `pub import` syntax. Re-export must be explicit.
 //
 // ── C.3  IMPORT ALIAS SCOPING RULES ──────────────────────────────────────────
@@ -5009,7 +5392,7 @@ fn nameResolutionDemo() {
     let sq := math.sqrt(16.0)        // module.fn
 
     // UFCS — free function callable as method if first param matches
-    // fn double(x: int) -> int = x * 2
+    // fn double(x: int) -> int { return x * 2 }
     // let n := 5.double()            // valid if double(int)->int exists in scope
 
     // Accessing module-level global from within a fn
@@ -5021,17 +5404,17 @@ fn nameResolutionDemo() {
 // ──────────────────────────────────────────────────────────────────────────────
 
 // pub: visible to any importer
-pub fn publicFunction() -> str = "anyone can call me"
+pub fn publicFunction() -> str { return "anyone can call me" }
 
 // priv: only callable inside THIS FILE
-priv fn privateFunction() -> str = "only this file sees me"
+priv fn privateFunction() -> str { return "only this file sees me" }
 
 // internal: callable by any file in the SAME project directory
-internal fn internalFunction() -> str = "same directory only"
+internal fn internalFunction() -> str { return "same directory only" }
 
 // Re-export pattern (there is no pub import — must wrap explicitly)
 pub type ReExportedPoint = Point          // re-exports Point under this module's namespace
-pub fn wrapSqrt(x: float64) -> float64 = math.sqrt(x)  // wrapper re-export
+pub fn wrapSqrt(x: float64) -> float64 { return math.sqrt(x) }  // wrapper re-export
 
 // Conditional platform import
 #if OS == "linux" {
@@ -5158,7 +5541,7 @@ enum ServiceError {
 
 // Implementing From<DbError> for ServiceError enables `?` propagation
 impl ServiceError {
-    static fn from(e: DbError) -> ServiceError = ServiceError.Database(e)
+    static fn from(e: DbError) -> ServiceError { return ServiceError.Database(e) }
 }
 
 fn queryUser(id: int) -> Result<User, DbError> {
@@ -5304,13 +5687,3 @@ fn runtimeBoundaryDemo() {
 
 
 
-
-ISSUE : 
-Ambiguities found:
-
-.. vs ... — struct update uses ...other (3 dots) while struct fill uses .. (2 dots) — inconsistent
-
-I10 — "boxing" when passing struct as interface — when/how allocation happens unclear
-CL7 — class "move" semantics unclear (reference type vs value type confusion)
-S3/CL12 — init short form described differently across struct and class chapters
-Chapter headers scattered with legacy ████ PASTE AFTER ████ markers mixed in

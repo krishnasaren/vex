@@ -171,7 +171,7 @@ public:
     const T* as() const { return static_cast<const T*>(this); }
 
     template<typename T>
-    bool isa() const;
+    bool isa() const { return dynamic_cast<const T*>(this) != nullptr; }
 
 private:
     ASTNodeKind    kind_;

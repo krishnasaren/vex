@@ -1,6 +1,12 @@
 
 // src/Driver/main.cpp
 // VEX Compiler — Main driver and compilation pipeline
+#include <sys/types.h>
+#if defined(_WIN32)
+using uid_t = unsigned int;
+using gid_t = unsigned int;
+using nlink_t = unsigned int;
+#endif
 
 #include "vex/Core/VexContext.h"
 #include "vex/Core/DiagnosticConsumer.h"
@@ -13,6 +19,7 @@
 #include "vex/Lexer/Lexer.h"
 #include "vex/Parser/Parser.h"
 #include "vex/Sema/Sema.h"
+#include "vex/Sema/DecoratorProcessor.h"
 
 #include "vex/IR/IRGen.h"
 #include "vex/IR/VexIR.h"
@@ -21,6 +28,8 @@
 #include "vex/Driver/Options.h"
 #include "vex/Linker/VexLinker.h"
 #include "vex/Linker/LinkerOptions.h"
+#include "llvm/Object/ArchiveWriter.h"
+#include "llvm/Support/Error.h"
 #include "vex/Module/ImportResolver.h"
 #include "vex/Core/FileManager.h"
 
@@ -30,13 +39,15 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-
+#include <utility>
 #include <string>
 #include <string_view>
 #include <vector>
 #include <unordered_set>
+#include <unordered_map>
 #include <filesystem>
 #include <utility>
+#include <iostream>
 
 namespace fs = std::filesystem;
 
@@ -67,6 +78,11 @@ struct CompilationJob {
     CompilerOptions compilerOptions;
 };
 
+struct CompilationSession {
+    ASTContext astContext;
+    std::unordered_map<std::string, ModuleDecl*> moduleCache;
+};
+
 // The command-line driver has its own output pipeline, so it must load the
 // import graph before semantic analysis just like Driver.cpp does.  Without
 // this, `import std::io` parses syntactically but io.println is never added to
@@ -90,6 +106,9 @@ static ModuleDecl* parseImportedModule(VexContext& context,
     Parser parser(std::move(tokens), astContext, context.srcMgr(), context.diags());
     auto* module = parser.parseModule(fs::path(path).stem().string());
     if (!module || context.diags().hasErrors()) return nullptr;
+    Sema importedSema(context, astContext);
+    DecoratorProcessor decorators(importedSema.context());
+    if (!decorators.run(module)) return nullptr;
     module->filePath = astContext.intern(fs::weakly_canonical(fs::path(path)).string());
     return module;
 }
@@ -106,7 +125,8 @@ static std::string importNameForCLI(const ImportDecl* importDecl) {
 static bool loadImportsForCLI(VexContext& context, ModuleDecl* module,
                               ASTContext& astContext, ImportResolver& resolver,
                               std::unordered_set<std::string>& active,
-                              std::unordered_set<std::string>& loaded) {
+                              std::unordered_set<std::string>& loaded,
+                              std::unordered_map<std::string, ModuleDecl*>& cache) {
     if (!module) return false;
     const std::string moduleFile(module->filePath);
     if (!active.insert(moduleFile).second) {
@@ -115,26 +135,30 @@ static bool loadImportsForCLI(VexContext& context, ModuleDecl* module,
         return false;
     }
 
-    std::vector<DeclNode*> importedDecls;
     for (auto* importDecl : module->imports) {
         const std::string name = importNameForCLI(importDecl);
         const std::string path = resolver.resolve(name, moduleFile,
                                                    importDecl->location());
         if (path.empty()) { active.erase(moduleFile); return false; }
         importDecl->resolvedPath = astContext.intern(path);
-        if (!loaded.insert(path).second) continue;
+        auto cached = cache.find(path);
+        if (cached != cache.end()) {
+            importDecl->resolvedModule = cached->second;
+            continue;
+        }
 
         auto* imported = parseImportedModule(context, path, astContext);
         if (!imported || !loadImportsForCLI(context, imported, astContext,
-                                             resolver, active, loaded)) {
+                                             resolver, active, loaded, cache)) {
             active.erase(moduleFile);
             return false;
         }
-        importedDecls.insert(importedDecls.end(), imported->decls.begin(),
-                             imported->decls.end());
+        cache.emplace(path, imported);
+        // Keep module boundaries intact.  Name resolution uses this cached
+        // module reference; imported declarations are not copied into the
+        // importing module and are not emitted into its object file.
+        importDecl->resolvedModule = imported;
     }
-    module->decls.insert(module->decls.begin(), importedDecls.begin(),
-                         importedDecls.end());
     active.erase(moduleFile);
     return !context.diags().hasErrors();
 }
@@ -155,12 +179,40 @@ static int linkObjects(
         return 1;
     }
 
+    if (options.outputKind == OutputKind::StaticLibrary) {
+        std::vector<llvm::NewArchiveMember> members;
+        for (const auto& object : objectFiles) {
+            auto member = llvm::NewArchiveMember::getFile(object, true);
+            if (!member) {
+                std::fprintf(stderr,
+                    "vexc: error: cannot read archive member '%s': %s\n",
+                    object.c_str(),
+                    llvm::toString(member.takeError()).c_str());
+                return 1;
+            }
+            members.push_back(std::move(*member));
+        }
+        auto error = llvm::writeArchive(
+            outputFile, members, /*WriteSymtab=*/true,
+            llvm::object::Archive::K_GNU,
+            /*Deterministic=*/true,
+            /*Thin=*/false);
+        if (error) {
+            std::fprintf(stderr,
+                "vexc: error: cannot create static archive '%s': %s\n",
+                outputFile.c_str(), llvm::toString(std::move(error)).c_str());
+            return 1;
+        }
+        return 0;
+    }
+
     NullDiagnosticConsumer consumer;
     DiagnosticEngine diagnostics(consumer);
     VexLinker linker(diagnostics);
     LinkerOptions linkerOptions;
     linkerOptions.outputPath = outputFile;
     linkerOptions.target = options.target.empty() ? "x86_64-unknown-linux-gnu" : options.target;
+    linkerOptions.sysroot = options.sysroot;
     linkerOptions.inputObjects = objectFiles;
     linkerOptions.libraryPaths = options.libraryPaths;
     linkerOptions.libraries = options.libraries;
@@ -173,6 +225,17 @@ static int linkObjects(
                              options.outputKind == OutputKind::Executable);
     linkerOptions.lto = options.enableLTO;
     linkerOptions.verbose = options.verbose;
+    linkerOptions.pie = options.pie;
+    linkerOptions.soname = options.soname;
+    linkerOptions.rpath = options.rpath;
+    linkerOptions.entryPoint = options.entryPoint;
+    linkerOptions.extraFlags = options.linkerFlags;
+    if (options.exportDynamic)
+        linkerOptions.extraFlags.emplace_back("--export-dynamic");
+    if (options.gcSections)
+        linkerOptions.extraFlags.emplace_back("--gc-sections");
+    if (options.noUndefined)
+        linkerOptions.extraFlags.emplace_back("--no-undefined");
 
     if (!linkerOptions.shared && options.useRuntime) {
 #ifdef VEX_DEFAULT_RUNTIME_ARCHIVE
@@ -182,15 +245,18 @@ static int linkObjects(
         linkerOptions.inputObjects.emplace_back(VEX_DEFAULT_COMPILER_RT_BUILTINS);
 #endif
 #ifdef VEX_DEFAULT_STARTUP_ARCHIVE
-        linkerOptions.startupObjects.emplace_back(VEX_DEFAULT_STARTUP_ARCHIVE);
+        if (!options.noStartFiles)
+            linkerOptions.startupObjects.emplace_back(VEX_DEFAULT_STARTUP_ARCHIVE);
 #endif
 
         // The runtime uses the normal C/POSIX APIs. With --static these names
         // resolve to static archives when the target sysroot provides them.
-        linkerOptions.libraries.emplace_back("c");
-        linkerOptions.libraries.emplace_back("m");
-        linkerOptions.libraries.emplace_back("pthread");
-        linkerOptions.libraries.emplace_back("dl");
+        if (!options.noDefaultLibs) {
+            linkerOptions.libraries.emplace_back("c");
+            linkerOptions.libraries.emplace_back("m");
+            linkerOptions.libraries.emplace_back("pthread");
+            linkerOptions.libraries.emplace_back("dl");
+        }
     }
     return linker.link(linkerOptions) ? 0 : 1;
 }
@@ -222,6 +288,7 @@ static int compileFile(
     const std::string& inputFile,
     const DriverOptions& options,
     VexContext& context,
+    CompilationSession& session,
     std::string& objectFile
 ) {
     // --------------------------------------------------------
@@ -234,70 +301,34 @@ static int compileFile(
             inputFile.c_str());
     }
 
-    auto buffer = MemoryBuffer::fromFile(inputFile);
-
-    if (!buffer) {
-        std::fprintf(stderr,
-            "vexc: error: cannot open '%s'\n",
-            inputFile.c_str());
-        return 1;
+    const std::string canonical = fs::weakly_canonical(fs::path(inputFile)).string();
+    ModuleDecl* module = nullptr;
+    auto cachedModule = session.moduleCache.find(canonical);
+    if (cachedModule != session.moduleCache.end()) {
+        module = cachedModule->second;
+    } else {
+        auto buffer = MemoryBuffer::fromFile(inputFile);
+        if (!buffer) {
+            std::fprintf(stderr, "vexc: error: cannot open '%s'\n", inputFile.c_str());
+            return 1;
+        }
+        FileID fileID = context.srcMgr().addBuffer(std::move(buffer), inputFile);
+        const MemoryBuffer* source = context.srcMgr().getBuffer(fileID);
+        if (!source) return 1;
+        Lexer lexer(*source, fileID, context.srcMgr(), context.diags());
+        auto tokens = lexer.lexAll();
+        if (context.diags().hasErrors()) return 1;
+        Parser parser(std::move(tokens), session.astContext,
+                      context.srcMgr(), context.diags());
+        module = parser.parseModule(fs::path(inputFile).stem().string());
+        if (!module || context.diags().hasErrors()) return 1;
+        module->filePath = session.astContext.intern(canonical);
+        session.moduleCache.emplace(canonical, module);
     }
-
-    FileID fileID = context.srcMgr().addBuffer(
-        std::move(buffer),
-        inputFile
-    );
-
-    const MemoryBuffer* source =
-        context.srcMgr().getBuffer(fileID);
-
-    if (!source)
-        return 1;
-
-
-    // --------------------------------------------------------
-    // Phase 2: Lexical analysis
-    // --------------------------------------------------------
-
-    Lexer lexer(
-        *source,
-        fileID,
-        context.srcMgr(),
-        context.diags()
-    );
-
-    auto tokens = lexer.lexAll();
-
-    if (context.diags().hasErrors())
-        return 1;
-
-
-    // --------------------------------------------------------
-    // Phase 3: Parsing
-    // --------------------------------------------------------
-
-    ASTContext astContext;
-
-    std::string moduleName =
-        fs::path(inputFile).stem().string();
-
-    Parser parser(
-        std::move(tokens),
-        astContext,
-        context.srcMgr(),
-        context.diags()
-    );
-
-    ModuleDecl* module =
-        parser.parseModule(moduleName);
-
-    if (!module || context.diags().hasErrors())
-        return 1;
 
     // Resolve and parse imports before Sema.  The previous CLI pipeline
     // skipped this step, so `import std::io` was accepted by the parser but
     // the imported println declaration never reached name/type checking.
-    module->filePath = astContext.intern(fs::weakly_canonical(fs::path(inputFile)).string());
     {
         FileManager fileManager;
         ImportResolver resolver(context.diags(), fileManager);
@@ -313,8 +344,9 @@ static int compileFile(
         std::unordered_set<std::string> active;
         std::unordered_set<std::string> loaded;
         loaded.insert(std::string(module->filePath));
-        if (!loadImportsForCLI(context, module, astContext, resolver,
-                               active, loaded))
+        session.moduleCache.emplace(std::string(module->filePath), module);
+        if (!loadImportsForCLI(context, module, session.astContext, resolver,
+                               active, loaded, session.moduleCache))
             return 1;
     }
 
@@ -342,7 +374,7 @@ static int compileFile(
     if (options.verbose)
         std::fprintf(stderr, "vexc: semantic analysis\n");
 
-    Sema sema(context, astContext);
+    Sema sema(context, session.astContext);
 
     sema.run(module);
 
@@ -367,6 +399,7 @@ static int compileFile(
     IRGen irgen(context.diags());
 
     auto irModule = irgen.generate(module);
+    const std::string moduleName(module->name);
 
     if (!irModule) {
         std::fprintf(stderr,
@@ -380,7 +413,7 @@ static int compileFile(
             "\n; ===== VEX IR: %s =====\n",
             moduleName.c_str());
 
-        irModule->dump(llvm::errs());
+        irModule->dump(std::cerr);
     }
 
     if (options.stopAfter == PipelineStage::IRGen)
@@ -392,8 +425,8 @@ static int compileFile(
     // --------------------------------------------------------
 
     if (options.outputKind == OutputKind::VexIR) {
-        irModule->dump(llvm::outs());
-        llvm::outs().flush();
+        irModule->dump(std::cout);
+        std::cout.flush();
         return 0;
     }
 
@@ -541,6 +574,15 @@ int main(int argc, char** argv) {
     // Validate inputs
     // --------------------------------------------------------
 
+    if (options.linkOnly) {
+        if (options.inputFiles.empty() || options.outputFile.empty()) {
+            std::fprintf(stderr,
+                "vexc: error: --link-only requires object inputs and -o output\n");
+            return 1;
+        }
+        return linkObjects(options.inputFiles, options, options.outputFile);
+    }
+
     if (options.inputFiles.empty()) {
         if (fs::exists("main.vex")) {
             options.inputFiles.emplace_back("main.vex");
@@ -600,6 +642,7 @@ int main(int argc, char** argv) {
     // Compile all input files
     // --------------------------------------------------------
 
+    CompilationSession session;
     std::vector<std::string> objectFiles;
 
     int result = 0;
@@ -611,6 +654,7 @@ int main(int argc, char** argv) {
             input,
             options,
             context,
+            session,
             objectFile
         );
 
@@ -653,6 +697,8 @@ int main(int argc, char** argv) {
 
             if (options.outputKind == OutputKind::SharedLibrary)
                 output = "lib" + output + ".so";
+            else if (options.outputKind == OutputKind::StaticLibrary)
+                output = "lib" + output + ".a";
         }
 
         if (options.verbose) {

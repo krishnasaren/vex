@@ -6,7 +6,7 @@ add_executable(VexCoreTests
     Core/DiagnosticTest.cpp
     Core/SourceLocationTest.cpp
 )
-target_link_libraries(VexCoreTests PRIVATE vexlib GTest::gtest GTest::gtest_main)
+target_link_libraries(VexCoreTests PRIVATE vexcompiler vexcore GTest::gtest GTest::gtest_main)
 target_include_directories(VexCoreTests PRIVATE
     ${CMAKE_SOURCE_DIR}/include
     ${LLVM_INCLUDE_DIRS}
@@ -20,7 +20,7 @@ add_executable(VexLexerTests
     Lexer/TokenTest.cpp
     Lexer/UnicodeTest.cpp
 )
-target_link_libraries(VexLexerTests PRIVATE vexlib GTest::gtest GTest::gtest_main)
+target_link_libraries(VexLexerTests PRIVATE vexcompiler vexcore GTest::gtest GTest::gtest_main)
 target_include_directories(VexLexerTests PRIVATE
     ${CMAKE_SOURCE_DIR}/include
     ${LLVM_INCLUDE_DIRS}
@@ -37,7 +37,7 @@ add_executable(VexParserTests
     Parser/ImportParseTest.cpp
     Parser/RecoveryTest.cpp
 )
-target_link_libraries(VexParserTests PRIVATE vexlib GTest::gtest GTest::gtest_main)
+target_link_libraries(VexParserTests PRIVATE vexcompiler vexcore GTest::gtest GTest::gtest_main)
 target_include_directories(VexParserTests PRIVATE
     ${CMAKE_SOURCE_DIR}/include
     ${LLVM_INCLUDE_DIRS}
@@ -61,9 +61,8 @@ add_executable(VexSemaTests
     Sema/ComptimeTest.cpp
     Sema/LifetimeTest.cpp
     Sema/ModKeywordTest.cpp
-    Sema/OrphanChecker.cpp
 )
-target_link_libraries(VexSemaTests PRIVATE vexlib GTest::gtest GTest::gtest_main)
+target_link_libraries(VexSemaTests PRIVATE vexcompiler vexcore GTest::gtest GTest::gtest_main)
 target_include_directories(VexSemaTests PRIVATE
     ${CMAKE_SOURCE_DIR}/include
     ${LLVM_INCLUDE_DIRS}

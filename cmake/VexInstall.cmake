@@ -2,7 +2,7 @@
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
 
-set(VEX_INSTALL_PREFIX "VEX-${PROJECT_VERSION}-linux-x86_64")
+set(VEX_INSTALL_PREFIX "")
 
 # ── Binaries ──────────────────────────────────────────────────────────────────
 set(_vex_runtime_targets)
@@ -13,26 +13,32 @@ foreach(_target vexc vexl vexb vpm)
 endforeach()
 if(_vex_runtime_targets)
   install(TARGETS ${_vex_runtime_targets}
-    RUNTIME DESTINATION "${VEX_INSTALL_PREFIX}/bin")
+    RUNTIME DESTINATION "bin")
 endif()
 
 set(_vex_library_targets)
-foreach(_target vexcore vexcompiler vexlinker vexbuild)
+foreach(_target vexcore vexcompiler vexlinker vexbuild vpm_lib)
   if(TARGET ${_target})
     list(APPEND _vex_library_targets ${_target})
   endif()
 endforeach()
 if(_vex_library_targets)
   install(TARGETS ${_vex_library_targets}
-    LIBRARY DESTINATION "${VEX_INSTALL_PREFIX}/lib"
-    ARCHIVE DESTINATION "${VEX_INSTALL_PREFIX}/lib")
+    LIBRARY DESTINATION "lib"
+    ARCHIVE DESTINATION "lib"
+    RUNTIME DESTINATION "bin")
 endif()
 
 if(VEX_BUILD_RUNTIME)
-  install(TARGETS vex_rt
-    LIBRARY DESTINATION "${VEX_INSTALL_PREFIX}/lib"
-    ARCHIVE DESTINATION "${VEX_INSTALL_PREFIX}/lib"
-  )
+  set(_vex_runtime_targets vex_rt)
+  if(TARGET vex_crt_start)
+    list(APPEND _vex_runtime_targets vex_crt_start)
+  endif()
+  install(TARGETS ${_vex_runtime_targets}
+    LIBRARY DESTINATION "runtime"
+    ARCHIVE DESTINATION "runtime")
+  install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/runtime/include/"
+    DESTINATION "include/vex/rt")
 endif()
 
 # ── LLVM shared library bundling ──────────────────────────────────────────────
@@ -42,50 +48,57 @@ find_library(_llvm_so
   PATHS "${LLVM_LIBRARY_DIR}" NO_DEFAULT_PATH)
 if(_llvm_so)
   install(FILES "${_llvm_so}"
-    DESTINATION "${VEX_INSTALL_PREFIX}/lib"
+    DESTINATION "lib"
     RENAME "libLLVM-${LLVM_VERSION_MAJOR}.so.${LLVM_VERSION}"
   )
-  install(CODE "
-    execute_process(COMMAND ${CMAKE_COMMAND} -E create_symlink
-      libLLVM-${LLVM_VERSION_MAJOR}.so.${LLVM_VERSION}
-      ${CMAKE_INSTALL_PREFIX}/${VEX_INSTALL_PREFIX}/lib/libLLVM-${LLVM_VERSION_MAJOR}.so)
-  ")
+  install(CODE "file(CREATE_LINK libLLVM-${LLVM_VERSION_MAJOR}.so.${LLVM_VERSION} \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/lib/libLLVM-${LLVM_VERSION_MAJOR}.so\" SYMBOLIC)")
 endif()
 
 # ── Polly shared library bundling ─────────────────────────────────────────────
 if(VEX_HAS_POLLY AND _polly_lib)
   install(FILES "${_polly_lib}"
-    DESTINATION "${VEX_INSTALL_PREFIX}/lib"
+    DESTINATION "lib"
   )
+endif()
+
+if(VEX_LLVM_ROOT)
+  file(GLOB _vex_llvm_shared_libraries
+    "${VEX_LLVM_ROOT}/lib/libLLVM*.so*"
+    "${VEX_LLVM_ROOT}/lib/libPolly*.so*"
+    "${VEX_LLVM_ROOT}/lib/liblld*.so*"
+    "${VEX_LLVM_ROOT}/lib/libLLD*.so*")
+  if(_vex_llvm_shared_libraries)
+    install(FILES ${_vex_llvm_shared_libraries} DESTINATION "lib")
+  endif()
 endif()
 
 # ── Compiler-RT builtins ──────────────────────────────────────────────────────
 if(VEX_COMPILER_RT_BUILTINS)
   install(FILES "${VEX_COMPILER_RT_BUILTINS}"
-    DESTINATION "${VEX_INSTALL_PREFIX}/runtime/builtins"
+    DESTINATION "runtime/builtins"
   )
 endif()
 
 # ── Standard library (VEX source files) ──────────────────────────────────────
 install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/stdlib/"
-  DESTINATION "${VEX_INSTALL_PREFIX}/std"
+  DESTINATION "std"
   FILES_MATCHING PATTERN "*.vex"
 )
 
 # ── Headers ───────────────────────────────────────────────────────────────────
 install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/include/vex"
-  DESTINATION "${VEX_INSTALL_PREFIX}/include"
+  DESTINATION "include"
 )
 
 # ── Docs ──────────────────────────────────────────────────────────────────────
 install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/docs/"
-  DESTINATION "${VEX_INSTALL_PREFIX}/docs"
+  DESTINATION "docs"
   OPTIONAL
 )
 
 # ── Examples ──────────────────────────────────────────────────────────────────
 install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/examples/"
-  DESTINATION "${VEX_INSTALL_PREFIX}/examples"
+  DESTINATION "examples"
   OPTIONAL
 )
 
@@ -94,30 +107,29 @@ install(FILES
   "${CMAKE_CURRENT_SOURCE_DIR}/README.md"
   "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE"
   "${CMAKE_CURRENT_SOURCE_DIR}/CHANGELOG.md"
-  DESTINATION "${VEX_INSTALL_PREFIX}"
+  DESTINATION "."
 )
 
-# VERSION file
-install(CODE "
-  file(WRITE \"${CMAKE_INSTALL_PREFIX}/${VEX_INSTALL_PREFIX}/VERSION\"
-       \"VEX ${PROJECT_VERSION}\nLLVM ${LLVM_VERSION}\nBuild: Release\n\")
-")
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE"
+  DESTINATION "licenses" RENAME "VEX-LICENSE.txt")
+install(FILES "${VEX_LLVM_ROOT}/share/llvm/LICENSE.TXT"
+  DESTINATION "licenses" RENAME "LLVM-LICENSE.txt" OPTIONAL)
+if(VEX_LLVM_SOURCE_DIR AND EXISTS "${VEX_LLVM_SOURCE_DIR}/LICENSE.TXT")
+  install(FILES "${VEX_LLVM_SOURCE_DIR}/LICENSE.TXT"
+    DESTINATION "licenses" RENAME "LLVM-LICENSE.txt")
+endif()
+install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/stdlib/"
+  DESTINATION "share/vex/stdlib"
+  FILES_MATCHING PATTERN "*.vex")
 
-# BUILD-INFO file
-install(CODE "
-  file(WRITE \"${CMAKE_INSTALL_PREFIX}/${VEX_INSTALL_PREFIX}/BUILD-INFO\"
-       \"VEX Compiler Build Information\n\"
-       \"Version:     ${PROJECT_VERSION}\n\"
-       \"LLVM:        ${LLVM_VERSION}\n\"
-       \"Build type:  Release\n\"
-       \"Host:        x86_64-linux-gnu\n\"
-       \"Date:        \$ENV{SOURCE_DATE_EPOCH}\n\")
-")
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/VERSION"
+  "VEX ${PROJECT_VERSION}\nLLVM ${LLVM_VERSION}\n")
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/VERSION" DESTINATION ".")
 
 # ── CPack for tarball creation ────────────────────────────────────────────────
 set(CPACK_PACKAGE_NAME        "VEX")
 set(CPACK_PACKAGE_VERSION     "${PROJECT_VERSION}")
 set(CPACK_PACKAGE_DESCRIPTION "VEX Programming Language Compiler")
 set(CPACK_GENERATOR           "TGZ")
-set(CPACK_PACKAGE_FILE_NAME   "${VEX_INSTALL_PREFIX}")
+set(CPACK_PACKAGE_FILE_NAME   "VEX-${PROJECT_VERSION}-linux-x86_64")
 include(CPack)

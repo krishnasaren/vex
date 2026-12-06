@@ -23,6 +23,7 @@ struct DriverOptions {
     std::vector<std::string> includePaths;
     std::vector<std::string> libraryPaths;
     std::vector<std::string> libraries;
+    std::string              sysroot;
 
     // Compilation controls
     BuildMode                buildMode   = BuildMode::Debug;
@@ -59,6 +60,19 @@ struct DriverOptions {
     bool warningsAsErrors = false;
     bool staticLink = false;
     bool useRuntime = true;
+    bool linkOnly = false;
+    bool noStartFiles = false;
+    bool noDefaultLibs = false;
+    bool dryRun = false;          // -###: print the planned in-process pipeline
+    bool pie = false;
+    bool strip = false;
+    bool exportDynamic = false;   // -rdynamic
+    bool gcSections = false;
+    bool noUndefined = false;
+    bool noExecStack = false;
+    std::string soname;
+    std::string rpath;
+    std::string entryPoint;
 
     // Optimization level 0-3 (derived from buildMode but overridable)
     int optLevel          = 0;
@@ -72,5 +86,8 @@ struct DriverOptions {
     void printHelp();
     void printVersion();
 };
+
+DriverOptions parseOptions(int argc, const char* const* argv,
+                           bool& shouldExit, int& exitCode);
 
 } // namespace vex

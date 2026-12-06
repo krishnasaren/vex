@@ -12,7 +12,24 @@ void printUsage() {
               << "  vpm pack <package-dir> <output-dir>\n"
               << "  vpm install <package-dir> <project-packages-dir>\n"
               << "  vpm publish <package-dir> <registry-dir>\n"
-              << "  vpm download <package-name> <registry-dir> [project-root]\n";
+              << "  vpm download <package-name> <registry-dir> [project-root]\n"
+              << "  vpm validate <package-dir>\n"
+              << "  vpm list [project-root]\n"
+              << "  vpm remove <package-name> [project-root]\n"
+              << "  vpm clean [project-root]\n";
+}
+
+int validatePackage(const std::filesystem::path& packageDir) {
+    std::error_code ec;
+    const auto manifest = packageDir / "vexbuild.toml";
+    if (!std::filesystem::is_directory(packageDir, ec) ||
+        !std::filesystem::is_regular_file(manifest, ec)) {
+        std::cerr << "vpm: invalid package: missing vexbuild.toml in "
+                  << packageDir << '\n';
+        return 1;
+    }
+    std::cout << "valid package " << packageDir << '\n';
+    return 0;
 }
 
 bool copyPackage(const std::filesystem::path& source,
@@ -43,7 +60,7 @@ int createPackage(const std::filesystem::path& packageDir) {
                "type = \"source\"\n\n"
                "[build]\n"
                "type = \"static\"\n"
-               "source_dir = \".\"\n"
+               "scripts = [\"src/lib.vex\"]\n"
                "output = \"lib/libmy_package.vxa\"\n";
     }
     std::cout << "created package at " << packageDir << '\n';
@@ -62,6 +79,47 @@ int main(int argc, char** argv) {
     const std::string_view command = argv[1];
     if (command == "create" && argc == 3)
         return createPackage(argv[2]);
+
+    if (command == "validate" && argc == 3)
+        return validatePackage(argv[2]);
+
+    if (command == "list" && (argc == 2 || argc == 3)) {
+        const std::filesystem::path root = argc == 3
+            ? std::filesystem::path(argv[2]) : std::filesystem::current_path();
+        const auto packages = root / "packages";
+        std::error_code ec;
+        if (!std::filesystem::is_directory(packages, ec)) return 0;
+        for (const auto& entry : std::filesystem::directory_iterator(packages, ec))
+            if (entry.is_directory()) std::cout << entry.path().filename().string() << '\n';
+        return ec ? 1 : 0;
+    }
+
+    if (command == "remove" && (argc == 3 || argc == 4)) {
+        const std::filesystem::path root = argc == 4
+            ? std::filesystem::path(argv[3]) : std::filesystem::current_path();
+        const auto target = root / "packages" / argv[2];
+        std::error_code ec;
+        if (!std::filesystem::exists(target, ec)) {
+            std::cerr << "vpm: package is not installed: " << argv[2] << '\n';
+            return 1;
+        }
+        std::filesystem::remove_all(target, ec);
+        if (ec) { std::cerr << "vpm: cannot remove " << target << '\n'; return 1; }
+        std::cout << "removed " << target << '\n';
+        return 0;
+    }
+
+    if (command == "clean" && (argc == 2 || argc == 3)) {
+        const std::filesystem::path root = argc == 3
+            ? std::filesystem::path(argv[2]) : std::filesystem::current_path();
+        const auto packages = root / "packages";
+        std::error_code ec;
+        if (std::filesystem::exists(packages, ec))
+            std::filesystem::remove_all(packages, ec);
+        if (ec) { std::cerr << "vpm: cannot clean " << packages << '\n'; return 1; }
+        std::cout << "cleaned " << packages << '\n';
+        return 0;
+    }
 
     if ((command == "pack" || command == "install" || command == "publish") &&
         argc == 4) {

@@ -6,6 +6,7 @@
 #include "vex/Lexer/Lexer.h"
 #include "vex/Parser/Parser.h"
 #include "vex/Sema/Sema.h"
+#include "vex/Sema/DecoratorProcessor.h"
 #include "vex/AST/ASTDumper.h"
 #include "vex/IR/IRGen.h"
 #include "vex/CodeGen/CodeGen.h"
@@ -16,11 +17,27 @@
 #include <iostream>
 #include <cstdio>
 #include <unordered_set>
+#include <unordered_map>
+#include <algorithm>
 #include <utility>
+#include <sys/types.h>
+#if defined(_WIN32)
+using uid_t = unsigned int;
+using gid_t = unsigned int;
+using nlink_t = unsigned int;
+#endif
 
 namespace vex {
 
 Driver::Driver(VexContext& ctx) : ctx_(ctx) {}
+
+std::vector<std::string> Driver::resolvedModulePaths() const {
+    std::vector<std::string> paths;
+    paths.reserve(moduleCache_.size());
+    for (const auto& entry : moduleCache_) paths.push_back(entry.first);
+    std::sort(paths.begin(), paths.end());
+    return paths;
+}
 
 bool Driver::compile(const std::vector<std::string>& inputFiles) {
     bool ok = true;
@@ -45,6 +62,9 @@ static ModuleDecl* parseFile(VexContext& vctx, const std::string& path,
     Parser parser(std::move(tokens), astCtx, vctx.srcMgr(), vctx.diags());
     ModuleDecl* mod = parser.parseModule(moduleName);
     if (vctx.diags().hasErrors() || !mod) return nullptr;
+    Sema importedSema(vctx, astCtx);
+    DecoratorProcessor decorators(importedSema.context());
+    if (!decorators.run(mod)) return nullptr;
     mod->filePath = astCtx.intern(
         std::filesystem::weakly_canonical(std::filesystem::path(path)).string());
     return mod;
@@ -81,7 +101,8 @@ static void configureImportSearchPaths(VexContext& vctx,
 static bool loadImports(VexContext& vctx, ModuleDecl* module,
                         ASTContext& astCtx, ImportResolver& resolver,
                         std::unordered_set<std::string>& active,
-                        std::unordered_set<std::string>& loaded) {
+                        std::unordered_set<std::string>& loaded,
+                        std::unordered_map<std::string, ModuleDecl*>& cache) {
     if (!module) return false;
     const std::string moduleFile(module->filePath);
     if (!active.insert(moduleFile).second) {
@@ -91,7 +112,6 @@ static bool loadImports(VexContext& vctx, ModuleDecl* module,
         return false;
     }
 
-    std::vector<DeclNode*> importedDecls;
     for (ImportDecl* importDecl : module->imports) {
         const std::string name = importName(importDecl);
         const std::string path = resolver.resolve(name, moduleFile,
@@ -109,34 +129,39 @@ static bool loadImports(VexContext& vctx, ModuleDecl* module,
             active.erase(moduleFile);
             return false;
         }
-        if (!loaded.insert(path).second)
+        auto cached = cache.find(path);
+        if (cached != cache.end()) {
+            importDecl->resolvedModule = cached->second;
             continue;
+        }
 
         std::string importedName;
         ModuleDecl* imported = parseFile(vctx, path, astCtx, importedName);
         if (!imported || !loadImports(vctx, imported, astCtx, resolver,
-                                      active, loaded)) {
+                                      active, loaded, cache)) {
             active.erase(moduleFile);
             return false;
         }
+        cache.emplace(path, imported);
 
-        importedDecls.insert(importedDecls.end(), imported->decls.begin(),
-                             imported->decls.end());
+        // Imports are semantic module references, never textual inclusion.
+        // The importer sees the imported module through resolvedModule; the
+        // The imported module remains interface-only; only an explicitly
+        // requested root enters semantic/code-generation output stages.
+        importDecl->resolvedModule = imported;
     }
-
-    // Imported declarations are made visible to the same semantic and IR
-    // pipeline as the importing file.  This is what makes VEXB compile the
-    // complete import graph without requiring every imported .vex file in the
-    // TOML source list.
-    module->decls.insert(module->decls.begin(), importedDecls.begin(),
-                         importedDecls.end());
     active.erase(moduleFile);
     return !vctx.diags().hasErrors();
 }
 
 static ModuleDecl* parseCompilationUnit(VexContext& vctx,
                                         const std::string& path,
-                                        ASTContext& astCtx) {
+                                        ASTContext& astCtx,
+                                        std::unordered_map<std::string, ModuleDecl*>& cache) {
+    const std::string canonical = std::filesystem::weakly_canonical(
+        std::filesystem::path(path)).string();
+    auto existing = cache.find(canonical);
+    if (existing != cache.end()) return existing->second;
     std::string moduleName;
     ModuleDecl* root = parseFile(vctx, path, astCtx, moduleName);
     if (!root) return nullptr;
@@ -150,7 +175,8 @@ static ModuleDecl* parseCompilationUnit(VexContext& vctx,
     std::unordered_set<std::string> active;
     std::unordered_set<std::string> loaded;
     loaded.insert(std::string(root->filePath));
-    if (!loadImports(vctx, root, astCtx, resolver, active, loaded))
+    cache.emplace(std::string(root->filePath), root);
+    if (!loadImports(vctx, root, astCtx, resolver, active, loaded, cache))
         return nullptr;
     return root;
 }
@@ -171,13 +197,12 @@ static DriverOptions toDriverOptions(const CompilerOptions& co) {
 }
 
 bool Driver::compileFile(const std::string& path) {
-    ASTContext astCtx;
-    ModuleDecl* mod = parseCompilationUnit(ctx_, path, astCtx);
+    ModuleDecl* mod = parseCompilationUnit(ctx_, path, astContext_, moduleCache_);
     if (!mod) return false;
     const std::string moduleName(mod->name);
 
     // Semantic analysis
-    Sema sema(ctx_, astCtx);
+    Sema sema(ctx_, astContext_);
     if (!sema.run(mod) && ctx_.diags().hasErrors()) return false;
 
     // IRGen
@@ -213,10 +238,9 @@ bool Driver::compileFile(const std::string& path) {
 }
 
 bool Driver::checkFile(const std::string& path) {
-    ASTContext astCtx;
-    ModuleDecl* mod = parseCompilationUnit(ctx_, path, astCtx);
+    ModuleDecl* mod = parseCompilationUnit(ctx_, path, astContext_, moduleCache_);
     if (!mod) return false;
-    Sema sema(ctx_, astCtx);
+    Sema sema(ctx_, astContext_);
     sema.run(mod);
     bool ok = !ctx_.diags().hasErrors();
     fprintf(stdout, "vexc: %s — %s\n", path.c_str(), ok ? "OK" : "FAILED");
@@ -224,8 +248,7 @@ bool Driver::checkFile(const std::string& path) {
 }
 
 bool Driver::dumpAST(const std::string& path) {
-    ASTContext astCtx;
-    ModuleDecl* mod = parseCompilationUnit(ctx_, path, astCtx);
+    ModuleDecl* mod = parseCompilationUnit(ctx_, path, astContext_, moduleCache_);
     if (!mod) return false;
     ASTDumper dumper(ctx_.srcMgr(), stdout, /*color=*/true);
     dumper.dump(mod);
@@ -233,8 +256,7 @@ bool Driver::dumpAST(const std::string& path) {
 }
 
 bool Driver::dumpIR(const std::string& path) {
-    ASTContext astCtx;
-    ModuleDecl* mod = parseCompilationUnit(ctx_, path, astCtx);
+    ModuleDecl* mod = parseCompilationUnit(ctx_, path, astContext_, moduleCache_);
     if (!mod) return false;
     IRGen irgen(ctx_.diags());
     auto irMod = irgen.generate(mod);

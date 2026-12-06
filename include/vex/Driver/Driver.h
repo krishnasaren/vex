@@ -10,8 +10,10 @@
 
 #include "vex/Core/VexContext.h"
 #include "vex/AST/ASTContext.h"
+#include "vex/AST/Decl.h"
 #include <string>
 #include <vector>
+#include <unordered_map>
 
 namespace vex {
 
@@ -34,8 +36,15 @@ public:
     // Dump LLVM IR to stdout (--dump-ir)
     bool dumpIR(const std::string& path);
 
+    // Canonical source paths discovered while resolving the current session.
+    std::vector<std::string> resolvedModulePaths() const;
+
 private:
     VexContext& ctx_;
+    // One session cache: imported modules are parsed once and reused by all
+    // explicit roots compiled by this Driver instance.
+    ASTContext astContext_;
+    std::unordered_map<std::string, ModuleDecl*> moduleCache_;
 };
 
 } // namespace vex

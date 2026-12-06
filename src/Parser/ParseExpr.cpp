@@ -444,14 +444,10 @@ ParseResult<ExprNode*> Parser::parseLiteral() {
                 c == 's' || c == 'm' || c == 'n') break;
             clean += c;
         }
-        try {
-            value = std::stoull(clean, nullptr, base);
-        } catch (...) {
-            diags_.emitSimple(DiagID::LEX_InvalidIntLiteral, loc,
-                              "integer literal out of range");
-        }
+        try { value = std::stoull(clean, nullptr, base); }
+        catch (...) { value = UINT64_MAX; }
         auto suf = current().intSuffix();
-        auto* lit = ctx_.make<IntLitExpr>(loc, value, suf, base);
+        auto* lit = ctx_.make<IntLitExpr>(loc, value, suf, base, ctx_.intern(clean));
         advance();
         return ParseResult<ExprNode*>(lit);
     }

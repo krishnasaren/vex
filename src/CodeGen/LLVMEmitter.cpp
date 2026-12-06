@@ -154,8 +154,17 @@ llvm::Value* LLVMEmitter::emitConst(const IRValue& v) {
               default: ty = typeMap_.i64Ty(); break;
               }
           }
-        return llvm::ConstantInt::get(ty,
-            ic.value(), true); }
+        const unsigned width = ty->getIntegerBitWidth();
+        std::string digits = ic.spelling();
+        if (digits.empty()) digits = std::to_string(ic.value());
+        if (digits.size() > 2 && digits[0] == '0' &&
+            (digits[1] == 'x' || digits[1] == 'X' || digits[1] == 'b' ||
+             digits[1] == 'B' || digits[1] == 'o' || digits[1] == 'O'))
+            digits.erase(0, 2);
+        digits.erase(std::remove(digits.begin(), digits.end(), '_'), digits.end());
+        const unsigned radix = ic.base() == 0 ? 10 : ic.base();
+        llvm::APInt bits(width, digits, radix);
+        return llvm::ConstantInt::get(ty, bits); }
     case IRInstrKind::FloatConst:
         return llvm::ConstantFP::get(typeMap_.f64Ty(),
             static_cast<const IRFloatConstInstr&>(i).value());

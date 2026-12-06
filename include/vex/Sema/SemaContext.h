@@ -15,12 +15,15 @@
 #include "vex/Core/VexContext.h"
 #include "vex/AST/ASTContext.h"
 #include <string_view>
+#include <string>
+#include <unordered_map>
 
 namespace vex {
 
 class FnDecl;
 class ClassDecl;
 class TraitDecl;
+class ModuleDecl;
 
 class SemaContext {
 public:
@@ -51,12 +54,21 @@ public:
 
     bool hasErrors() const { return diags_.hasErrors(); }
 
+    void bindModuleAlias(std::string_view alias, ModuleDecl* module) {
+        moduleAliases_[std::string(alias)] = module;
+    }
+    ModuleDecl* moduleForAlias(std::string_view alias) const {
+        auto it = moduleAliases_.find(std::string(alias));
+        return it == moduleAliases_.end() ? nullptr : it->second;
+    }
+
 private:
     VexContext&       vexCtx_;
     ASTContext&       astCtx_;
     DiagnosticEngine& diags_;
     SymbolTable       symbols_;
     bool              inImport_ = false;
+    std::unordered_map<std::string, ModuleDecl*> moduleAliases_;
 };
 
 } // namespace vex

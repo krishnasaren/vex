@@ -1,9 +1,11 @@
 // VEX Standard Library — std::io
 //
 // These are ABI declarations only. Implementations are supplied by the
-// statically linked VEX runtime (runtime/src/vex_io.c).
+// statically linked VEX runtime.
 @extern("vex_println")       fn println(s: str)
 @extern("vex_print")         fn print(s: str)
 @extern("vex_eprintln")      fn eprintln(s: str)
 @extern("vex_eprint")        fn eprint(s: str)
 @extern("vex_flush_stdout")  fn flush()
+@extern("vex_flush_stderr")  fn flushError()
+@extern("vex_readline")      fn readLine() -> str

@@ -59,6 +59,7 @@ void NameResolver::resolveUses(ModuleDecl* mod) {
 
 void NameResolver::visitModuleDecl(ModuleDecl* n) {
     if (collectingPhase_) {
+        for (auto* i : n->imports) visit(static_cast<DeclNode*>(i));
         for (auto* d : n->decls) visit(static_cast<DeclNode*>(d));
     } else {
         for (auto* i : n->imports) visit(static_cast<DeclNode*>(i));
@@ -67,8 +68,39 @@ void NameResolver::visitModuleDecl(ModuleDecl* n) {
 }
 
 void NameResolver::visitImportDecl(ImportDecl* n) {
-    if (!collectingPhase_ && n && !n->alias.empty())
-        moduleAliases_.insert(std::string(n->alias));
+    if (!n || n->alias.empty() || !n->resolvedModule) return;
+    moduleAliases_[std::string(n->alias)] = n->resolvedModule;
+    ctx_.bindModuleAlias(n->alias, n->resolvedModule);
+
+    if (!collectingPhase_ || (!n->isOpenImport && n->selectiveItems.empty())) return;
+    auto importOne = [&](std::string_view original, std::string_view local) {
+        for (auto* decl : n->resolvedModule->decls) {
+            if (!decl) continue;
+            std::string_view name;
+            SymbolKind kind = SymbolKind::Function;
+            if (decl->isa<FnDecl>()) name = decl->as<FnDecl>()->name;
+            else if (decl->isa<StructDecl>()) { name = decl->as<StructDecl>()->name; kind = SymbolKind::Struct; }
+            else if (decl->isa<ClassDecl>()) { name = decl->as<ClassDecl>()->name; kind = SymbolKind::Class; }
+            else if (decl->isa<EnumDecl>()) { name = decl->as<EnumDecl>()->name; kind = SymbolKind::Enum; }
+            else if (decl->isa<ConstDecl>()) { name = decl->as<ConstDecl>()->name; kind = SymbolKind::Constant; }
+            else continue;
+            if (name == original) {
+                defineVisible(ctx_, kind, local.empty() ? name : local,
+                              decl, decl->location());
+                return;
+            }
+        }
+        ctx_.diags().emitSimple(DiagID::SEMA_UndefinedName, n->location(),
+                                "module has no exported name '" + std::string(original) + "'");
+    };
+    if (n->isOpenImport) {
+        for (auto* decl : n->resolvedModule->decls)
+            if (decl && decl->isa<FnDecl>())
+                importOne(decl->as<FnDecl>()->name, decl->as<FnDecl>()->name);
+    } else {
+        for (const auto& item : n->selectiveItems)
+            importOne(item.originalName, item.localName);
+    }
 }
 
 void NameResolver::visitFnDecl(FnDecl* n) {
@@ -195,8 +227,20 @@ void NameResolver::visitIdentExpr(IdentExpr* n) {
 void NameResolver::visitMemberExpr(MemberExpr* n) {
     if (collectingPhase_ || !n || !n->base) return;
     if (n->base->isa<IdentExpr>() &&
-        moduleAliases_.contains(std::string(n->base->as<IdentExpr>()->name)))
+        moduleAliases_.find(std::string(n->base->as<IdentExpr>()->name)) != moduleAliases_.end()) {
+        auto* module = moduleAliases_[std::string(n->base->as<IdentExpr>()->name)];
+        bool found = false;
+        for (auto* decl : module->decls) {
+            if (decl && decl->isa<FnDecl>() && decl->as<FnDecl>()->name == n->member) {
+                found = true;
+                break;
+            }
+        }
+        if (!found)
+            ctx_.diags().emitSimple(DiagID::SEMA_UndefinedName, n->location(),
+                                    "module has no exported member '" + std::string(n->member) + "'");
         return;
+    }
     visit(n->base);
 }
 

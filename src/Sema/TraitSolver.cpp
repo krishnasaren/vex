@@ -1,3 +1,5 @@
+#include <algorithm>
+
 #include "vex/Sema/TraitSolver.h"
 #include "vex/Core/DiagnosticIDs.h"
 #include "vex/AST/Type.h"

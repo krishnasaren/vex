@@ -12,7 +12,7 @@
 
 #include "vex/Sema/SemaContext.h"
 #include "vex/AST/ASTVisitor.h"
-#include <unordered_set>
+#include <unordered_map>
 
 namespace vex {
 
@@ -50,7 +50,7 @@ public:
 private:
     SemaContext& ctx_;
     bool         collectingPhase_ = true;
-    std::unordered_set<std::string> moduleAliases_;
+    std::unordered_map<std::string, ModuleDecl*> moduleAliases_;
 
     void defineBuiltins();
     void defineBuiltinType(std::string_view name);

@@ -123,10 +123,21 @@ stdlib/std/io.vex
 packages/std/io.vex
 ```
 
-The compiler follows reachable imports and compiles the resulting source
-graph. `[external-linking.*]` is only for symbols that remain unresolved,
+The compiler follows reachable imports and resolves each module once per
+compilation session. Imports are not textual inclusion and do not cause the
+imported declarations to be emitted into the importing object. For a normal
+executable or library link, each reachable implementation module is compiled
+to its own temporary object and all those objects are linked. `vexc` always
+produces objects only for explicitly supplied source files; imported modules
+provide cached declarations for checking only. Pass an imported implementation
+file explicitly when using `vexc` for a final link. `[external-linking.*]` is only for symbols that remain unresolved,
 including symbols declared with `@extern`; it is not a replacement for normal
 VEX imports.
+
+`vexb` selects compilation roots only from `[build].entry` and
+`[build].scripts`. It does not recursively scan the project for unrelated
+`.vex` files. Imports reachable from those roots are added automatically.
+Libraries must use `scripts` because they do not have an entry point.
 
 ## Standalone `vexc` executables
 

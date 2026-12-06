@@ -66,6 +66,32 @@ std::string parseString(std::string value, bool& ok) {
     return ok ? result : std::string{};
 }
 
+bool parseStringArray(std::string value, std::vector<std::string>& result) {
+    value = trim(std::move(value));
+    if (value.size() < 2 || value.front() != '[' || value.back() != ']') return false;
+    value = value.substr(1, value.size() - 2);
+    if (trim(value).empty()) return true;
+    std::string item;
+    bool quoted = false;
+    bool escaped = false;
+    for (size_t i = 0; i <= value.size(); ++i) {
+        const char c = i < value.size() ? value[i] : ',';
+        if (c == '"' && !escaped) quoted = !quoted;
+        if (c == ',' && !quoted) {
+            bool ok = false;
+            const std::string parsed = parseString(trim(item), ok);
+            if (!ok) return false;
+            result.push_back(parsed);
+            item.clear();
+        } else {
+            item.push_back(c);
+        }
+        escaped = c == '\\' && !escaped;
+        if (c != '\\') escaped = false;
+    }
+    return true;
+}
+
 bool setString(const std::string& section, const std::string& key,
                const std::string& value, ModuleManifest& manifest,
                std::string& error) {
@@ -190,6 +216,13 @@ bool setValue(const std::string& section, const std::string& key,
         return parseInlineDependency(section, key, v, manifest, error);
 
     if (!v.empty() && v.front() == '[' && v.back() == ']') {
+        if (section == "build" && (key == "scripts" || key == "sources")) {
+            if (!parseStringArray(v, manifest.build.scripts)) {
+                error = "build.scripts must be an array of quoted source paths";
+                return false;
+            }
+            return true;
+        }
         manifest.metadata[section + "." + key] = v;
         return true;
     }

@@ -49,6 +49,20 @@ void vex_print_char(uint32_t cp) {
 void vex_flush_stdout(void) { fflush(stdout); }
 void vex_flush_stderr(void) { fflush(stderr); }
 
+VexStr vex_readline(void) {
+    char* buffer = NULL;
+    size_t capacity = 0;
+    ssize_t length = getline(&buffer, &capacity, stdin);
+    if (length < 0) {
+        free(buffer);
+        return (VexStr){ .ptr = "", .len = 0 };
+    }
+    if (length > 0 && buffer[length - 1] == '\n') {
+        buffer[--length] = '\0';
+    }
+    return (VexStr){ .ptr = buffer, .len = (uint64_t)length };
+}
+
 VexString vex_format(const char* fmt, ...) {
     va_list ap;
     va_start(ap, fmt);

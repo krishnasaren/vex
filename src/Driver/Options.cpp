@@ -3,24 +3,27 @@
 // VEX Compiler — Command-line option parser
 
 #include "vex/Driver/Options.h"
+#include "vex/Core/Version.h"
 
 #include <cstdio>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace vex {
 namespace {
 
 void printHelp(const char* program) {
     std::fprintf(stdout,
-        "VEX Compiler v1.0.0 (Language 4.0 | LLVM 18)\n\n"
+        "VEX Compiler v1.0.0 (Language 4.0 | LLVM %.*s)\n\n"
         "Usage:\n"
         "  %s [options] <input.vex> ...\n\n"
 
         "General options:\n"
         "  -h, --help             Display this help\n"
         "  --version              Display compiler version\n"
-        "  --verbose              Verbose compiler output\n\n"
+        "  -v, --verbose          Verbose compiler output\n"
+        "  -###                   Print the planned pipeline without running it\n\n"
 
         "Compilation:\n"
         "  -c                     Compile to object files only\n"
@@ -35,11 +38,20 @@ void printHelp(const char* program) {
         "  --emit-llvm            Emit LLVM IR\n"
         "  --emit-bc              Emit LLVM bitcode\n"
         "  -S                     Emit assembly\n"
-        "  -shared                Build shared library\n\n"
+        "  -shared, --shared-lib  Build shared library\n"
+        "  --static-lib           Build a static archive from object inputs\n"
+        "  --link-only            Link existing objects without compiling VEX\n\n"
 
         "Linking:\n"
         "  -static                Force static executable linking\n"
+        "  -pie / -no-pie         Enable / disable position-independent executable\n"
+        "  -rdynamic              Export executable symbols to the dynamic symbol table\n"
+        "  -s, --strip-all        Strip all symbols at link time\n"
+        "  --sysroot <dir>        Set the target sysroot\n"
+        "  -Wl,<arg>[,<arg>...]   Pass native linker arguments to in-process LLD\n"
         "  -nostdlib              Omit the VEX runtime and platform libraries\n"
+        "  -nostartfiles          Omit VEX CRT/startup objects\n"
+        "  -nodefaultlibs         Omit default platform libraries\n"
         "  --no-runtime           Omit the VEX runtime and platform libraries\n\n"
 
         "Optimization:\n"
@@ -77,6 +89,13 @@ void printHelp(const char* program) {
         "  --sanitize=thread      ThreadSanitizer\n"
         "  --sanitize=memory      MemorySanitizer\n\n"
 
+        "Inspection:\n"
+        "  -dumpversion           Print the VEX language version\n"
+        "  -dumpmachine           Print the selected target triple\n"
+        "  -print-search-dirs     Print VEX search directories\n"
+        "  -print-prog-name=NAME  Print the in-process tool name\n"
+        "  -print-file-name=NAME  Print a resolved runtime/toolchain file\n\n"
+
         "Examples:\n"
         "  %s hello.vex\n"
         "  %s hello.vex -o hello\n"
@@ -85,15 +104,30 @@ void printHelp(const char* program) {
         "  %s --check hello.vex\n"
         "  %s -O2 -g hello.vex -o hello\n"
         "  %s -Iinclude -Llib -lmylib hello.vex\n",
+        static_cast<int>(VEX_TARGET_LLVM_VERSION.size()), VEX_TARGET_LLVM_VERSION.data(),
         program, program, program, program, program,
         program, program, program);
 }
 
 void printVersion() {
     std::fprintf(stdout,
-        "vexc 1.0.0\n"
-        "VEX Language 4.0\n"
-        "LLVM Backend 18\n");
+        "vexc %.*s\n"
+        "VEX Language %.*s\n"
+        "LLVM Backend %.*s\n",
+        static_cast<int>(VEX_VERSION_STRING.size()), VEX_VERSION_STRING.data(),
+        static_cast<int>(VEX_LANGUAGE_VERSION.size()), VEX_LANGUAGE_VERSION.data(),
+        static_cast<int>(VEX_TARGET_LLVM_VERSION.size()), VEX_TARGET_LLVM_VERSION.data());
+}
+
+void appendWlFlags(std::string_view payload, std::vector<std::string>& out) {
+    size_t start = 0;
+    while (start <= payload.size()) {
+        const size_t comma = payload.find(',', start);
+        const size_t end = comma == std::string_view::npos ? payload.size() : comma;
+        if (end > start) out.emplace_back(payload.substr(start, end - start));
+        if (comma == std::string_view::npos) break;
+        start = comma + 1;
+    }
 }
 
 bool getValue(
@@ -162,8 +196,47 @@ DriverOptions parseOptions(
             return opts;
         }
 
-        if (arg == "--verbose") {
+        if (arg == "--verbose" || arg == "-v") {
             opts.verbose = true;
+            continue;
+        }
+
+        if (arg == "-###") {
+            opts.dryRun = true;
+            opts.verbose = true;
+            continue;
+        }
+
+        if (arg == "-dumpversion") {
+            std::fprintf(stdout, "1.0.0\n");
+            shouldExit = true;
+            continue;
+        }
+
+        if (arg == "-dumpmachine") {
+            std::fprintf(stdout, "%s\n", opts.target.empty()
+                ? "x86_64-unknown-linux-gnu" : opts.target.c_str());
+            shouldExit = true;
+            continue;
+        }
+
+        if (arg == "-print-search-dirs") {
+            std::fprintf(stdout, "programs: <in-process>\nlibraries: <sysroot>/lib\nmodules: ./stdlib:./packages\n");
+            shouldExit = true;
+            continue;
+        }
+
+        if (arg.starts_with("-print-prog-name=")) {
+            std::fprintf(stdout, "<in-process:%.*s>\n",
+                         static_cast<int>(arg.size() - 17), arg.data() + 17);
+            shouldExit = true;
+            continue;
+        }
+
+        if (arg.starts_with("-print-file-name=")) {
+            std::fprintf(stdout, "<sysroot>/lib/%.*s\n",
+                         static_cast<int>(arg.size() - 17), arg.data() + 17);
+            shouldExit = true;
             continue;
         }
 
@@ -231,6 +304,16 @@ DriverOptions parseOptions(
             continue;
         }
 
+        if (arg == "-g0") {
+            opts.emitDebugInfo = false;
+            continue;
+        }
+
+        if (arg == "-g1" || arg == "-g2" || arg == "-g3" || arg == "-ggdb") {
+            opts.emitDebugInfo = true;
+            continue;
+        }
+
         // ---------------------------------------------------------
         // Target
         // ---------------------------------------------------------
@@ -256,6 +339,26 @@ DriverOptions parseOptions(
             }
 
             opts.target = std::string(value);
+            continue;
+        }
+
+        if (arg == "--sysroot" || arg.starts_with("--sysroot=")) {
+            std::string_view value;
+            if (arg == "--sysroot") {
+                if (!getValue(i, argc, argv, arg, value, exitCode)) {
+                    shouldExit = true;
+                    return opts;
+                }
+            } else {
+                value = arg.substr(10);
+            }
+            if (value.empty()) {
+                std::fprintf(stderr, "vexc: error: --sysroot requires a directory\n");
+                exitCode = 1;
+                shouldExit = true;
+                return opts;
+            }
+            opts.sysroot = std::string(value);
             continue;
         }
 
@@ -293,6 +396,11 @@ DriverOptions parseOptions(
         // ---------------------------------------------------------
 
         if (arg == "--check") {
+            opts.stopAfter = PipelineStage::Sema;
+            continue;
+        }
+
+        if (arg == "-fsyntax-only") {
             opts.stopAfter = PipelineStage::Sema;
             continue;
         }
@@ -336,17 +444,188 @@ DriverOptions parseOptions(
             continue;
         }
 
+        if (arg == "-Wall" || arg == "-Wextra" || arg == "-Wpedantic" ||
+            arg == "-pedantic" || arg == "-pedantic-errors" ||
+            arg == "-fdiagnostics-show-option") {
+            // These are accepted as driver policy switches. VEX diagnostics
+            // already use the compiler's structured diagnostic engine.
+            continue;
+        }
+
+        if (arg == "-fdiagnostics-color=always") {
+            opts.colorDiags = true;
+            continue;
+        }
+
+        if (arg == "-fdiagnostics-color=never") {
+            opts.colorDiags = false;
+            continue;
+        }
+
         // ---------------------------------------------------------
         // Linking
         // ---------------------------------------------------------
 
-        if (arg == "-shared") {
+        if (arg == "-shared" || arg == "--shared-lib") {
             opts.outputKind = OutputKind::SharedLibrary;
+            continue;
+        }
+
+        if (arg == "--static-lib") {
+            opts.outputKind = OutputKind::StaticLibrary;
+            continue;
+        }
+
+        if (arg == "--dynamic") {
+            opts.staticLink = false;
+            continue;
+        }
+
+        if (arg == "--link-only") {
+            opts.linkOnly = true;
             continue;
         }
 
         if (arg == "-static") {
             opts.staticLink = true;
+            continue;
+        }
+
+        if (arg == "-static-pie") {
+            opts.staticLink = true;
+            opts.pie = true;
+            continue;
+        }
+
+        if (arg == "-pthread") {
+            opts.libraries.emplace_back("pthread");
+            continue;
+        }
+
+        if (arg == "-fPIE" || arg == "-fpie") {
+            opts.pie = true;
+            continue;
+        }
+
+        if (arg == "-fno-pie") {
+            opts.pie = false;
+            continue;
+        }
+
+        if (arg == "-fPIC" || arg == "-fpic") {
+            // VEX object emission already uses LLVM's PIC relocation model.
+            continue;
+        }
+
+        if (arg == "-pie") {
+            opts.pie = true;
+            continue;
+        }
+
+        if (arg == "-no-pie") {
+            opts.pie = false;
+            continue;
+        }
+
+        if (arg == "-rdynamic") {
+            opts.exportDynamic = true;
+            continue;
+        }
+
+        if (arg == "-s" || arg == "--strip-all") {
+            opts.strip = true;
+            opts.linkerFlags.emplace_back("--strip-all");
+            continue;
+        }
+
+        if (arg == "-nostartfiles") {
+            opts.noStartFiles = true;
+            continue;
+        }
+
+        if (arg == "-nodefaultlibs") {
+            opts.noDefaultLibs = true;
+            continue;
+        }
+
+        if (arg == "-fuse-ld=lld") {
+            opts.linker = "lld";
+            continue;
+        }
+
+        if (arg.starts_with("-fuse-ld=")) {
+            std::fprintf(stderr,
+                "vexc: error: only -fuse-ld=lld is supported; VEX links through LLD in-process\n");
+            exitCode = 1;
+            shouldExit = true;
+            return opts;
+        }
+
+        if (arg.starts_with("-Wl,")) {
+            appendWlFlags(arg.substr(4), opts.linkerFlags);
+            continue;
+        }
+
+        if (arg == "-Wl") {
+            std::string_view value;
+            if (!getValue(i, argc, argv, arg, value, exitCode)) {
+                shouldExit = true;
+                return opts;
+            }
+            appendWlFlags(value, opts.linkerFlags);
+            continue;
+        }
+
+        if (arg == "-z") {
+            std::string_view value;
+            if (!getValue(i, argc, argv, arg, value, exitCode)) {
+                shouldExit = true;
+                return opts;
+            }
+            opts.linkerFlags.emplace_back("-z");
+            opts.linkerFlags.emplace_back(value);
+            continue;
+        }
+
+        if (arg == "--gc-sections") {
+            opts.gcSections = true;
+            continue;
+        }
+
+        if (arg == "--no-gc-sections") {
+            opts.gcSections = false;
+            continue;
+        }
+
+        if (arg == "--no-undefined") {
+            opts.noUndefined = true;
+            continue;
+        }
+
+        if (arg == "-rpath" || arg == "-soname" || arg == "--entry") {
+            std::string_view value;
+            if (!getValue(i, argc, argv, arg, value, exitCode)) {
+                shouldExit = true;
+                return opts;
+            }
+            if (arg == "-rpath") opts.rpath = std::string(value);
+            else if (arg == "-soname") opts.soname = std::string(value);
+            else opts.entryPoint = std::string(value);
+            continue;
+        }
+
+        if (arg.starts_with("-rpath=")) {
+            opts.rpath = std::string(arg.substr(7));
+            continue;
+        }
+
+        if (arg.starts_with("-soname=")) {
+            opts.soname = std::string(arg.substr(8));
+            continue;
+        }
+
+        if (arg.starts_with("-e") && arg.size() > 2) {
+            opts.entryPoint = std::string(arg.substr(2));
             continue;
         }
 
@@ -357,6 +636,16 @@ DriverOptions parseOptions(
 
         if (arg == "--lto") {
             opts.enableLTO = true;
+            continue;
+        }
+
+        if (arg == "-flto" || arg == "-flto=auto") {
+            opts.enableLTO = true;
+            continue;
+        }
+
+        if (arg == "-fno-lto") {
+            opts.enableLTO = false;
             continue;
         }
 
@@ -409,6 +698,35 @@ DriverOptions parseOptions(
 
         constexpr std::string_view sanitizerPrefix = "--sanitize=";
 
+        if (arg.starts_with("-fsanitize=")) {
+            auto values = arg.substr(11);
+            size_t start = 0;
+            while (start <= values.size()) {
+                size_t comma = values.find(',', start);
+                size_t end = comma == std::string_view::npos ? values.size() : comma;
+                auto one = values.substr(start, end - start);
+                if (one == "address") opts.asan = true;
+                else if (one == "undefined") opts.ubsan = true;
+                else if (one == "thread") opts.tsan = true;
+                else if (one == "memory") opts.msan = true;
+                else {
+                    std::fprintf(stderr, "vexc: error: unknown sanitizer '%.*s'\n",
+                        static_cast<int>(one.size()), one.data());
+                    exitCode = 1;
+                    shouldExit = true;
+                    return opts;
+                }
+                if (comma == std::string_view::npos) break;
+                start = comma + 1;
+            }
+            continue;
+        }
+
+        if (arg == "-fno-sanitize=all") {
+            opts.asan = opts.ubsan = opts.tsan = opts.msan = false;
+            continue;
+        }
+
         if (arg.starts_with(sanitizerPrefix)) {
             auto sanitizer = arg.substr(sanitizerPrefix.size());
 
@@ -456,6 +774,13 @@ DriverOptions parseOptions(
         return opts;
     }
 
+    if (opts.dryRun) {
+        std::fprintf(stdout,
+            "vexc: frontend (lex/parse/sema/IR/LLVM) runs in-process\n"
+            "vexc: linker: LLD in-process\n");
+        for (const auto& input : opts.inputFiles)
+            std::fprintf(stdout, "vexc: input: %s\n", input.c_str());
+    }
     return opts;
 }
 
