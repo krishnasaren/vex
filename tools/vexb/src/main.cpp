@@ -1,4 +1,5 @@
 #include "vex/Build/BuildDriver.h"
+#include "vex/Core/ToolchainPaths.h"
 #include <iostream>
 #include <filesystem>
 #include <fstream>
@@ -48,18 +49,27 @@ static int cleanProject(const fs::path& config) {
 int main(int argc, char** argv) {
     bool verbose = false;
     std::string config;
+    std::string resourceDir;
     for (int i = 1; i < argc; ++i) {
         const std::string_view arg(argv[i]);
         if (arg == "--help" || arg == "-h") {
             std::cout << "Usage:\n"
-                         "  vexb --conf <vexbuild.toml> [--verbose]\n"
-                         "  vexb build [--conf <vexbuild.toml>] [--verbose]\n"
+                         "  vexb --conf <vexbuild.toml> [--resource-dir <dir>] [--verbose]\n"
+                         "  vexb build [--conf <vexbuild.toml>] [--resource-dir <dir>] [--verbose]\n"
                          "  vexb init [project-dir]\n"
                          "  vexb new <project-dir>\n"
                          "  vexb clean [--conf <vexbuild.toml>]\n";
             return 0;
         }
         if (arg == "--verbose") { verbose = true; continue; }
+        if (arg == "--resource-dir" && i + 1 < argc) {
+            resourceDir = argv[++i];
+            continue;
+        }
+        if (arg.starts_with("--resource-dir=") && arg.size() > 15) {
+            resourceDir = std::string(arg.substr(15));
+            continue;
+        }
         if (arg == "--conf" && i + 1 < argc) { config = argv[++i]; continue; }
         if (arg.starts_with("--conf=") && arg.size() > 7) {
             config = std::string(arg.substr(7));
@@ -82,5 +92,12 @@ int main(int argc, char** argv) {
         std::cerr << "vexb: error: --conf <vexbuild.toml> is required\n";
         return 2;
     }
-    return vex::BuildDriver::run(config, verbose);
+    if (resourceDir.empty()) {
+        const fs::path executable = vex::toolchain::executablePath(argv[0]);
+        resourceDir = vex::toolchain::resourceRoot(executable).string();
+    } else {
+        std::error_code ec;
+        resourceDir = fs::weakly_canonical(fs::absolute(resourceDir), ec).string();
+    }
+    return vex::BuildDriver::run(config, verbose, resourceDir);
 }

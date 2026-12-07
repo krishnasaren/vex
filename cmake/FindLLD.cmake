@@ -24,7 +24,7 @@ foreach(lib ${_lld_libs})
         HINTS
             ${LLVM_LIBRARY_DIR}
             ${LLVM_LIBRARY_DIRS}
-            /usr/lib/llvm-17/lib
+            /usr/lib/llvm-22/lib
             /usr/local/lib
             /opt/homebrew/opt/llvm/lib
     )
@@ -57,7 +57,7 @@ endif()
 if(LLD_FOUND)
     message(STATUS "VEX: LLD found — native linking enabled")
 else()
-    message(STATUS "VEX: LLD not found — using system linker")
+    message(STATUS "VEX: LLD not found — in-process LLD unavailable")
 endif()
 
 mark_as_advanced(LLD_INCLUDE_DIR ${_lld_libs})

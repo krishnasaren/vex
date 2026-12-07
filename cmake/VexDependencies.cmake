@@ -9,7 +9,7 @@ find_package(LLVM REQUIRED CONFIG)
 if(NOT LLVM_FOUND)
     message(FATAL_ERROR
         "LLVM not found. Please set LLVM_DIR to the LLVM cmake config directory.\n"
-        "Example: cmake -DLLVM_DIR=/usr/lib/llvm-17/lib/cmake/llvm ..")
+        "Example: cmake -DLLVM_DIR=/usr/lib/llvm-22/lib/cmake/llvm ..")
 endif()
 
 message(STATUS "Found LLVM ${LLVM_VERSION} at ${LLVM_DIR}")
@@ -38,12 +38,16 @@ endif()
 find_package(ZLIB QUIET)
 if(ZLIB_FOUND)
     message(STATUS "VEX: zlib found — compressed debug info supported")
-    target_link_libraries(vexlib PUBLIC ZLIB::ZLIB)
-    target_compile_definitions(vexlib PUBLIC VEX_HAS_ZLIB=1)
+    set(VEX_HAS_ZLIB ON)
+else()
+    set(VEX_HAS_ZLIB OFF)
 endif()
 
 # ── libffi (optional, for JIT/FFI support) ────────────────────────────────────
 find_package(LibFFI QUIET)
 if(LibFFI_FOUND)
-    message(STATUS "VEX: libffi found — FFI support enabled")
+    set(VEX_HAS_LIBFFI ON)
+    message(STATUS "VEX: libffi found — FFI support available to consumers")
+else()
+    set(VEX_HAS_LIBFFI OFF)
 endif()

@@ -17,7 +17,7 @@ if(_vex_runtime_targets)
 endif()
 
 set(_vex_library_targets)
-foreach(_target vexcore vexcompiler vexlinker vexbuild vpm_lib)
+foreach(_target vexcore vexcompiler vexlinker vexbuild vexruntime vpm_lib)
   if(TARGET ${_target})
     list(APPEND _vex_library_targets ${_target})
   endif()
@@ -42,7 +42,7 @@ if(VEX_BUILD_RUNTIME)
 endif()
 
 # ── LLVM shared library bundling ──────────────────────────────────────────────
-# Bundle libLLVM-18.so so the release is self-contained
+# Bundle the monolithic LLVM shared library used by this build.
 find_library(_llvm_so
   NAMES "LLVM-${LLVM_VERSION_MAJOR}" "LLVM-${LLVM_VERSION}" LLVM
   PATHS "${LLVM_LIBRARY_DIR}" NO_DEFAULT_PATH)
@@ -73,9 +73,10 @@ if(VEX_LLVM_ROOT)
 endif()
 
 # ── Compiler-RT builtins ──────────────────────────────────────────────────────
-if(VEX_COMPILER_RT_BUILTINS)
+if(VEX_COMPILER_RT_BUILTINS AND VEX_COMPILER_RT_INSTALL_NAME)
   install(FILES "${VEX_COMPILER_RT_BUILTINS}"
     DESTINATION "runtime/builtins"
+    RENAME "${VEX_COMPILER_RT_INSTALL_NAME}"
   )
 endif()
 
@@ -112,11 +113,25 @@ install(FILES
 
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE"
   DESTINATION "licenses" RENAME "VEX-LICENSE.txt")
-install(FILES "${VEX_LLVM_ROOT}/share/llvm/LICENSE.TXT"
-  DESTINATION "licenses" RENAME "LLVM-LICENSE.txt" OPTIONAL)
+
 if(VEX_LLVM_SOURCE_DIR AND EXISTS "${VEX_LLVM_SOURCE_DIR}/LICENSE.TXT")
-  install(FILES "${VEX_LLVM_SOURCE_DIR}/LICENSE.TXT"
+  set(_vex_llvm_license "${VEX_LLVM_SOURCE_DIR}/LICENSE.TXT")
+else()
+  get_filename_component(_vex_llvm_prefix "${LLVM_LIBRARY_DIR}" DIRECTORY)
+  find_file(_vex_llvm_license
+    NAMES LICENSE.TXT copyright
+    PATHS
+      "${_vex_llvm_prefix}/share/llvm"
+      "${_vex_llvm_prefix}/share/doc/llvm-${LLVM_VERSION_MAJOR}"
+      "/usr/share/doc/llvm-${LLVM_VERSION_MAJOR}"
+    NO_DEFAULT_PATH)
+endif()
+
+if(_vex_llvm_license)
+  install(FILES "${_vex_llvm_license}"
     DESTINATION "licenses" RENAME "LLVM-LICENSE.txt")
+else()
+  message(WARNING "VEX release: LLVM license text was not found; set VEX_LLVM_SOURCE_DIR to provide it")
 endif()
 install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/stdlib/"
   DESTINATION "share/vex/stdlib"

@@ -32,6 +32,8 @@ struct ManifestBuild {
     bool strip = false;
     bool lto = false;
     bool staticLink = false;
+    bool enablePolly = false;
+    bool useRuntime = true;
 };
 
 struct ModuleManifest {

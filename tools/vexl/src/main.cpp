@@ -7,6 +7,7 @@ using nlink_t = unsigned int;
 #include "vex/Linker/VexLinker.h"
 #include "llvm/Object/ArchiveWriter.h"
 #include "llvm/Support/Error.h"
+#include "llvm/TargetParser/Host.h"
 #include <iostream>
 #include <string_view>
 #include <utility>
@@ -52,7 +53,7 @@ static int createArchive(const std::vector<std::string>& objects,
 
 int main(int argc, char** argv) {
     vex::LinkerOptions options;
-    options.target = "x86_64-unknown-linux-gnu";
+    options.target = llvm::sys::getDefaultTargetTriple();
     bool archiveMode = false;
     for (int i = 1; i < argc; ++i) {
         const std::string_view arg(argv[i]);

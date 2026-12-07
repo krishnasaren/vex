@@ -24,6 +24,7 @@ struct DriverOptions {
     std::vector<std::string> libraryPaths;
     std::vector<std::string> libraries;
     std::string              sysroot;
+    std::string              resourceDir;
 
     // Compilation controls
     BuildMode                buildMode   = BuildMode::Debug;
@@ -59,6 +60,7 @@ struct DriverOptions {
 
     bool warningsAsErrors = false;
     bool staticLink = false;
+    bool dynamicLink = false;
     bool useRuntime = true;
     bool linkOnly = false;
     bool noStartFiles = false;

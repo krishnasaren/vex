@@ -9,6 +9,7 @@ using nlink_t = unsigned int;
 #endif
 
 #include "vex/Core/VexContext.h"
+#include "vex/Core/ToolchainPaths.h"
 #include "vex/Core/DiagnosticConsumer.h"
 #include "vex/Core/MemoryBuffer.h"
 #include "vex/Core/Version.h"
@@ -35,6 +36,7 @@ using nlink_t = unsigned int;
 
 #include "llvm/Support/raw_ostream.h"
 #include "llvm/IR/Verifier.h"
+#include "llvm/TargetParser/Host.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -212,7 +214,8 @@ static int linkObjects(
     VexLinker linker(diagnostics);
     LinkerOptions linkerOptions;
     linkerOptions.outputPath = outputFile;
-    linkerOptions.target = options.target.empty() ? "x86_64-unknown-linux-gnu" : options.target;
+    linkerOptions.target = options.target.empty()
+        ? llvm::sys::getDefaultTargetTriple() : options.target;
     linkerOptions.sysroot = options.sysroot;
     linkerOptions.inputObjects = objectFiles;
     linkerOptions.libraryPaths = options.libraryPaths;
@@ -223,7 +226,8 @@ static int linkObjects(
     // non-shared executable link.
     linkerOptions.static_ = !linkerOptions.shared &&
                             (options.staticLink ||
-                             options.outputKind == OutputKind::Executable);
+                             (!options.dynamicLink &&
+                              options.outputKind == OutputKind::Executable));
     linkerOptions.lto = options.enableLTO;
     linkerOptions.verbose = options.verbose;
     linkerOptions.pie = options.pie;
@@ -238,20 +242,46 @@ static int linkObjects(
     if (options.noUndefined)
         linkerOptions.extraFlags.emplace_back("--no-undefined");
 
-    if (!linkerOptions.shared && options.useRuntime) {
-#ifdef VEX_DEFAULT_RUNTIME_ARCHIVE
-        linkerOptions.inputObjects.emplace_back(VEX_DEFAULT_RUNTIME_ARCHIVE);
-#endif
-#ifdef VEX_DEFAULT_COMPILER_RT_BUILTINS
-        linkerOptions.inputObjects.emplace_back(VEX_DEFAULT_COMPILER_RT_BUILTINS);
-#endif
-#ifdef VEX_DEFAULT_STARTUP_ARCHIVE
-        if (!options.noStartFiles)
-            linkerOptions.startupObjects.emplace_back(VEX_DEFAULT_STARTUP_ARCHIVE);
-#endif
+    if (options.useRuntime) {
+        const fs::path resourceRoot(options.resourceDir);
+        if (resourceRoot.empty()) {
+            std::fprintf(stderr,
+                "vexc: error: cannot locate VEX toolchain resources; use --resource-dir <directory>\n");
+            return 1;
+        }
 
-        // The runtime uses the normal C/POSIX APIs. With --static these names
-        // resolve to static archives when the target sysroot provides them.
+        const fs::path runtime = toolchain::runtimeArchive(resourceRoot, linkerOptions.target);
+        if (runtime.empty()) {
+            std::fprintf(stderr,
+                "vexc: error: VEX runtime archive is missing under '%s/runtime'\n",
+                resourceRoot.string().c_str());
+            return 1;
+        }
+        linkerOptions.inputObjects.emplace_back(runtime.string());
+
+        const fs::path builtins =
+            toolchain::compilerRTArchive(resourceRoot, linkerOptions.target);
+        if (builtins.empty()) {
+            std::fprintf(stderr,
+                "vexc: error: no matching Compiler-RT builtins archive for target '%s' under '%s/runtime/builtins'\n",
+                linkerOptions.target.c_str(), resourceRoot.string().c_str());
+            return 1;
+        }
+        linkerOptions.inputObjects.emplace_back(builtins.string());
+
+        if (!linkerOptions.shared && !options.noStartFiles) {
+            const fs::path startup = toolchain::startupArchive(resourceRoot, linkerOptions.target);
+            if (startup.empty()) {
+                std::fprintf(stderr,
+                    "vexc: error: no VEX CRT/startup archive is installed for target '%s'; use --nostartfiles only with a custom startup plan\n",
+                    linkerOptions.target.c_str());
+                return 1;
+            }
+            linkerOptions.startupObjects.emplace_back(startup.string());
+        }
+
+        // The runtime uses the target's C/POSIX ABI. These libraries must be
+        // supplied by the selected sysroot or host toolchain.
         if (!options.noDefaultLibs) {
             linkerOptions.libraries.emplace_back("c");
             linkerOptions.libraries.emplace_back("m");
@@ -566,9 +596,29 @@ int main(int argc, char** argv) {
     if (shouldExit)
         return exitCode;
 
-    // Pass driver warning configuration to compiler context.
-    job.compilerOptions.warningsAsErrors =
-        options.warningsAsErrors;
+    if (options.resourceDir.empty()) {
+        const fs::path executable = toolchain::executablePath(argv[0]);
+        options.resourceDir = toolchain::resourceRoot(executable).string();
+    } else {
+        std::error_code resourceError;
+        options.resourceDir = fs::weakly_canonical(
+            fs::absolute(options.resourceDir), resourceError).string();
+    }
+
+    // Pass target and installed standard-library resources into the
+    // compiler context. Runtime archives are resolved at link time from the
+    // same relocatable distribution root.
+    job.compilerOptions.warningsAsErrors = options.warningsAsErrors;
+    job.compilerOptions.targetTriple = options.target;
+    job.compilerOptions.sysroot = options.sysroot;
+    job.compilerOptions.enablePolly = options.enablePolly;
+    job.compilerOptions.noRuntime = !options.useRuntime;
+    if (!options.resourceDir.empty()) {
+        const fs::path installedStdlib =
+            fs::path(options.resourceDir) / "std";
+        if (fs::is_directory(installedStdlib))
+            job.compilerOptions.stdlibPath = installedStdlib.string();
+    }
 
 
     // --------------------------------------------------------

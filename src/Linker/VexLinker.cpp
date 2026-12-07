@@ -6,13 +6,24 @@
 
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
+#if defined(VEX_LLD_HAS_ELF)
 LLD_HAS_DRIVER(elf);
+#endif
+#if defined(VEX_LLD_HAS_COFF)
 LLD_HAS_DRIVER(coff);
+#endif
+#if defined(VEX_LLD_HAS_MACHO)
 LLD_HAS_DRIVER(macho);
+#endif
+#if defined(VEX_LLD_HAS_MINGW)
 LLD_HAS_DRIVER(mingw);
+#endif
+#if defined(VEX_LLD_HAS_WASM)
 LLD_HAS_DRIVER(wasm);
+#endif
 
 namespace vex {
 namespace {
@@ -49,7 +60,7 @@ std::string VexLinker::flavorForTriple(std::string_view triple) {
         contains(triple, "freebsd") ||
         contains(triple, "netbsd") ||
         contains(triple, "openbsd") ||
-        contains(triple, "unknown")) {
+        contains(triple, "dragonfly")) {
         return "elf";
     }
 
@@ -143,36 +154,62 @@ bool VexLinker::link(const LinkerOptions& opts) {
         return false;
     }
 
-    lld::DriverDef drivers[] = {
-        {lld::Gnu,    &lld::elf::link},
-        {lld::MinGW,  &lld::mingw::link},
-        {lld::Darwin, &lld::macho::link},
-        {lld::Wasm,   &lld::wasm::link},
-        {lld::WinLink,&lld::coff::link},
-    };
+    std::vector<lld::DriverDef> drivers;
+#if defined(VEX_LLD_HAS_ELF)
+    drivers.push_back({lld::Gnu, &lld::elf::link});
+#endif
+#if defined(VEX_LLD_HAS_MINGW)
+    drivers.push_back({lld::MinGW, &lld::mingw::link});
+#endif
+#if defined(VEX_LLD_HAS_MACHO)
+    drivers.push_back({lld::Darwin, &lld::macho::link});
+#endif
+#if defined(VEX_LLD_HAS_WASM)
+    drivers.push_back({lld::Wasm, &lld::wasm::link});
+#endif
+#if defined(VEX_LLD_HAS_COFF)
+    drivers.push_back({lld::WinLink, &lld::coff::link});
+#endif
 
-    lld::Flavor selectedFlavor;
     const char* programName = nullptr;
+    bool backendAvailable = false;
 
     if (flavor == "elf") {
-        selectedFlavor = lld::Gnu;
         programName = "ld.lld";
+#if defined(VEX_LLD_HAS_ELF)
+        backendAvailable = true;
+#endif
     } else if (flavor == "mingw") {
-        selectedFlavor = lld::MinGW;
         programName = "ld.lld";
+#if defined(VEX_LLD_HAS_MINGW)
+        backendAvailable = true;
+#endif
     } else if (flavor == "coff") {
-        selectedFlavor = lld::WinLink;
         programName = "lld-link";
+#if defined(VEX_LLD_HAS_COFF)
+        backendAvailable = true;
+#endif
     } else if (flavor == "darwin") {
-        selectedFlavor = lld::Darwin;
         programName = "ld64.lld";
+#if defined(VEX_LLD_HAS_MACHO)
+        backendAvailable = true;
+#endif
     } else if (flavor == "wasm") {
-        selectedFlavor = lld::Wasm;
         programName = "wasm-ld";
+#if defined(VEX_LLD_HAS_WASM)
+        backendAvailable = true;
+#endif
     } else {
         llvm::errs()
             << "vexl: error: unsupported LLD flavor: "
             << flavor << '\n';
+        return false;
+    }
+
+    if (!backendAvailable) {
+        llvm::errs()
+            << "vexl: error: this VEX build does not include the LLD backend for '"
+            << flavor << "'; rebuild with the matching LLD component library\n";
         return false;
     }
 

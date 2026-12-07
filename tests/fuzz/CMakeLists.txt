@@ -105,6 +105,11 @@ target_compile_features(vexfuzzlinker PUBLIC cxx_std_20)
 
 target_compile_definitions(vexfuzzlinker PRIVATE
     VEX_HAS_LLD=1
+    $<$<BOOL:${VEX_LLD_HAS_ELF}>:VEX_LLD_HAS_ELF=1>
+    $<$<BOOL:${VEX_LLD_HAS_COFF}>:VEX_LLD_HAS_COFF=1>
+    $<$<BOOL:${VEX_LLD_HAS_MACHO}>:VEX_LLD_HAS_MACHO=1>
+    $<$<BOOL:${VEX_LLD_HAS_WASM}>:VEX_LLD_HAS_WASM=1>
+    $<$<BOOL:${VEX_LLD_HAS_MINGW}>:VEX_LLD_HAS_MINGW=1>
 )
 
 target_compile_options(vexfuzzlinker PRIVATE

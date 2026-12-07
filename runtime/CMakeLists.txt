@@ -56,3 +56,27 @@ target_compile_options(vex_rt PRIVATE
 # Link pthread and dl for threading / dynamic loading
 target_link_libraries(vex_rt PRIVATE pthread dl m)
 
+# Also ship a shared runtime for dynamically linked VEX programs and external
+# embedders. The static archive remains available for self-contained binaries.
+set(VEX_RUNTIME_SHARED_SOURCES ${VEX_RUNTIME_SOURCES})
+list(REMOVE_ITEM VEX_RUNTIME_SHARED_SOURCES src/vex_crt.c)
+add_library(vexruntime SHARED ${VEX_RUNTIME_SHARED_SOURCES})
+target_include_directories(vexruntime
+  PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:include>
+)
+set_target_properties(vexruntime PROPERTIES
+  VERSION 1.0.0
+  SOVERSION 1
+  OUTPUT_NAME vexruntime
+  C_STANDARD 11
+  C_STANDARD_REQUIRED ON
+)
+target_compile_options(vexruntime PRIVATE
+  -Wall -Wextra -Wno-unused-parameter
+  $<$<CONFIG:Release>:-O2 -DNDEBUG>
+  $<$<CONFIG:Debug>:-O0 -g3 -DVEX_DEBUG>
+)
+target_link_libraries(vexruntime PRIVATE pthread dl m)
+

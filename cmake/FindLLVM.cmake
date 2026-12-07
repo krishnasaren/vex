@@ -11,8 +11,8 @@ endif()
 
 # Common LLVM installation paths
 set(_llvm_search_paths
-    /usr/lib/llvm-17/lib/cmake/llvm
-    /usr/lib/llvm-17/cmake
+    /usr/lib/llvm-22/lib/cmake/llvm
+    /usr/lib/llvm-22/cmake
     /usr/local/lib/cmake/llvm
     /usr/local/lib/llvm17/cmake
     /opt/llvm/lib/cmake/llvm
@@ -32,9 +32,9 @@ endforeach()
 if(NOT LLVM_FOUND)
     if(FindLLVM_FIND_REQUIRED)
         message(FATAL_ERROR
-            "LLVM not found. Install LLVM 17 and set -DLLVM_DIR=/path/to/llvm/lib/cmake/llvm\n"
-            "On Ubuntu/Debian: sudo apt install llvm-17-dev\n"
-            "On macOS: brew install llvm@17")
+            "LLVM not found. Install LLVM 22 or newer and set -DLLVM_DIR=/path/to/llvm/lib/cmake/llvm\n"
+            "On Ubuntu/Debian: sudo apt install llvm-22-dev\n"
+            "On macOS: install a matching LLVM 22+ toolchain")
     endif()
     set(LLVM_FOUND FALSE)
 endif()

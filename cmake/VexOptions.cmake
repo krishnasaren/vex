@@ -31,5 +31,9 @@ endif()
 
 # Assertions
 if(NOT VEX_ENABLE_ASSERTIONS OR CMAKE_BUILD_TYPE MATCHES "Release|MinSizeRel")
-    target_compile_definitions(vexlib PUBLIC VEX_DISABLE_ASSERTIONS=1)
+    foreach(_vex_target vexcore vexcompiler vexlinker vexbuild)
+        if(TARGET ${_vex_target})
+            target_compile_definitions(${_vex_target} PUBLIC VEX_DISABLE_ASSERTIONS=1)
+        endif()
+    endforeach()
 endif()

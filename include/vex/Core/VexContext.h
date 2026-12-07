@@ -45,6 +45,8 @@ struct CompilerOptions {
 
     // Paths
     std::string outputPath;
+    std::string targetTriple; // Canonical LLVM target triple; empty means host.
+    std::string sysroot;
     std::string projectRoot;
     std::string stdlibPath;
 
@@ -62,6 +64,8 @@ struct CompilerOptions {
 
     // Target string for comptime #TARGET variable
     std::string targetString() const {
+        if (!targetTriple.empty())
+            return targetTriple;
         std::string s(targetOSName(targetOS));
         s += '-';
         s += targetArchName(targetArch);

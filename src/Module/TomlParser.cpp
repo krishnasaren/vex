@@ -203,7 +203,10 @@ bool setValue(const std::string& section, const std::string& key,
             else if (key == "strip") manifest.build.strip = boolean;
             else if (key == "lto") manifest.build.lto = boolean;
             else if (key == "static_executable") manifest.build.staticLink = boolean;
+            else if (key == "polly") manifest.build.enablePolly = boolean;
             else manifest.metadata[section + "." + key] = boolean ? "true" : "false";
+        } else if (section == "runtime" && key == "use_runtime") {
+            manifest.build.useRuntime = boolean;
         } else {
             manifest.metadata[section + "." + key] = boolean ? "true" : "false";
         }

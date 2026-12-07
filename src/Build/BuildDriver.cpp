@@ -1,6 +1,7 @@
 #include "vex/Build/BuildDriver.h"
 
 #include "vex/Core/VexContext.h"
+#include "vex/Core/ToolchainPaths.h"
 #include "vex/Core/DiagnosticConsumer.h"
 #include "vex/Driver/Driver.h"
 #include "vex/Linker/VexLinker.h"
@@ -12,6 +13,7 @@
 #include <string>
 #include <vector>
 #include <iterator>
+#include "llvm/TargetParser/Host.h"
 
 namespace vex {
 namespace fs = std::filesystem;
@@ -29,9 +31,12 @@ static bool readFile(const fs::path& path, std::string& contents) {
     return true;
 }
 
-int BuildDriver::run(const std::string& manifestPath, bool verbose) {
+int BuildDriver::run(const std::string& manifestPath, bool verbose,
+                      const std::string& resourceDir) {
     const fs::path manifestFile = fs::absolute(manifestPath);
     const fs::path projectRoot = manifestFile.parent_path();
+    const fs::path toolchainRoot = resourceDir.empty()
+        ? fs::path{} : fs::weakly_canonical(fs::absolute(resourceDir));
 
     // 1. Read manifest.
     std::string source;
@@ -59,8 +64,10 @@ int BuildDriver::run(const std::string& manifestPath, bool verbose) {
 
     const fs::path objectDir = buildDir / "obj";
 
-    const fs::path outputPath =
-        projectRoot / manifest.build.output;
+    const fs::path outputPath = projectRoot /
+        (manifest.build.output.empty()
+            ? (manifest.build.buildDir + "/bin/" + manifest.name)
+            : manifest.build.output);
 
     std::error_code ec;
 
@@ -72,7 +79,8 @@ int BuildDriver::run(const std::string& manifestPath, bool verbose) {
         return 1;
     }
 
-    fs::create_directories(outputPath.parent_path(), ec);
+    if (!outputPath.parent_path().empty())
+        fs::create_directories(outputPath.parent_path(), ec);
 
     if (ec) {
         std::cerr << "vexb: cannot create output directory: "
@@ -112,6 +120,15 @@ int BuildDriver::run(const std::string& manifestPath, bool verbose) {
         CompilerOptions::OutputKind::ObjectFile;
 
     compilerOptions.projectRoot = projectRoot.string();
+    compilerOptions.targetTriple =
+        manifest.build.target.empty() || manifest.build.target == "host"
+            ? llvm::sys::getDefaultTargetTriple() : manifest.build.target;
+    compilerOptions.sysroot = manifest.build.sysroot == "."
+        ? "" : (projectRoot / manifest.build.sysroot).string();
+    compilerOptions.stdlibPath = toolchainRoot.empty()
+        ? (projectRoot / "stdlib").string() : (toolchainRoot / "std").string();
+    compilerOptions.enablePolly = manifest.build.enablePolly;
+    compilerOptions.noRuntime = !manifest.build.useRuntime;
 
     compilerOptions.emitDebugInfo = manifest.build.debugInfo;
 
@@ -159,50 +176,57 @@ int BuildDriver::run(const std::string& manifestPath, bool verbose) {
     LinkerOptions linkerOptions;
 
     linkerOptions.outputPath = outputPath.string();
-    linkerOptions.target = "x86_64-unknown-linux-gnu";
-    linkerOptions.sysroot =
-        manifest.build.sysroot == "."
-            ? ""
-            : manifest.build.sysroot;
+    linkerOptions.target = compilerOptions.targetTriple;
+    linkerOptions.sysroot = compilerOptions.sysroot;
 
     linkerOptions.inputObjects = objectFiles;
     linkerOptions.static_ = manifest.build.staticLink;
     linkerOptions.lto = manifest.build.lto;
     linkerOptions.verbose = verbose;
-    linkerOptions.libraries = {
-        "c",
-        "m",
-        "pthread",
-        "dl"
-    };
 
     if (manifest.build.type == "shared") {
         linkerOptions.shared = true;
-    } else if (manifest.build.type != "executable") {
+        linkerOptions.static_ = false;
+    }
+
+    if (manifest.build.useRuntime) {
+        if (toolchainRoot.empty()) {
+            std::cerr << "vexb: cannot locate installed VEX runtime resources; "
+                         "set --resource-dir to the VEX distribution root\n";
+            return 1;
+        }
+        const fs::path runtime = toolchain::runtimeArchive(toolchainRoot, linkerOptions.target);
+        const fs::path builtins = toolchain::compilerRTArchive(
+            toolchainRoot, linkerOptions.target);
+        if (runtime.empty() || builtins.empty()) {
+            std::cerr << "vexb: runtime or matching Compiler-RT builtins are missing "
+                         "for target " << linkerOptions.target << '\n';
+            return 1;
+        }
+        linkerOptions.inputObjects.emplace_back(runtime.string());
+        linkerOptions.inputObjects.emplace_back(builtins.string());
+
+        if (!linkerOptions.shared) {
+            const fs::path startup = toolchain::startupArchive(toolchainRoot, linkerOptions.target);
+            if (startup.empty()) {
+                std::cerr << "vexb: no VEX CRT/startup archive is available for target "
+                          << linkerOptions.target << '\n';
+                return 1;
+            }
+            linkerOptions.startupObjects.emplace_back(startup.string());
+        }
+
+        linkerOptions.libraries = {"c", "m", "pthread", "dl"};
+    }
+
+    if (manifest.build.strip)
+        linkerOptions.extraFlags.emplace_back("--strip-all");
+
+    if (manifest.build.type != "shared" && manifest.build.type != "executable") {
         std::cerr << "vexb: unsupported build type: "
                   << manifest.build.type << '\n';
         return 1;
     }
-
-#ifdef VEX_DEFAULT_STARTUP_ARCHIVE
-    if (!linkerOptions.shared && !linkerOptions.static_) {
-        linkerOptions.startupObjects.emplace_back(
-            VEX_DEFAULT_STARTUP_ARCHIVE
-        );
-    }
-#endif
-
-#ifdef VEX_DEFAULT_RUNTIME_ARCHIVE
-    linkerOptions.inputObjects.emplace_back(
-        VEX_DEFAULT_RUNTIME_ARCHIVE
-    );
-#endif
-
-#ifdef VEX_DEFAULT_COMPILER_RT_BUILTINS
-    linkerOptions.inputObjects.emplace_back(
-        VEX_DEFAULT_COMPILER_RT_BUILTINS
-    );
-#endif
 
     // 8. Link using libvexlinker.
     VexLinker linker(context.diags());

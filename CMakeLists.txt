@@ -55,6 +55,27 @@ endif()
 if(VEX_BUILD_VEXC AND NOT VEX_BUILD_COMPILER)
   message(FATAL_ERROR "VEX_BUILD_VEXC requires VEX_BUILD_COMPILER=ON")
 endif()
+if(VEX_BUILD_VEXC AND NOT VEX_BUILD_LINKER)
+  message(FATAL_ERROR "VEX_BUILD_VEXC requires VEX_BUILD_LINKER=ON for in-process linking")
+endif()
+
+# The bundled VEX runtime currently contains a Linux x86-64 CRT/startup
+# implementation. Do not create a nominal cross-target release with host CRT
+# or runtime objects.
+if(VEX_BUILD_RUNTIME AND (VEX_BUILD_VEXC OR VEX_BUILD_VEXB))
+  if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" OR
+     NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
+    message(FATAL_ERROR
+      "The bundled executable runtime/CRT currently supports Linux x86-64 only. "
+      "Use VEX_BUILD_RUNTIME=OFF for a compiler-only build until the target "
+      "runtime and startup objects are available.")
+  endif()
+  if(VEX_TARGET_TRIPLE AND
+     NOT VEX_TARGET_TRIPLE MATCHES "x86_64.*linux")
+    message(FATAL_ERROR
+      "The bundled VEX runtime/CRT is Linux x86-64; VEX_TARGET_TRIPLE must match it.")
+  endif()
+endif()
 if(VEX_BUILD_VEXL AND NOT VEX_BUILD_LINKER)
   message(FATAL_ERROR "VEX_BUILD_VEXL requires VEX_BUILD_LINKER=ON")
 endif()
@@ -153,16 +174,43 @@ if(NOT TARGET lldCommon)
 endif()
 
 set(VEX_LLD_LIBS lldCommon)
+set(VEX_LLD_HAS_ELF OFF)
+set(VEX_LLD_HAS_COFF OFF)
+set(VEX_LLD_HAS_MACHO OFF)
+set(VEX_LLD_HAS_WASM OFF)
+set(VEX_LLD_HAS_MINGW OFF)
+
 foreach(_lld lldELF lldCOFF lldMachO lldWasm lldMinGW)
   if(TARGET ${_lld})
     list(APPEND VEX_LLD_LIBS ${_lld})
+    if(_lld STREQUAL "lldELF")
+      set(VEX_LLD_HAS_ELF ON)
+    elseif(_lld STREQUAL "lldCOFF")
+      set(VEX_LLD_HAS_COFF ON)
+    elseif(_lld STREQUAL "lldMachO")
+      set(VEX_LLD_HAS_MACHO ON)
+    elseif(_lld STREQUAL "lldWasm")
+      set(VEX_LLD_HAS_WASM ON)
+    elseif(_lld STREQUAL "lldMinGW")
+      set(VEX_LLD_HAS_MINGW ON)
+    endif()
   endif()
 endforeach()
 
-if(NOT TARGET lldELF)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT TARGET lldELF)
   message(FATAL_ERROR
-    "LLD ELF backend target lldELF is required for the in-process VEX linker"
-  )
+    "The Linux VEX linker requires the LLD ELF backend target lldELF")
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Windows" AND
+       NOT TARGET lldCOFF AND NOT TARGET lldMinGW)
+  message(FATAL_ERROR
+    "The Windows VEX linker requires an LLD COFF or MinGW backend")
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND NOT TARGET lldMachO)
+  message(FATAL_ERROR
+    "The macOS VEX linker requires the LLD Mach-O backend")
+elseif(NOT TARGET lldELF AND NOT TARGET lldCOFF AND
+       NOT TARGET lldMachO AND NOT TARGET lldWasm AND
+       NOT TARGET lldMinGW)
+  message(FATAL_ERROR "No usable in-process LLD backend was found")
 endif()
 
 message(STATUS "VEX: LLD targets: ${VEX_LLD_LIBS}")
@@ -187,17 +235,45 @@ endif()
 
 # ── Compiler-RT builtins ──────────────────────────────────────────────────────
 if(NOT VEX_COMPILER_RT_BUILTINS)
-  set(_rt_path "${LLVM_LIBRARY_DIR}/clang/${LLVM_VERSION_MAJOR}/lib/linux")
-  if(VEX_TARGET_TRIPLE MATCHES "aarch64")
-    set(_rt_names clang_rt.builtins-aarch64 clang_rt.builtins)
-  elseif(VEX_TARGET_TRIPLE MATCHES "riscv64")
-    set(_rt_names clang_rt.builtins-riscv64 clang_rt.builtins)
+  # Select builtins for the actual build/target architecture. Never silently
+  # substitute x86-64 builtins for an ARM or RISC-V target.
+  if(VEX_TARGET_TRIPLE)
+    set(_vex_rt_target "${VEX_TARGET_TRIPLE}")
   else()
-    set(_rt_names clang_rt.builtins-x86_64 clang_rt.builtins)
+    set(_vex_rt_target "${CMAKE_SYSTEM_PROCESSOR}")
   endif()
-  find_file(VEX_COMPILER_RT_BUILTINS NAMES ${_rt_names}
-    PATHS "${_rt_path}" NO_DEFAULT_PATH)
+  string(TOLOWER "${_vex_rt_target}" _vex_rt_target_lower)
+
+  if(_vex_rt_target_lower MATCHES "aarch64|arm64")
+    set(_rt_names libclang_rt.builtins-aarch64.a)
+  elseif(_vex_rt_target_lower MATCHES "riscv64")
+    set(_rt_names libclang_rt.builtins-riscv64.a)
+  elseif(_vex_rt_target_lower MATCHES "x86_64|amd64")
+    set(_rt_names libclang_rt.builtins-x86_64.a)
+  else()
+    set(_rt_names)
+  endif()
+
+  if(_rt_names)
+    unset(VEX_COMPILER_RT_BUILTINS CACHE)
+    find_file(VEX_COMPILER_RT_BUILTINS
+      NAMES ${_rt_names}
+      PATHS
+        "${LLVM_LIBRARY_DIR}/clang/${LLVM_VERSION_MAJOR}/lib/linux"
+        "${LLVM_LIBRARY_DIR}/clang/${LLVM_VERSION_MAJOR}/lib/${_vex_rt_target_lower}"
+      NO_DEFAULT_PATH)
+  endif()
 endif()
+
+if(VEX_COMPILER_RT_BUILTINS)
+  if(NOT EXISTS "${VEX_COMPILER_RT_BUILTINS}")
+    message(FATAL_ERROR
+      "VEX_COMPILER_RT_BUILTINS points to a file that does not exist: ${VEX_COMPILER_RT_BUILTINS}")
+  endif()
+  get_filename_component(VEX_COMPILER_RT_BUILTINS
+    "${VEX_COMPILER_RT_BUILTINS}" REALPATH)
+endif()
+
 if(VEX_COMPILER_RT_BUILTINS)
   message(STATUS "VEX: Compiler-RT builtins: ${VEX_COMPILER_RT_BUILTINS}")
 else()
@@ -205,6 +281,32 @@ else()
     message(FATAL_ERROR "VEX: standalone vexc requires target Compiler-RT builtins; set -DVEX_COMPILER_RT_BUILTINS=/path/to/libclang_rt.builtins.a")
   endif()
   message(WARNING "VEX: target Compiler-RT builtins were not found")
+endif()
+
+# The installed archive name is stable and architecture-specific, regardless
+# of the filename chosen by the LLVM package or an explicit cache override.
+if(VEX_TARGET_TRIPLE)
+  set(_vex_rt_install_target "${VEX_TARGET_TRIPLE}")
+else()
+  set(_vex_rt_install_target "${CMAKE_SYSTEM_PROCESSOR}")
+endif()
+string(TOLOWER "${_vex_rt_install_target}" _vex_rt_install_target_lower)
+if(_vex_rt_install_target_lower MATCHES "aarch64|arm64")
+  set(VEX_COMPILER_RT_INSTALL_NAME "libclang_rt.builtins-aarch64.a")
+elseif(_vex_rt_install_target_lower MATCHES "riscv64")
+  set(VEX_COMPILER_RT_INSTALL_NAME "libclang_rt.builtins-riscv64.a")
+elseif(_vex_rt_install_target_lower MATCHES "x86_64|amd64")
+  set(VEX_COMPILER_RT_INSTALL_NAME "libclang_rt.builtins-x86_64.a")
+else()
+  set(VEX_COMPILER_RT_INSTALL_NAME "")
+  if(VEX_BUILD_VEXC)
+    message(FATAL_ERROR "VEX has no bundled Compiler-RT resource naming for target '${_vex_rt_install_target}'")
+  endif()
+endif()
+
+if(VEX_COMPILER_RT_BUILTINS AND NOT VEX_COMPILER_RT_INSTALL_NAME)
+  message(FATAL_ERROR
+    "The supplied Compiler-RT archive cannot be packaged for target '${_vex_rt_install_target}'.")
 endif()
 
 # ── Version header ────────────────────────────────────────────────────────────
@@ -451,7 +553,14 @@ if(VEX_BUILD_LINKER)
   target_link_libraries(vexlinker
     PUBLIC vexcore ${VEX_LLVM_LIBS} ${VEX_LLD_LIBS}
   )
-  target_compile_definitions(vexlinker PRIVATE VEX_HAS_LLD=1)
+  target_compile_definitions(vexlinker PRIVATE
+    VEX_HAS_LLD=1
+    $<$<BOOL:${VEX_LLD_HAS_ELF}>:VEX_LLD_HAS_ELF=1>
+    $<$<BOOL:${VEX_LLD_HAS_COFF}>:VEX_LLD_HAS_COFF=1>
+    $<$<BOOL:${VEX_LLD_HAS_MACHO}>:VEX_LLD_HAS_MACHO=1>
+    $<$<BOOL:${VEX_LLD_HAS_WASM}>:VEX_LLD_HAS_WASM=1>
+    $<$<BOOL:${VEX_LLD_HAS_MINGW}>:VEX_LLD_HAS_MINGW=1>
+  )
   target_compile_features(vexlinker PUBLIC cxx_std_20)
 endif()
 
@@ -555,37 +664,20 @@ endif()
 # ── Runtime library ───────────────────────────────────────────────────────────
 if(VEX_BUILD_RUNTIME)
   add_subdirectory(runtime)
-
-  if(TARGET vexc AND TARGET vex_rt AND TARGET vex_crt_start)
-    target_compile_definitions(vexc PRIVATE
-      VEX_DEFAULT_RUNTIME_ARCHIVE="$<TARGET_FILE:vex_rt>"
-      VEX_DEFAULT_STARTUP_ARCHIVE="$<TARGET_FILE:vex_crt_start>"
-    )
-  endif()
-
-  if(TARGET vexbuild AND TARGET vex_crt_start)
-    target_compile_definitions(vexbuild PRIVATE
-      VEX_DEFAULT_STARTUP_ARCHIVE="$<TARGET_FILE:vex_crt_start>"
-    )
-  endif()
-
-  if(TARGET vexbuild AND TARGET vex_rt)
-    target_compile_definitions(vexbuild PRIVATE
-      VEX_DEFAULT_RUNTIME_ARCHIVE="$<TARGET_FILE:vex_rt>"
-    )
-  endif()
-
-  if(TARGET vexbuild AND VEX_COMPILER_RT_BUILTINS)
-    target_compile_definitions(vexbuild PRIVATE
-      VEX_DEFAULT_COMPILER_RT_BUILTINS="${VEX_COMPILER_RT_BUILTINS}"
-    )
-  endif()
 endif()
 
-if(TARGET vexc AND VEX_COMPILER_RT_BUILTINS)
-  target_compile_definitions(vexc PRIVATE
-    VEX_DEFAULT_COMPILER_RT_BUILTINS="${VEX_COMPILER_RT_BUILTINS}"
-  )
+# Keep build-tree execution and installed execution on the same relocatable
+# resource layout. No build-machine absolute archive paths are compiled into
+# vexc or vexb.
+file(COPY "${CMAKE_CURRENT_SOURCE_DIR}/stdlib/"
+  DESTINATION "${CMAKE_CURRENT_BINARY_DIR}/std")
+
+if(VEX_COMPILER_RT_BUILTINS)
+  set(_vex_build_builtins_dir
+    "${CMAKE_CURRENT_BINARY_DIR}/runtime/builtins")
+  file(MAKE_DIRECTORY "${_vex_build_builtins_dir}")
+  configure_file("${VEX_COMPILER_RT_BUILTINS}"
+    "${_vex_build_builtins_dir}/${VEX_COMPILER_RT_INSTALL_NAME}" COPYONLY)
 endif()
 
 # ── Tools ─────────────────────────────────────────────────────────────────────

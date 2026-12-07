@@ -7,7 +7,7 @@ find_library(POLLY_LIBRARY
     HINTS
         ${LLVM_LIBRARY_DIR}
         ${LLVM_LIBRARY_DIRS}
-        /usr/lib/llvm-17/lib
+        /usr/lib/llvm-22/lib
         /usr/local/lib
         /opt/homebrew/opt/llvm/lib
 )
@@ -26,7 +26,7 @@ find_path(POLLY_INCLUDE_DIR
     NAMES polly/LinkAllPasses.h
     HINTS
         ${LLVM_INCLUDE_DIRS}
-        /usr/lib/llvm-17/include
+        /usr/lib/llvm-22/include
         /opt/homebrew/opt/llvm/include
 )
 

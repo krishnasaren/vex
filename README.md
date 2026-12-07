@@ -45,9 +45,9 @@ packages. For example:
 cmake -S . -B build \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_CXX_STANDARD=20 \
-  -DLLVM_DIR=/usr/lib/llvm-18/lib/cmake/llvm \
-  -DLLD_DIR=/usr/lib/llvm-18/lib/cmake/lld \
-  -DPolly_DIR=/usr/lib/llvm-18/lib/cmake/polly \
+  -DLLVM_DIR=/usr/lib/llvm-22/lib/cmake/llvm \
+  -DLLD_DIR=/usr/lib/llvm-22/lib/cmake/lld \
+  -DPolly_DIR=/usr/lib/llvm-22/lib/cmake/polly \
   -DVEX_BUILD_VEXC=ON \
   -DVEX_BUILD_VEXL=ON \
   -DVEX_BUILD_VEXB=ON \
@@ -76,6 +76,19 @@ If Compiler-RT builtins are not found automatically, provide the target archive:
 cmake -S . -B build \
   -DVEX_COMPILER_RT_BUILTINS=/path/to/libclang_rt.builtins-x86_64.a
 ```
+
+The installed Linux distribution bundles the LLVM shared library and its
+non-glibc shared-library dependency closure, embeds the selected LLD backends
+inside `libvexlinker`, includes Polly with the compiler, and installs the
+target-specific Compiler-RT builtins archive under `runtime/builtins/`.
+Both `libvexruntime.so` and the static `runtime/libvexruntime.a` are shipped;
+the compiler and builder use the static archive for self-contained executables.
+The release still uses the host Linux kernel and glibc ABI; it is not a
+replacement for a complete operating-system sysroot.
+
+Installed tools discover `runtime/` and `std/` relative to their executable.
+If the distribution is moved or invoked through a custom layout, pass its root
+explicitly with `--resource-dir <distribution-root>`.
 
 ## Project layout
 

@@ -4,6 +4,7 @@
 
 #include "vex/Driver/Options.h"
 #include "vex/Core/Version.h"
+#include "llvm/TargetParser/Host.h"
 
 #include <cstdio>
 #include <string>
@@ -48,6 +49,7 @@ void printHelp(const char* program) {
         "  -rdynamic              Export executable symbols to the dynamic symbol table\n"
         "  -s, --strip-all        Strip all symbols at link time\n"
         "  --sysroot <dir>        Set the target sysroot\n"
+        "  --resource-dir <dir>   Set the VEX distribution resource directory\n"
         "  -Wl,<arg>[,<arg>...]   Pass native linker arguments to in-process LLD\n"
         "  -nostdlib              Omit the VEX runtime and platform libraries\n"
         "  -nostartfiles          Omit VEX CRT/startup objects\n"
@@ -215,7 +217,7 @@ DriverOptions parseOptions(
 
         if (arg == "-dumpmachine") {
             std::fprintf(stdout, "%s\n", opts.target.empty()
-                ? "x86_64-unknown-linux-gnu" : opts.target.c_str());
+                ? llvm::sys::getDefaultTargetTriple().c_str() : opts.target.c_str());
             shouldExit = true;
             continue;
         }
@@ -339,6 +341,26 @@ DriverOptions parseOptions(
             }
 
             opts.target = std::string(value);
+            continue;
+        }
+
+        if (arg == "--resource-dir" || arg.starts_with("--resource-dir=")) {
+            std::string_view value;
+            if (arg == "--resource-dir") {
+                if (!getValue(i, argc, argv, arg, value, exitCode)) {
+                    shouldExit = true;
+                    return opts;
+                }
+            } else {
+                value = arg.substr(15);
+            }
+            if (value.empty()) {
+                std::fprintf(stderr, "vexc: error: --resource-dir requires a directory\n");
+                exitCode = 1;
+                shouldExit = true;
+                return opts;
+            }
+            opts.resourceDir = std::string(value);
             continue;
         }
 
@@ -478,6 +500,7 @@ DriverOptions parseOptions(
 
         if (arg == "--dynamic") {
             opts.staticLink = false;
+            opts.dynamicLink = true;
             continue;
         }
 
@@ -488,11 +511,13 @@ DriverOptions parseOptions(
 
         if (arg == "-static") {
             opts.staticLink = true;
+            opts.dynamicLink = false;
             continue;
         }
 
         if (arg == "-static-pie") {
             opts.staticLink = true;
+            opts.dynamicLink = false;
             opts.pie = true;
             continue;
         }
