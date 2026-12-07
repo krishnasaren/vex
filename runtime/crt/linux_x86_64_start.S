@@ -1,5 +1,6 @@
 /* VEX-owned Linux x86-64 process entry.
- * No GCC crt1.o/crti.o/crtn.o is used. libc remains a static link input.
+ * No GCC crt1.o/crti.o/crtn.o is used. libc is resolved by the selected
+ * link mode (dynamic by default; static only when explicitly requested).
  */
 .text
 .p2align 2
