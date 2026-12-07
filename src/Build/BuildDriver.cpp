@@ -209,7 +209,7 @@ int BuildDriver::run(const std::string& manifestPath, bool verbose,
         return 1;
     }
 
-if (!linkerOptions.shared) {
+    if (!linkerOptions.shared) {
 #ifdef VEX_DEFAULT_STARTUP_ARCHIVE
         const auto startup = resources::resolve(resourceRoot, VEX_DEFAULT_STARTUP_ARCHIVE);
         if (!resources::requireFile(startup, "VEX startup archive")) return 1;
