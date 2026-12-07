@@ -32,7 +32,8 @@ struct ManifestBuild {
     bool strip = false;
     bool lto = false;
     bool polly = false;
-    bool staticLink = false;
+    // Produce standalone executable files unless explicitly disabled.
+    bool staticLink = true;
 };
 
 struct ModuleManifest {
