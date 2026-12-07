@@ -53,7 +53,7 @@ std::unique_ptr<llvm::Module> CodeGen::lower(IRModule& vexMod) {
         return nullptr;
 
     if (opts_.enablePolly && opts_.optLevel == 0) {
-        llvm::errs() << "vexc: Polly requires optimization level O1 or higher\\n";
+        llvm::errs() << "vexc: Polly requires optimization level O1 or higher\n";
         return nullptr;
     }
     if ((opts_.optLevel > 0 || opts_.enablePGO) &&
