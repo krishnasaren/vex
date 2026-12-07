@@ -250,20 +250,20 @@ version = "0.1.0"
 
 [build]
 type = "static"
-source_dir = "src"
+scripts = ["src/math.vex"]
 output = "build/lib/libmath.a"
 build_dir = "build"
 target = "x86_64-unknown-linux-gnu"
 sysroot = "."
 
 [runtime]
-use_runtime = true
+use_runtime = false
 </build>
 ```
 
-A static library has no entry point. Omit `entry`. VEXB compiles its selected
-source graph and creates an archive that can be used by another build block or
-package.
+A static library has no entry point. Supply its source roots with
+`build.scripts`; VEXB compiles them and creates a deterministic `.a` archive.
+The consuming executable is responsible for linking the VEX runtime once.
 
 ### Shared library
 
@@ -275,49 +275,29 @@ version = "0.1.0"
 
 [build]
 type = "shared"
-source_dir = "src"
+scripts = ["src/graphics.vex"]
 output = "build/lib/libgraphics.so"
 build_dir = "build"
 target = "x86_64-unknown-linux-gnu"
 sysroot = "."
 
 [runtime]
-use_runtime = true
+use_runtime = false
 </build>
 ```
 
-A shared library also has no entry point. VEXB stages shared artifacts into
-the distribution output and configures the runtime search path for consuming
-outputs.
+A shared library has no entry point and must provide `build.scripts`. VEXB
+links the shared object without embedding the VEX runtime. The final executable
+must link the VEX runtime once; shared-library dependencies are not staged or
+resolved automatically by the current builder.
 
 ### External linking
 
-External link inputs belong inside the build block that uses them:
-
-```toml
-<build>
-[project]
-name = "native_app"
-version = "0.1.0"
-
-[build]
-type = "executable"
-entry = "src/main.vex"
-source_dir = "src"
-output = "build/bin/native_app"
-target = "x86_64-unknown-linux-gnu"
-sysroot = "."
-
-[external-linking.math]
-type = "shared"
-artifact = "/usr/lib/x86_64-linux-gnu/libm.so"
-target = "x86_64-unknown-linux-gnu"
-</build>
-```
-
-Supported external-linking forms include VEX static/shared artifacts and
-native static/shared libraries. Relative artifact and library paths are
-resolved from the project sysroot.
+The manifest parser retains `[external-linking.*]` metadata, but the current
+VEXB build driver does not yet resolve or link those entries. Use `vexl` for
+explicit native object/library linking, or provide the required library inputs
+through the compiler/linker API. Do not rely on the manifest table to add
+native libraries automatically.
 
 ## Packages
 
