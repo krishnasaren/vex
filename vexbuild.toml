@@ -25,7 +25,9 @@ sysroot = "."
 debug_info = true
 strip = false
 lto = false
-static_executable = false
+# Standalone executables are the default. Set false only when a dynamic
+# executable is intentionally required on a compatible host system.
+static_executable = true
 
 [profile.debug]
 optimization = "O0"
@@ -73,14 +75,14 @@ dist = "dist"
 # version = "0.1.0"
 # [build]
 # type = "shared"
-scripts = ["src/core/api.vex", "src/core/impl.vex"]
+# scripts = ["src/core/api.vex", "src/core/impl.vex"]
 # output = "build/lib/libvex_core.so"
 # build_dir = "build"
 # target = "x86_64-unknown-linux-gnu"
 # sysroot = "."
 # [runtime]
 # target = "x86_64-unknown-linux-gnu"
-# use_runtime = true
+# use_runtime = false
 # [packages]
 # directory = "packages"
 # dist = "dist"
