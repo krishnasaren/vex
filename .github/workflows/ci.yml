@@ -145,6 +145,11 @@ jobs:
           test -x "$PROJECT/direct-app"
           COMPILER_OUTPUT="$("$PROJECT/direct-app")"
           test "$COMPILER_OUTPUT" = "VEX release smoke test"
+          # Verify the linked Polly pass extension is activated by --polly.
+          env -u LD_LIBRARY_PATH "$PREFIX/bin/vexc" -O2 --polly "$PROJECT/src/main.vex" -o "$PROJECT/polly-app"
+          test -x "$PROJECT/polly-app"
+          POLLY_OUTPUT="$("$PROJECT/polly-app")"
+          test "$POLLY_OUTPUT" = "VEX release smoke test"
           # Validate deterministic static-archive output.
           STATIC_PROJECT="$RUNNER_TEMP/vex-static-smoke"
           env -u LD_LIBRARY_PATH "$PREFIX/bin/vexb" init "$STATIC_PROJECT"
