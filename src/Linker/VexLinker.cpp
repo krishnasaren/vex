@@ -85,6 +85,45 @@ VexLinker::buildArgs(const LinkerOptions& opts) {
     if (!opts.sysroot.empty())
         args.emplace_back("--sysroot=" + opts.sysroot);
 
+    // A dynamically linked ELF executable must name its runtime loader.
+    // Unlike clang, vexl calls LLD directly, so the compiler-driver default
+    // is not inferred for us. Static executables deliberately have no PT_INTERP.
+    if (!opts.shared && !opts.static_ && flavorForTriple(opts.target) == "elf" &&
+        contains(opts.target, "linux")) {
+        bool interpreterSupplied = false;
+        for (const auto& flag : opts.extraFlags) {
+            if (flag == "--dynamic-linker" ||
+                flag.rfind("--dynamic-linker=", 0) == 0 ||
+                flag == "-dynamic-linker") {
+                interpreterSupplied = true;
+                break;
+            }
+        }
+        if (!interpreterSupplied) {
+            const std::string arch = opts.target.substr(0, opts.target.find('-'));
+            const bool musl = contains(opts.target, "musl");
+            std::string interpreter;
+            if (musl) {
+                if (arch == "x86_64") interpreter = "/lib/ld-musl-x86_64.so.1";
+                else if (arch == "aarch64") interpreter = "/lib/ld-musl-aarch64.so.1";
+                else if (arch == "riscv64") interpreter = "/lib/ld-musl-riscv64.so.1";
+                else if (arch == "arm" || arch == "armv7") interpreter = "/lib/ld-musl-armhf.so.1";
+            } else {
+                if (arch == "x86_64") interpreter = "/lib64/ld-linux-x86-64.so.2";
+                else if (arch == "aarch64") interpreter = "/lib/ld-linux-aarch64.so.1";
+                else if (arch == "i386" || arch == "i686") interpreter = "/lib/ld-linux.so.2";
+                else if (arch == "riscv64") interpreter = "/lib/ld-linux-riscv64-lp64d.so.1";
+                else if (arch == "arm" || arch == "armv7") interpreter = "/lib/ld-linux-armhf.so.3";
+            }
+            if (interpreter.empty()) {
+                llvm::errs() << "vexl: error: no default dynamic loader is known for target "
+                             << opts.target << "; pass --dynamic-linker explicitly or use static linking\n";
+                return {};
+            }
+            args.emplace_back("--dynamic-linker=" + interpreter);
+        }
+    }
+
     if (opts.pie)
         args.emplace_back("-pie");
 
@@ -187,6 +226,15 @@ bool VexLinker::link(const LinkerOptions& opts) {
         return false;
     }
 
+    if (opts.static_) {
+        for (const auto& flag : opts.extraFlags) {
+            if (flag == "-Bdynamic" || flag == "--dynamic" || flag == "-dynamic") {
+                llvm::errs() << "vexl: error: dynamic linker mode conflicts with static executable mode\n";
+                return false;
+            }
+        }
+    }
+
     const std::string flavor =
         opts.flavor.empty() ? flavorForTriple(opts.target) : opts.flavor;
 
@@ -262,6 +310,10 @@ bool VexLinker::link(const LinkerOptions& opts) {
     }
 
     std::vector<std::string> strings = buildArgs(opts);
+    if (strings.empty()) {
+        llvm::errs() << "vexl: error: failed to construct linker arguments\n";
+        return false;
+    }
     strings.front() = programName;
     if (opts.verbose) {
     llvm::errs() << "vexl: final LLD arguments:\n";
