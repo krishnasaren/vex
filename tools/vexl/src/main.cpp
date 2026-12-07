@@ -37,10 +37,11 @@ static int createArchive(const std::vector<std::string>& objects,
         members.push_back(std::move(*member));
     }
     auto error = llvm::writeArchive(
-        output, members, /*WriteSymtab=*/true,
-        llvm::object::Archive::K_GNU,
-        /*Deterministic=*/true,
-        /*Thin=*/false);
+    output, members,
+    llvm::SymtabWritingMode::NormalSymtab,
+    llvm::object::Archive::K_GNU,
+    /*Deterministic=*/true,
+    /*Thin=*/false);
     if (error) {
         std::cerr << "vexl: error: cannot create static archive " << output
                   << ": " << llvm::toString(std::move(error)) << '\n';
