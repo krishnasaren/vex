@@ -85,8 +85,4 @@ bool PassPipeline::runLTOPasses(
     return run(module, level, false, false, {});
 }
 
-void PassPipeline::registerPollyPasses(llvm::PassBuilder& builder) {
-    PollyIntegration::registerPasses(builder);
-}
-
 } // namespace vex
