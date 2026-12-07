@@ -1,4 +1,11 @@
+
 #include "vex/CodeGen/LLVMContext.h"
+
+#include "llvm/ADT/StringRef.h"
+#include "llvm/TargetParser/Triple.h"
+
+#include <memory>
+#include <string>
 
 namespace vex {
 
@@ -8,10 +15,20 @@ LLVMContextWrapper::LLVMContextWrapper()
 LLVMContextWrapper::~LLVMContextWrapper() = default;
 
 std::unique_ptr<llvm::Module> LLVMContextWrapper::createModule(
-    std::string_view name, std::string_view triple) {
+    std::string_view name,
+    std::string_view triple) {
+
     auto module = std::make_unique<llvm::Module>(
-        llvm::StringRef(name.data(), name.size()), *ctx_);
-    module->setTargetTriple(llvm::StringRef(triple.data(), triple.size()));
+        llvm::StringRef(name.data(), name.size()),
+        *ctx_
+    );
+
+    if (!triple.empty()) {
+        module->setTargetTriple(
+            llvm::Triple(std::string(triple))
+        );
+    }
+
     return module;
 }
 
