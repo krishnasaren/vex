@@ -8,11 +8,21 @@
 #include <string_view>
 #include <vector>
 
+#if defined(VEX_LLD_HAS_ELF)
 LLD_HAS_DRIVER(elf);
+#endif
+#if defined(VEX_LLD_HAS_COFF)
 LLD_HAS_DRIVER(coff);
+#endif
+#if defined(VEX_LLD_HAS_MACHO)
 LLD_HAS_DRIVER(macho);
+#endif
+#if defined(VEX_LLD_HAS_MINGW)
 LLD_HAS_DRIVER(mingw);
+#endif
+#if defined(VEX_LLD_HAS_WASM)
 LLD_HAS_DRIVER(wasm);
+#endif
 
 namespace vex {
 namespace {
@@ -48,8 +58,7 @@ std::string VexLinker::flavorForTriple(std::string_view triple) {
     if (contains(triple, "linux") ||
         contains(triple, "freebsd") ||
         contains(triple, "netbsd") ||
-        contains(triple, "openbsd") ||
-        contains(triple, "unknown")) {
+        contains(triple, "openbsd")) {
         return "elf";
     }
 
@@ -144,35 +153,57 @@ bool VexLinker::link(const LinkerOptions& opts) {
     }
 
     lld::DriverDef drivers[] = {
-        {lld::Gnu,    &lld::elf::link},
-        {lld::MinGW,  &lld::mingw::link},
+#if defined(VEX_LLD_HAS_ELF)
+        {lld::Gnu, &lld::elf::link},
+#endif
+#if defined(VEX_LLD_HAS_MINGW)
+        {lld::MinGW, &lld::mingw::link},
+#endif
+#if defined(VEX_LLD_HAS_MACHO)
         {lld::Darwin, &lld::macho::link},
-        {lld::Wasm,   &lld::wasm::link},
-        {lld::WinLink,&lld::coff::link},
+#endif
+#if defined(VEX_LLD_HAS_WASM)
+        {lld::Wasm, &lld::wasm::link},
+#endif
+#if defined(VEX_LLD_HAS_COFF)
+        {lld::WinLink, &lld::coff::link},
+#endif
     };
 
-    lld::Flavor selectedFlavor;
     const char* programName = nullptr;
 
     if (flavor == "elf") {
-        selectedFlavor = lld::Gnu;
+#if defined(VEX_LLD_HAS_ELF)
         programName = "ld.lld";
+#else
+        programName = nullptr;
+#endif
     } else if (flavor == "mingw") {
-        selectedFlavor = lld::MinGW;
+#if defined(VEX_LLD_HAS_MINGW)
         programName = "ld.lld";
+#endif
     } else if (flavor == "coff") {
-        selectedFlavor = lld::WinLink;
+#if defined(VEX_LLD_HAS_COFF)
         programName = "lld-link";
+#endif
     } else if (flavor == "darwin") {
-        selectedFlavor = lld::Darwin;
+#if defined(VEX_LLD_HAS_MACHO)
         programName = "ld64.lld";
+#endif
     } else if (flavor == "wasm") {
-        selectedFlavor = lld::Wasm;
+#if defined(VEX_LLD_HAS_WASM)
         programName = "wasm-ld";
+#endif
     } else {
         llvm::errs()
             << "vexl: error: unsupported LLD flavor: "
             << flavor << '\n';
+        return false;
+    }
+
+    if (!programName) {
+        llvm::errs() << "vexl: error: LLD backend '" << flavor
+                     << "' is not included in this VEX build\\n";
         return false;
     }
 
