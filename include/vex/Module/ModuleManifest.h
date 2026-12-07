@@ -31,6 +31,7 @@ struct ManifestBuild {
     bool debugInfo = false;
     bool strip = false;
     bool lto = false;
+    bool polly = false;
     bool staticLink = false;
 };
 
@@ -44,6 +45,7 @@ struct ModuleManifest {
     std::string edition;      // language edition "2024"
 
     ManifestBuild build;
+    bool useRuntime = true;
 
     std::vector<ManifestDependency>         dependencies;
     std::vector<ManifestDependency>         devDependencies;

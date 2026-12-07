@@ -25,6 +25,34 @@ set(VEX_RUNTIME_SOURCES
 # a runtime libvexruntime.so dependency.
 add_library(vex_rt STATIC ${VEX_RUNTIME_SOURCES})
 
+if(VEX_BUILD_SHARED_LIBS)
+# Shared runtime for dynamically linked VEX programs. The process CRT shim is
+# intentionally excluded: it defines the executable entry wrapper, not a
+# reusable shared-library ABI.
+set(VEX_RUNTIME_SHARED_SOURCES ${VEX_RUNTIME_SOURCES})
+list(REMOVE_ITEM VEX_RUNTIME_SHARED_SOURCES src/vex_crt.c)
+add_library(vexruntime SHARED ${VEX_RUNTIME_SHARED_SOURCES})
+target_include_directories(vexruntime
+  PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:include>
+)
+set_target_properties(vexruntime PROPERTIES
+  VERSION 1.0.0
+  SOVERSION 1
+  OUTPUT_NAME vexruntime
+  C_STANDARD 11
+  C_STANDARD_REQUIRED ON
+)
+target_compile_options(vexruntime PRIVATE
+  -Wall -Wextra -Wno-unused-parameter
+  $<$<CONFIG:Release>:-O2 -DNDEBUG>
+  $<$<CONFIG:Debug>:-O0 -g3 -DVEX_DEBUG>
+)
+target_link_libraries(vexruntime PUBLIC pthread dl m)
+
+endif()
+
 # VEX-owned Linux x86-64 CRT archive. Keep this target platform-gated because
 # the source uses ELF assembly and is intentionally not a Windows CRT.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND
@@ -40,8 +68,6 @@ target_include_directories(vex_rt
 )
 
 set_target_properties(vex_rt PROPERTIES
-  VERSION   1.0.0
-  SOVERSION 1
   OUTPUT_NAME vexruntime
   C_STANDARD 11
   C_STANDARD_REQUIRED ON

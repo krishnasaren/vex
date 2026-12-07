@@ -17,7 +17,7 @@ if(_vex_runtime_targets)
 endif()
 
 set(_vex_library_targets)
-foreach(_target vexcore vexcompiler vexlinker vexbuild vpm_lib)
+foreach(_target vexcore vexcompiler vexlinker vexbuild vexruntime vpm_lib)
   if(TARGET ${_target})
     list(APPEND _vex_library_targets ${_target})
   endif()
@@ -42,35 +42,41 @@ if(VEX_BUILD_RUNTIME)
 endif()
 
 # ── LLVM shared library bundling ──────────────────────────────────────────────
-# Bundle libLLVM-18.so so the release is self-contained
-find_library(_llvm_so
-  NAMES "LLVM-${LLVM_VERSION_MAJOR}" "LLVM-${LLVM_VERSION}" LLVM
-  PATHS "${LLVM_LIBRARY_DIR}" NO_DEFAULT_PATH)
-if(_llvm_so)
-  install(FILES "${_llvm_so}"
-    DESTINATION "lib"
-    RENAME "libLLVM-${LLVM_VERSION_MAJOR}.so.${LLVM_VERSION}"
-  )
-  install(CODE "file(CREATE_LINK libLLVM-${LLVM_VERSION_MAJOR}.so.${LLVM_VERSION} \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/lib/libLLVM-${LLVM_VERSION_MAJOR}.so\" SYMBOLIC)")
+# Preserve the real SONAME symlink chain. ELF DT_NEEDED entries may refer to
+# libLLVM-<major>.so.<abi>, not the unversioned development symlink.
+if(_llvm_dylib)
+  get_filename_component(_vex_llvm_lib_dir "${_llvm_dylib}" DIRECTORY)
+  get_filename_component(_vex_llvm_lib_name "${_llvm_dylib}" NAME)
+  # DIRECTORY installation preserves the unversioned and SONAME symlinks
+  # alongside the real versioned shared object.
+  install(DIRECTORY "${_vex_llvm_lib_dir}/" DESTINATION "lib"
+    FILES_MATCHING PATTERN "${_vex_llvm_lib_name}*")
+else()
+  message(FATAL_ERROR "Cannot package LLVM: monolithic libLLVM was not found")
 endif()
 
 # ── Polly shared library bundling ─────────────────────────────────────────────
-if(VEX_HAS_POLLY AND _polly_lib)
-  install(FILES "${_polly_lib}"
-    DESTINATION "lib"
-  )
-endif()
-
-if(VEX_LLVM_ROOT)
-  file(GLOB _vex_llvm_shared_libraries
-    "${VEX_LLVM_ROOT}/lib/libLLVM*.so*"
-    "${VEX_LLVM_ROOT}/lib/libPolly*.so*"
-    "${VEX_LLVM_ROOT}/lib/liblld*.so*"
-    "${VEX_LLVM_ROOT}/lib/libLLD*.so*")
-  if(_vex_llvm_shared_libraries)
-    install(FILES ${_vex_llvm_shared_libraries} DESTINATION "lib")
+if(VEX_HAS_POLLY AND _polly_lib AND _polly_lib MATCHES "\\.a$")
+  install(FILES "${_polly_lib}" DESTINATION "lib")
+elseif(VEX_HAS_POLLY AND TARGET Polly)
+  get_target_property(_vex_polly_type Polly TYPE)
+  if(_vex_polly_type STREQUAL "SHARED_LIBRARY" OR
+     _vex_polly_type STREQUAL "MODULE_LIBRARY")
+    install(FILES "$<TARGET_FILE:Polly>" DESTINATION "lib")
   endif()
 endif()
+
+# Bundle LLVM/Polly shared-library dependencies shipped by the selected LLVM
+# distribution. LLD itself is linked statically into libvexlinker.
+if(VEX_LLVM_ROOT)
+  set(_vex_llvm_lib_dir "${VEX_LLVM_ROOT}/lib")
+else()
+  set(_vex_llvm_lib_dir "${LLVM_LIBRARY_DIR}")
+endif()
+install(DIRECTORY "${_vex_llvm_lib_dir}/" DESTINATION "lib"
+  FILES_MATCHING
+    PATTERN "libPolly*.so*"
+    PATTERN "libisl*.so*")
 
 # ── Compiler-RT builtins ──────────────────────────────────────────────────────
 if(VEX_COMPILER_RT_BUILTINS)
@@ -87,6 +93,9 @@ install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/stdlib/"
 
 # ── Headers ───────────────────────────────────────────────────────────────────
 install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/include/vex"
+  DESTINATION "include"
+)
+install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/runtime/include/"
   DESTINATION "include"
 )
 
@@ -114,17 +123,35 @@ install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE"
   DESTINATION "licenses" RENAME "VEX-LICENSE.txt")
 install(FILES "${VEX_LLVM_ROOT}/share/llvm/LICENSE.TXT"
   DESTINATION "licenses" RENAME "LLVM-LICENSE.txt" OPTIONAL)
+install(FILES
+  "/usr/share/doc/llvm-22/copyright"
+  DESTINATION "licenses" RENAME "LLVM-PACKAGE-COPYRIGHT.txt" OPTIONAL)
+install(FILES
+  "/usr/share/doc/liblld-22-dev/copyright"
+  DESTINATION "licenses" RENAME "LLD-PACKAGE-COPYRIGHT.txt" OPTIONAL)
+install(FILES
+  "/usr/share/doc/libpolly-22-dev/copyright"
+  DESTINATION "licenses" RENAME "POLLY-PACKAGE-COPYRIGHT.txt" OPTIONAL)
+install(FILES
+  "/usr/share/doc/libclang-rt-22-dev/copyright"
+  DESTINATION "licenses" RENAME "COMPILER-RT-PACKAGE-COPYRIGHT.txt" OPTIONAL)
 if(VEX_LLVM_SOURCE_DIR AND EXISTS "${VEX_LLVM_SOURCE_DIR}/LICENSE.TXT")
   install(FILES "${VEX_LLVM_SOURCE_DIR}/LICENSE.TXT"
     DESTINATION "licenses" RENAME "LLVM-LICENSE.txt")
 endif()
-install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/stdlib/"
-  DESTINATION "share/vex/stdlib"
-  FILES_MATCHING PATTERN "*.vex")
 
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/VERSION"
   "VEX ${PROJECT_VERSION}\nLLVM ${LLVM_VERSION}\n")
-install(FILES "${CMAKE_CURRENT_BINARY_DIR}/VERSION" DESTINATION ".")
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/BUILD-INFO"
+  "VEX_VERSION=${PROJECT_VERSION}\nLLVM_VERSION=${LLVM_VERSION}\n"
+  "LLD_IN_PROCESS=ON\nPOLLY_ENABLED=${VEX_HAS_POLLY}\n"
+  "VEX_RUNTIME_STATIC=runtime/libvexruntime.a\nVEX_RUNTIME_SHARED=lib/libvexruntime.so.1\n"
+  "COMPILER_RT_BUILTINS=${VEX_COMPILER_RT_RELATIVE_PATH}\n"
+  "TARGET=${VEX_TARGET_TRIPLE}\n")
+install(FILES
+  "${CMAKE_CURRENT_BINARY_DIR}/VERSION"
+  "${CMAKE_CURRENT_BINARY_DIR}/BUILD-INFO"
+  DESTINATION ".")
 
 # ── CPack for tarball creation ────────────────────────────────────────────────
 set(CPACK_PACKAGE_NAME        "VEX")

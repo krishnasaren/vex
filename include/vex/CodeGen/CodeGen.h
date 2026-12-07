@@ -88,7 +88,7 @@ private:
     const DriverOptions& opts_;
     std::unique_ptr<llvm::LLVMContext> llvmCtx_;
 
-    void runOptPipeline(llvm::Module& mod, int level);
+    bool runOptPipeline(llvm::Module& mod, int level);
 };
 
 } // namespace vex

@@ -32,9 +32,12 @@ using nlink_t = unsigned int;
 #include "llvm/Support/Error.h"
 #include "vex/Module/ImportResolver.h"
 #include "vex/Core/FileManager.h"
+#include "vex/Core/ResourcePaths.h"
 
 #include "llvm/Support/raw_ostream.h"
 #include "llvm/IR/Verifier.h"
+#include "llvm/TargetParser/Host.h"
+#include "llvm/TargetParser/Triple.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -171,7 +174,8 @@ static bool loadImportsForCLI(VexContext& context, ModuleDecl* module,
 static int linkObjects(
     const std::vector<std::string>& objectFiles,
     const DriverOptions& options,
-    const std::string& outputFile
+    const std::string& outputFile,
+    const fs::path& resourceRoot
 ) {
     if (objectFiles.empty()) {
         std::fprintf(stderr,
@@ -212,19 +216,38 @@ static int linkObjects(
     VexLinker linker(diagnostics);
     LinkerOptions linkerOptions;
     linkerOptions.outputPath = outputFile;
-    linkerOptions.target = options.target.empty() ? "x86_64-unknown-linux-gnu" : options.target;
+    linkerOptions.shared = options.outputKind == OutputKind::SharedLibrary;
+
+    const std::string hostTriple = llvm::sys::getDefaultTargetTriple();
+    const std::string requestedTriple =
+        options.target.empty() ? hostTriple : options.target;
+    linkerOptions.target = llvm::Triple::normalize(requestedTriple);
+
+    const llvm::Triple targetInfo(linkerOptions.target);
+    const llvm::Triple hostInfo(llvm::Triple::normalize(hostTriple));
+    if (!linkerOptions.shared &&
+        (targetInfo.getArch() != hostInfo.getArch() ||
+         targetInfo.getOS() != hostInfo.getOS() ||
+         targetInfo.getEnvironment() != hostInfo.getEnvironment()) &&
+        (!options.noStartFiles || options.useRuntime || !options.noDefaultLibs)) {
+        std::fprintf(stderr,
+            "vexc: error: target '%s' has no matching bundled CRT/runtime/Compiler-RT; "
+            "use a target-matched sysroot and provide all startup and system inputs, "
+            "or compile with -c\n",
+            linkerOptions.target.c_str());
+        return 1;
+    }
     linkerOptions.sysroot = options.sysroot;
     linkerOptions.inputObjects = objectFiles;
     linkerOptions.libraryPaths = options.libraryPaths;
     linkerOptions.libraries = options.libraries;
-    linkerOptions.shared = options.outputKind == OutputKind::SharedLibrary;
-    // Executables are standalone by default. Libraries retain their selected
-    // shared/static output mode, while an explicit -static also applies to a
-    // non-shared executable link.
-    linkerOptions.static_ = !linkerOptions.shared &&
-                            (options.staticLink ||
-                             options.outputKind == OutputKind::Executable);
+    // Keep system libraries dynamically linked by default. The VEX runtime,
+    // CRT startup archive and Compiler-RT builtins are bundled static inputs;
+    // this does not require a fully static glibc link. Honour -static only
+    // when the caller explicitly requests it.
+    linkerOptions.static_ = !linkerOptions.shared && options.staticLink;
     linkerOptions.lto = options.enableLTO;
+    linkerOptions.useVexRuntime = !linkerOptions.shared && options.useRuntime;
     linkerOptions.verbose = options.verbose;
     linkerOptions.pie = options.pie;
     linkerOptions.soname = options.soname;
@@ -238,20 +261,28 @@ static int linkObjects(
     if (options.noUndefined)
         linkerOptions.extraFlags.emplace_back("--no-undefined");
 
-    if (!linkerOptions.shared && options.useRuntime) {
+    if (!linkerOptions.shared) {
 #ifdef VEX_DEFAULT_RUNTIME_ARCHIVE
-        linkerOptions.inputObjects.emplace_back(VEX_DEFAULT_RUNTIME_ARCHIVE);
+        if (options.useRuntime) {
+            const auto path = resources::resolve(resourceRoot, VEX_DEFAULT_RUNTIME_ARCHIVE);
+            if (!resources::requireFile(path, "VEX runtime archive")) return 1;
+            linkerOptions.inputObjects.emplace_back(path.string());
+        }
 #endif
 #ifdef VEX_DEFAULT_COMPILER_RT_BUILTINS
-        linkerOptions.inputObjects.emplace_back(VEX_DEFAULT_COMPILER_RT_BUILTINS);
+        if (!options.noDefaultLibs) {
+            const auto path = resources::resolve(resourceRoot, VEX_DEFAULT_COMPILER_RT_BUILTINS);
+            if (!resources::requireFile(path, "Compiler-RT builtins archive")) return 1;
+            linkerOptions.inputObjects.emplace_back(path.string());
+        }
 #endif
 #ifdef VEX_DEFAULT_STARTUP_ARCHIVE
-        if (!options.noStartFiles)
-            linkerOptions.startupObjects.emplace_back(VEX_DEFAULT_STARTUP_ARCHIVE);
+        if (!options.noStartFiles) {
+            const auto path = resources::resolve(resourceRoot, VEX_DEFAULT_STARTUP_ARCHIVE);
+            if (!resources::requireFile(path, "VEX startup archive")) return 1;
+            linkerOptions.startupObjects.emplace_back(path.string());
+        }
 #endif
-
-        // The runtime uses the normal C/POSIX APIs. With --static these names
-        // resolve to static archives when the target sysroot provides them.
         if (!options.noDefaultLibs) {
             linkerOptions.libraries.emplace_back("c");
             linkerOptions.libraries.emplace_back("m");
@@ -337,9 +368,9 @@ static int compileFile(
             ? fs::absolute(fs::path(inputFile)).parent_path()
             : fs::path(context.opts().projectRoot);
         root = fs::weakly_canonical(root);
-        const fs::path stdlib = context.opts().stdlibPath.empty()
-            ? root / "stdlib" : fs::path(context.opts().stdlibPath);
-        resolver.addStdlibPath(stdlib.string());
+        resolver.addStdlibPath((root / "stdlib").string());
+        if (!context.opts().stdlibPath.empty())
+            resolver.addStdlibPath(context.opts().stdlibPath);
         resolver.addSearchPath((root / "packages").string());
         resolver.addSearchPath(root.string());
         std::unordered_set<std::string> active;
@@ -544,12 +575,21 @@ static int compileFile(
 // Main
 // ============================================================
 
+static int vexResourceAnchor() { return 0; }
+
 int main(int argc, char** argv) {
+    const auto resourceRoot = resources::installRoot(
+        argv[0], reinterpret_cast<void*>(reinterpret_cast<std::uintptr_t>(&vexResourceAnchor)));
+    if (resourceRoot.empty()) {
+        std::fprintf(stderr, "vexc: error: cannot determine executable installation directory\n");
+        return 1;
+    }
     // --------------------------------------------------------
     // Phase 0: Parse arguments
     // --------------------------------------------------------
 
     CompilationJob job;
+    job.compilerOptions.stdlibPath = (resourceRoot / "std").string();
 
     bool shouldExit = false;
     int exitCode = 0;
@@ -581,7 +621,7 @@ int main(int argc, char** argv) {
                 "vexc: error: --link-only requires object inputs and -o output\n");
             return 1;
         }
-        return linkObjects(options.inputFiles, options, options.outputFile);
+        return linkObjects(options.inputFiles, options, options.outputFile, resourceRoot);
     }
 
     if (options.inputFiles.empty()) {
@@ -711,7 +751,8 @@ int main(int argc, char** argv) {
         result = linkObjects(
             objectFiles,
             options,
-            output
+            output,
+            resourceRoot
         );
 
         // Remove temporary object files.

@@ -6,7 +6,8 @@ namespace vex {
 
 class BuildDriver {
 public:
-    static int run(const std::string& manifestPath, bool verbose);
+    static int run(const std::string& manifestPath, bool verbose,
+                   const std::string& resourceRoot);
 };
 
 } // namespace vex

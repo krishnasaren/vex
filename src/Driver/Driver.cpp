@@ -88,12 +88,16 @@ static void configureImportSearchPaths(VexContext& vctx,
         : fs::path(vctx.opts().projectRoot);
     root = fs::weakly_canonical(root);
 
-    const fs::path stdlib = vctx.opts().stdlibPath.empty()
-        ? root / "stdlib" : fs::path(vctx.opts().stdlibPath);
-
-    // Search order is intentional and is part of the language contract:
-    // <project>/stdlib/std first, then <project>/packages/std.
-    resolver.addStdlibPath(stdlib.string());
+    // Search project-local modules first, then the installed distribution
+    // standard library. This keeps project overrides possible while making
+    // the extracted VEX release self-contained.
+    const fs::path projectStdlib = root / "stdlib";
+    resolver.addStdlibPath(projectStdlib.string());
+    if (!vctx.opts().stdlibPath.empty()) {
+        const fs::path installedStdlib = fs::path(vctx.opts().stdlibPath);
+        if (installedStdlib != projectStdlib)
+            resolver.addStdlibPath(installedStdlib.string());
+    }
     resolver.addSearchPath((root / "packages").string());
     resolver.addSearchPath(root.string());
 }
@@ -184,7 +188,8 @@ static ModuleDecl* parseCompilationUnit(VexContext& vctx,
 // Map CompilerOptions → DriverOptions for CodeGen
 static DriverOptions toDriverOptions(const CompilerOptions& co) {
     DriverOptions d;
-    d.target   = co.targetString();
+    d.target   = co.targetTriple.empty() ? co.targetString() : co.targetTriple;
+    d.enablePolly = co.enablePolly;
     switch (co.optLevel) {
     case CompilerOptions::OptLevel::O0: d.optLevel = 0; break;
     case CompilerOptions::OptLevel::O1: d.optLevel = 1; break;

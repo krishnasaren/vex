@@ -20,6 +20,9 @@
 
 /* VEX currently emits a C-ABI `int main(void)` entry for programs. */
 extern int main(void);
+/* Runtime entry points are optional when a program uses --no-runtime. */
+extern void vex_rt_init(int argc, char** argv) VEX_CRT_WEAK;
+extern void vex_rt_fini(void) VEX_CRT_WEAK;
 
 typedef void (*vex_crt_callback)(void);
 
@@ -62,7 +65,7 @@ void vex_crt_init(void) {
 VEX_CRT_HIDDEN VEX_CRT_NOINLINE
 void vex_crt_fini(void) {
     vex_crt_run_fini_array();
-    vex_rt_fini();
+    if (vex_rt_fini) vex_rt_fini();
 }
 
 VEX_CRT_HIDDEN VEX_CRT_NOINLINE
@@ -73,7 +76,7 @@ int vex_crt_main(int argc, char** argv, char** envp) {
     if (argc < 0 || argv == NULL) return 127;
 
     (void)envp;
-    vex_rt_init(argc, argv);
+    if (vex_rt_init) vex_rt_init(argc, argv);
     /* __libc_start_main invokes vex_crt_fini after this returns, including
        when user code calls exit(). */
     return main();

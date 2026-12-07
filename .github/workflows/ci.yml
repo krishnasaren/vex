@@ -17,13 +17,13 @@ permissions:
 jobs:
   build:
     name: Build and Test
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Install LLVM 22 dependencies
+      - name: Install base build dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y \
@@ -31,6 +31,33 @@ jobs:
             cmake \
             ninja-build \
             git \
+            wget \
+            ca-certificates \
+            gnupg \
+            lsb-release \
+            gdb
+
+      - name: Add official LLVM 22 repository
+        shell: bash
+        run: |
+          set -euo pipefail
+          CODENAME="$(lsb_release -sc)"
+          if [[ "$CODENAME" != "noble" ]]; then
+            echo "::error::Expected Ubuntu 24.04 (noble), got $CODENAME"
+            exit 1
+          fi
+          sudo install -d -m 0755 /etc/apt/keyrings
+          wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key \
+            | gpg --dearmor \
+            | sudo tee /etc/apt/keyrings/llvm.gpg >/dev/null
+          sudo chmod 0644 /etc/apt/keyrings/llvm.gpg
+          echo "deb [signed-by=/etc/apt/keyrings/llvm.gpg] https://apt.llvm.org/noble/ llvm-toolchain-noble-22 main" \
+            | sudo tee /etc/apt/sources.list.d/llvm22.list
+          sudo apt-get update
+
+      - name: Install LLVM 22 dependencies
+        run: |
+          sudo apt-get install -y \
             llvm-22-dev \
             lld-22 \
             liblld-22-dev \
@@ -56,6 +83,7 @@ jobs:
           echo "LLD_DIR=$(dirname "$LLD_CONFIG")" >> "$GITHUB_ENV"
           echo "Polly_DIR=$(dirname "$POLLY_CONFIG")" >> "$GITHUB_ENV"
           echo "VEX_COMPILER_RT_BUILTINS=$BUILTINS" >> "$GITHUB_ENV"
+          echo "VEX_LLVM_ROOT=/usr/lib/llvm-22" >> "$GITHUB_ENV"
 
       - name: Configure CMake
         run: |
@@ -65,6 +93,7 @@ jobs:
             -DLLD_DIR="$LLD_DIR" \
             -DPolly_DIR="$Polly_DIR" \
             -DVEX_COMPILER_RT_BUILTINS="$VEX_COMPILER_RT_BUILTINS" \
+            -DVEX_LLVM_ROOT="$VEX_LLVM_ROOT" \
             -DVEX_ENABLE_POLLY=ON \
             -DVEX_BUILD_TESTS=ON \
             -DVEX_BUILD_RUNTIME=ON \
@@ -79,3 +108,74 @@ jobs:
           ctest --test-dir build \
             --output-on-failure \
             --parallel 2
+
+      - name: Test installed relocatable toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          STAGE="$RUNNER_TEMP/vex-stage"
+          DIST="$RUNNER_TEMP/VEX-ci-linux-x86_64"
+          EXTRACT="$RUNNER_TEMP/vex-relocated"
+          PROJECT="$RUNNER_TEMP/vex-smoke-project"
+
+          rm -rf "$STAGE" "$DIST" "$EXTRACT" "$PROJECT"
+          cmake --install build --prefix "$STAGE"
+          test -d "$STAGE/std"
+          test -f "$STAGE/std/std/io.vex"
+          test -f "$STAGE/include/vex_rt.h"
+          test -e "$STAGE/lib/libvexruntime.so.1"
+          nm -D "$STAGE/lib/libvexruntime.so.1" | grep -q ' vex_println$'
+          mkdir -p "$DIST" "$EXTRACT"
+          cp -a "$STAGE/." "$DIST/"
+          tar -czf "$RUNNER_TEMP/VEX-ci-linux-x86_64.tar.gz" -C "$RUNNER_TEMP" VEX-ci-linux-x86_64
+          tar -xzf "$RUNNER_TEMP/VEX-ci-linux-x86_64.tar.gz" -C "$EXTRACT"
+          PREFIX="$EXTRACT/VEX-ci-linux-x86_64"
+
+          cd "$RUNNER_TEMP"
+          env -u LD_LIBRARY_PATH "$PREFIX/bin/vexc" --version
+          env -u LD_LIBRARY_PATH "$PREFIX/bin/vexl" --version
+          env -u LD_LIBRARY_PATH "$PREFIX/bin/vexb" init "$PROJECT"
+          env -u LD_LIBRARY_PATH "$PREFIX/bin/vexb" --conf "$PROJECT/vexbuild.toml" --verbose
+          test -x "$PROJECT/build/bin/app"
+          # Capture a native backtrace if the freshly linked executable crashes.
+          gdb --quiet --batch -ex "set pagination off" -ex run -ex "bt full" \
+            --args "$PROJECT/build/bin/app" || true
+          BUILDER_OUTPUT="$("$PROJECT/build/bin/app")"
+          test "$BUILDER_OUTPUT" = "VEX release smoke test"
+
+          # Exercise vexc's direct compile/link path with the bundled static VEX runtime and dynamic system libc.
+          env -u LD_LIBRARY_PATH "$PREFIX/bin/vexc" "$PROJECT/src/main.vex" -o "$PROJECT/direct-app"
+          test -x "$PROJECT/direct-app"
+          COMPILER_OUTPUT="$("$PROJECT/direct-app")"
+          test "$COMPILER_OUTPUT" = "VEX release smoke test"
+          # Verify the linked Polly pass extension is activated by --polly.
+          env -u LD_LIBRARY_PATH "$PREFIX/bin/vexc" -O2 --polly "$PROJECT/src/main.vex" -o "$PROJECT/polly-app"
+          test -x "$PROJECT/polly-app"
+          POLLY_OUTPUT="$("$PROJECT/polly-app")"
+          test "$POLLY_OUTPUT" = "VEX release smoke test"
+          # Validate deterministic static-archive output.
+          STATIC_PROJECT="$RUNNER_TEMP/vex-static-smoke"
+          env -u LD_LIBRARY_PATH "$PREFIX/bin/vexb" init "$STATIC_PROJECT"
+          sed -i 's/type = "executable"/type = "static"/; s#build/bin/app#build/lib/libsmoke.a#' "$STATIC_PROJECT/vexbuild.toml"
+          env -u LD_LIBRARY_PATH "$PREFIX/bin/vexb" --conf "$STATIC_PROJECT/vexbuild.toml"
+          test -f "$STATIC_PROJECT/build/lib/libsmoke.a"
+          ar t "$STATIC_PROJECT/build/lib/libsmoke.a" | grep -q 'main_0.o'
+
+          # Shared libraries intentionally do not embed the VEX runtime.
+          SHARED_PROJECT="$RUNNER_TEMP/vex-shared-smoke"
+          env -u LD_LIBRARY_PATH "$PREFIX/bin/vexb" init "$SHARED_PROJECT"
+          sed -i 's/type = "executable"/type = "shared"/; s#build/bin/app#build/lib/libsmoke.so#' "$SHARED_PROJECT/vexbuild.toml"
+          printf '\n[runtime]\nuse_runtime = false\n' >> "$SHARED_PROJECT/vexbuild.toml"
+          env -u LD_LIBRARY_PATH "$PREFIX/bin/vexb" --conf "$SHARED_PROJECT/vexbuild.toml"
+          test -f "$SHARED_PROJECT/build/lib/libsmoke.so"
+          nm -D --undefined-only "$SHARED_PROJECT/build/lib/libsmoke.so" | grep -q 'vex_println'
+
+
+          while IFS= read -r -d '' binary; do
+            if file "$binary" | grep -q ELF && ldd "$binary" 2>&1 | grep -q "not found"; then
+              echo "::error::Unresolved dependency in $binary"
+              ldd "$binary"
+              exit 1
+            fi
+          done < <(find "$PREFIX/bin" "$PREFIX/lib" -type f -print0)

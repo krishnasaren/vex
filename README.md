@@ -34,7 +34,14 @@ Linux is the supported build and test platform.
 - Git
 
 LLVM components must come from compatible builds. LLVM, LLD, Polly, and
-Compiler-RT should use the same LLVM version and target configuration.
+Compiler-RT must use the same LLVM version and target configuration.
+
+The current production release target is **x86_64-unknown-linux-gnu** on
+Ubuntu 24.04 or a compatible Linux distribution. Other targets are not
+advertised as supported until the matching LLVM backend, LLD driver, sysroot,
+system libraries, VEX CRT/runtime, and Compiler-RT builtins are available.
+The project builder rejects ABI-incompatible target triples rather than
+silently linking host runtime objects into a cross-target executable.
 
 ## Building VEX
 
@@ -45,9 +52,10 @@ packages. For example:
 cmake -S . -B build \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_CXX_STANDARD=20 \
-  -DLLVM_DIR=/usr/lib/llvm-18/lib/cmake/llvm \
-  -DLLD_DIR=/usr/lib/llvm-18/lib/cmake/lld \
-  -DPolly_DIR=/usr/lib/llvm-18/lib/cmake/polly \
+  -DLLVM_DIR=/usr/lib/llvm-22/lib/cmake/llvm \
+  -DVEX_LLVM_ROOT=/usr/lib/llvm-22 \
+  -DLLD_DIR=/usr/lib/llvm-22/lib/cmake/lld \
+  -DPolly_DIR=/usr/lib/llvm-22/lib/cmake/polly \
   -DVEX_BUILD_VEXC=ON \
   -DVEX_BUILD_VEXL=ON \
   -DVEX_BUILD_VEXB=ON \
@@ -76,6 +84,34 @@ If Compiler-RT builtins are not found automatically, provide the target archive:
 cmake -S . -B build \
   -DVEX_COMPILER_RT_BUILTINS=/path/to/libclang_rt.builtins-x86_64.a
 ```
+
+## Release layout
+
+The Linux release archive extracts into a versioned directory:
+
+```text
+VEX-1.0.0-linux-x86_64/
+├── bin/          # vexc, vexl, vexb, vpm
+├── lib/          # VEX shared runtime/compiler/linker, monolithic LLVM, Polly dependencies
+├── runtime/      # Static VEX runtime, CRT startup archive, Compiler-RT builtins
+├── std/          # VEX standard library sources
+├── include/      # VEX public and runtime headers
+├── docs/
+├── examples/
+└── licenses/
+```
+
+LLD's selected static driver libraries are embedded in `libvexlinker`; the
+release does not require an external `ld.lld` executable. Compiler-RT builtins
+are shipped as target-specific static archives. Toolchain resource archives
+are resolved relative to the extracted installation prefix, not the original
+build directory. Set `VEX_RESOURCE_DIR` only when deliberately overriding
+that resource root.
+
+Polly is linked into the compiler toolchain and enabled in the LLVM
+optimization pipeline when `--polly` is requested. LTO and PGO requests are
+rejected until the VEX object pipeline implements the corresponding
+bitcode/profile flow; they are not silently treated as successful features.
 
 ## Project layout
 
@@ -153,8 +189,9 @@ CRT startup archive. It then links static C/POSIX libraries, so no GCC
 `crt1.o`/`crti.o`/`crtn.o` or VEX runtime `.so` is required for the generated
 executable. `-shared` is reserved for shared-library output.
 
-Use `-nostdlib` or `--no-runtime` only when providing a custom startup and
-runtime link plan. A truly portable single-file Linux binary still depends on
+Use `--no-runtime` to omit only the VEX runtime archive while retaining the
+platform CRT and system libraries. Use `-nostdlib` only when providing a custom
+startup and complete system-library link plan. A truly portable single-file Linux binary still depends on
 the target platform's ability to provide static libc and other requested
 system archives; the compiler reports missing startup or archive files through
 the integrated linker.
@@ -186,7 +223,6 @@ version = "0.1.0"
 [build]
 type = "executable"
 entry = "src/main.vex"
-source_dir = "src"
 output = "build/bin/hello"
 build_dir = "build"
 target = "x86_64-unknown-linux-gnu"
@@ -194,10 +230,6 @@ sysroot = "."
 
 [runtime]
 use_runtime = true
-
-[packages]
-directory = "packages"
-dist = "dist"
 </build>
 ```
 
@@ -214,20 +246,20 @@ version = "0.1.0"
 
 [build]
 type = "static"
-source_dir = "src"
+scripts = ["src/math.vex"]
 output = "build/lib/libmath.a"
 build_dir = "build"
 target = "x86_64-unknown-linux-gnu"
 sysroot = "."
 
 [runtime]
-use_runtime = true
+use_runtime = false
 </build>
 ```
 
-A static library has no entry point. Omit `entry`. VEXB compiles its selected
-source graph and creates an archive that can be used by another build block or
-package.
+A static library has no entry point. Supply its source roots with
+`build.scripts`; VEXB compiles them and creates a deterministic `.a` archive.
+The consuming executable is responsible for linking the VEX runtime once.
 
 ### Shared library
 
@@ -239,66 +271,39 @@ version = "0.1.0"
 
 [build]
 type = "shared"
-source_dir = "src"
+scripts = ["src/graphics.vex"]
 output = "build/lib/libgraphics.so"
 build_dir = "build"
 target = "x86_64-unknown-linux-gnu"
 sysroot = "."
 
 [runtime]
-use_runtime = true
+use_runtime = false
 </build>
 ```
 
-A shared library also has no entry point. VEXB stages shared artifacts into
-the distribution output and configures the runtime search path for consuming
-outputs.
+A shared library has no entry point and must provide `build.scripts`. VEXB
+links the shared object without embedding the VEX runtime. The final executable
+must link the VEX runtime once; shared-library dependencies are not staged or
+resolved automatically by the current builder.
 
 ### External linking
 
-External link inputs belong inside the build block that uses them:
-
-```toml
-<build>
-[project]
-name = "native_app"
-version = "0.1.0"
-
-[build]
-type = "executable"
-entry = "src/main.vex"
-source_dir = "src"
-output = "build/bin/native_app"
-target = "x86_64-unknown-linux-gnu"
-sysroot = "."
-
-[external-linking.math]
-type = "shared"
-artifact = "/usr/lib/x86_64-linux-gnu/libm.so"
-target = "x86_64-unknown-linux-gnu"
-</build>
-```
-
-Supported external-linking forms include VEX static/shared artifacts and
-native static/shared libraries. Relative artifact and library paths are
-resolved from the project sysroot.
+The manifest parser retains `[external-linking.*]` metadata, but the current
+VEXB build driver does not yet resolve or link those entries. Use `vexl` for
+explicit native object/library linking, or provide the required library inputs
+through the compiler/linker API. Do not rely on the manifest table to add
+native libraries automatically.
 
 ## Packages
 
-Packages are placed under the project `packages/` directory. A package may
-contain VEX source, a precompiled static artifact, a precompiled shared
-artifact, or native external-linking material. Its own manifest records its
-source and artifact information.
-
-VEXB can use an existing precompiled package or rebuild a source package when
-the package manifest requests rebuilding. Static package artifacts are
-combined into the consuming static output when appropriate. Shared package
-artifacts are staged under the distribution directory and linked with the
-consumer.
-
-There is intentionally no ordinary dependency table. VEX source dependencies
-are handled by imports; unresolved native symbols are handled by explicit
-`[external-linking.<name>]` tables.
+`vpm` can manage package metadata and transfer package artifacts, but the
+current `vexb` build driver does not yet resolve manifest dependencies,
+rebuild source packages, or stage transitive shared-package dependencies
+automatically. Treat package artifacts as explicit build inputs until that
+resolver is implemented. The `[external-linking.*]` manifest tables are also
+retained as metadata only; they are not currently translated into linker
+arguments by `vexb`.
 
 ## `vpm`
 

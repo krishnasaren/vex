@@ -10,7 +10,7 @@ class PollyIntegration {
 public:
     static bool isAvailable();
 
-    static void registerPasses(llvm::PassBuilder& builder);
+    static bool registerPasses(llvm::PassBuilder& builder);
 
     static bool run(llvm::Module& module);
 };

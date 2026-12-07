@@ -23,6 +23,7 @@ struct CompilerOptions {
     // Target
     TargetOS   targetOS   = TargetOS::Linux;
     TargetArch targetArch = TargetArch::X86_64;
+    std::string targetTriple; // Canonical LLVM target triple; empty uses targetString().
 
     // Optimization level (matches VEX build flags)
     enum class OptLevel : uint8_t { O0, O1, O2, O3, Os };

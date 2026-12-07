@@ -34,13 +34,20 @@ bool PassPipeline::run(
     bool enablePGO,
     std::string_view pgoProfile) {
 
-    (void)enablePGO;
-    (void)pgoProfile;
+    // PGO is not wired into this pipeline yet. Do not silently report a
+    // successful optimized build when the caller explicitly requested it.
+    if (enablePGO) {
+        (void)pgoProfile;
+        return false;
+    }
 
     llvm::PassBuilder builder;
 
-    if (enablePolly && PollyIntegration::isAvailable())
-        PollyIntegration::registerPasses(builder);
+    if (enablePolly) {
+        if (!PollyIntegration::isAvailable() ||
+            !PollyIntegration::registerPasses(builder))
+            return false;
+    }
 
     llvm::LoopAnalysisManager loopAnalysisManager;
     llvm::FunctionAnalysisManager functionAnalysisManager;
@@ -76,10 +83,6 @@ bool PassPipeline::runLTOPasses(
     llvm::Module& module,
     OptLevel level) {
     return run(module, level, false, false, {});
-}
-
-void PassPipeline::registerPollyPasses(llvm::PassBuilder& builder) {
-    PollyIntegration::registerPasses(builder);
 }
 
 } // namespace vex

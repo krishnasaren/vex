@@ -4,15 +4,27 @@
 #include "lld/Common/Driver.h"
 #include "llvm/Support/raw_ostream.h"
 
+#include <filesystem>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <vector>
 
+#if defined(VEX_LLD_HAS_ELF)
 LLD_HAS_DRIVER(elf);
+#endif
+#if defined(VEX_LLD_HAS_COFF)
 LLD_HAS_DRIVER(coff);
+#endif
+#if defined(VEX_LLD_HAS_MACHO)
 LLD_HAS_DRIVER(macho);
+#endif
+#if defined(VEX_LLD_HAS_MINGW)
 LLD_HAS_DRIVER(mingw);
+#endif
+#if defined(VEX_LLD_HAS_WASM)
 LLD_HAS_DRIVER(wasm);
+#endif
 
 namespace vex {
 namespace {
@@ -48,8 +60,7 @@ std::string VexLinker::flavorForTriple(std::string_view triple) {
     if (contains(triple, "linux") ||
         contains(triple, "freebsd") ||
         contains(triple, "netbsd") ||
-        contains(triple, "openbsd") ||
-        contains(triple, "unknown")) {
+        contains(triple, "openbsd")) {
         return "elf";
     }
 
@@ -77,9 +88,6 @@ VexLinker::buildArgs(const LinkerOptions& opts) {
     if (opts.pie)
         args.emplace_back("-pie");
 
-    if (opts.lto)
-        args.emplace_back("--lto-O2");
-
     if (!opts.soname.empty()) {
         args.emplace_back("-soname");
         args.emplace_back(opts.soname);
@@ -95,10 +103,51 @@ VexLinker::buildArgs(const LinkerOptions& opts) {
         args.emplace_back(opts.entryPoint);
     }
 
+    // LLD's GNU driver does not reliably infer Debian/Ubuntu multiarch
+    // library directories when called through lldMain (unlike a compiler
+    // driver). Add the target's sysroot library directories explicitly so
+    // ordinary system libraries such as libc, libm and libdl resolve.
     for (const auto& path : opts.libraryPaths)
         args.emplace_back("-L" + path);
 
+    if (flavorForTriple(opts.target) == "elf") {
+        namespace fs = std::filesystem;
+        const fs::path root = opts.sysroot.empty() ? fs::path("/") : fs::path(opts.sysroot);
+        const std::string arch = opts.target.substr(0, opts.target.find('-'));
+        const std::string multiarch = arch + "-linux-gnu";
+        const std::vector<fs::path> defaults = {
+            root / "lib" / multiarch,
+            root / "usr" / "lib" / multiarch,
+            root / "lib64",
+            root / "usr" / "lib64",
+            root / "lib",
+            root / "usr" / "lib"
+        };
+        for (const auto& directory : defaults) {
+            std::error_code ec;
+            if (fs::is_directory(directory, ec))
+                args.emplace_back("-L" + directory.string());
+        }
+    }
+
+    const std::string selectedFlavor =
+        opts.flavor.empty() ? flavorForTriple(opts.target) : opts.flavor;
+    if (opts.useVexRuntime && selectedFlavor == "elf") {
+        // Weak CRT references do not pull members from a static archive.
+        // Force the runtime initialization object into the final executable.
+        args.emplace_back("-u");
+        args.emplace_back("vex_rt_init");
+    }
+
     if (!opts.startupObjects.empty()) {
+        const std::string flavor =
+            opts.flavor.empty() ? flavorForTriple(opts.target) : opts.flavor;
+        // Startup is supplied as an archive. The ELF entry symbol is not an
+        // ordinary undefined reference, so explicitly force its extraction.
+        if (flavor == "elf") {
+            args.emplace_back("-u");
+            args.emplace_back("_start");
+        }
         for (const auto& startup : opts.startupObjects)
             args.emplace_back(startup);
     }
@@ -127,6 +176,11 @@ bool VexLinker::link(const LinkerOptions& opts) {
         return false;
     }
 
+    if (opts.lto) {
+        llvm::errs() << "vexl: error: LTO is not available until VEX emits LTO-capable bitcode objects\n";
+        return false;
+    }
+
     if (opts.shared && opts.static_) {
         llvm::errs()
             << "vexl: error: shared and static output modes conflict\n";
@@ -143,36 +197,67 @@ bool VexLinker::link(const LinkerOptions& opts) {
         return false;
     }
 
+    // The current VEX argument translator and packaged CRT/sysroot contract
+    // are ELF/Linux-specific. A linked LLD driver alone does not make another
+    // platform's ABI or startup-file handling production-ready.
+    if (flavor != "elf") {
+        llvm::errs() << "vexl: error: target flavor '" << flavor
+                     << "' is not enabled by this VEX release; ELF/Linux is supported\n";
+        return false;
+    }
+
     lld::DriverDef drivers[] = {
-        {lld::Gnu,    &lld::elf::link},
-        {lld::MinGW,  &lld::mingw::link},
+#if defined(VEX_LLD_HAS_ELF)
+        {lld::Gnu, &lld::elf::link},
+#endif
+#if defined(VEX_LLD_HAS_MINGW)
+        {lld::MinGW, &lld::mingw::link},
+#endif
+#if defined(VEX_LLD_HAS_MACHO)
         {lld::Darwin, &lld::macho::link},
-        {lld::Wasm,   &lld::wasm::link},
-        {lld::WinLink,&lld::coff::link},
+#endif
+#if defined(VEX_LLD_HAS_WASM)
+        {lld::Wasm, &lld::wasm::link},
+#endif
+#if defined(VEX_LLD_HAS_COFF)
+        {lld::WinLink, &lld::coff::link},
+#endif
     };
 
-    lld::Flavor selectedFlavor;
     const char* programName = nullptr;
 
     if (flavor == "elf") {
-        selectedFlavor = lld::Gnu;
+#if defined(VEX_LLD_HAS_ELF)
         programName = "ld.lld";
+#else
+        programName = nullptr;
+#endif
     } else if (flavor == "mingw") {
-        selectedFlavor = lld::MinGW;
+#if defined(VEX_LLD_HAS_MINGW)
         programName = "ld.lld";
+#endif
     } else if (flavor == "coff") {
-        selectedFlavor = lld::WinLink;
+#if defined(VEX_LLD_HAS_COFF)
         programName = "lld-link";
+#endif
     } else if (flavor == "darwin") {
-        selectedFlavor = lld::Darwin;
+#if defined(VEX_LLD_HAS_MACHO)
         programName = "ld64.lld";
+#endif
     } else if (flavor == "wasm") {
-        selectedFlavor = lld::Wasm;
+#if defined(VEX_LLD_HAS_WASM)
         programName = "wasm-ld";
+#endif
     } else {
         llvm::errs()
             << "vexl: error: unsupported LLD flavor: "
             << flavor << '\n';
+        return false;
+    }
+
+    if (!programName) {
+        llvm::errs() << "vexl: error: LLD backend '" << flavor
+                     << "' is not included in this VEX build\n";
         return false;
     }
 
@@ -192,6 +277,12 @@ bool VexLinker::link(const LinkerOptions& opts) {
         llvm::errs()
             << "vexl: selected LLD flavor: " << flavor
             << ", return code: " << result.retCode << '\n';
+    }
+
+    if (!result.canRunAgain) {
+        llvm::errs()
+            << "vexl: fatal: LLD reported that its internal state is unsafe for another link operation\n";
+        return false;
     }
 
     return result.retCode == 0;

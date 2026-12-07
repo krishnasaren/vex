@@ -1,4 +1,5 @@
 #include "vex/Build/BuildDriver.h"
+#include "vex/Core/ResourcePaths.h"
 #include <iostream>
 #include <filesystem>
 #include <fstream>
@@ -28,7 +29,10 @@ static int initProject(const fs::path& root) {
        "build_dir = \"build\"\n";
     std::ofstream source(root / "src" / "main.vex");
     if (!source) { std::cerr << "vexb: error: cannot create src/main.vex\n"; return 1; }
-    source << "fn main() {\n}\n";
+    source << "import std::io\n\n"
+              "fn main() {\n"
+              "    io.println(\"VEX release smoke test\");\n"
+              "}\n";
     std::cout << "vexb: initialized " << root << '\n';
     return 0;
 }
@@ -45,7 +49,15 @@ static int cleanProject(const fs::path& config) {
     return 0;
 }
 
+static int vexBuilderResourceAnchor() { return 0; }
+
 int main(int argc, char** argv) {
+    const auto resourceRoot = vex::resources::installRoot(
+        argv[0], reinterpret_cast<void*>(reinterpret_cast<std::uintptr_t>(&vexBuilderResourceAnchor)));
+    if (resourceRoot.empty()) {
+        std::cerr << "vexb: error: cannot determine executable installation directory\n";
+        return 1;
+    }
     bool verbose = false;
     std::string config;
     for (int i = 1; i < argc; ++i) {
@@ -82,5 +94,5 @@ int main(int argc, char** argv) {
         std::cerr << "vexb: error: --conf <vexbuild.toml> is required\n";
         return 2;
     }
-    return vex::BuildDriver::run(config, verbose);
+    return vex::BuildDriver::run(config, verbose, resourceRoot.string());
 }
