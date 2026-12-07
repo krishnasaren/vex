@@ -253,8 +253,10 @@ if(VEX_COMPILER_RT_BUILTINS)
   set(VEX_COMPILER_RT_RELATIVE_PATH "runtime/builtins/${_vex_compiler_rt_name}")
   message(STATUS "VEX: Compiler-RT builtins: ${VEX_COMPILER_RT_BUILTINS}")
 else()
-  if(VEX_BUILD_VEXC)
-    message(FATAL_ERROR "VEX: standalone vexc requires target Compiler-RT builtins; set -DVEX_COMPILER_RT_BUILTINS=/path/to/libclang_rt.builtins.a")
+  if(VEX_BUILD_VEXC OR VEX_BUILD_VEXB)
+    message(FATAL_ERROR
+      "VEX: standalone vexc/vexb requires target Compiler-RT builtins; "
+      "set -DVEX_COMPILER_RT_BUILTINS=/path/to/libclang_rt.builtins.a")
   endif()
   message(WARNING "VEX: target Compiler-RT builtins were not found")
 endif()
