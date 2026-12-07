@@ -227,6 +227,21 @@ bool VexLinker::link(const LinkerOptions& opts) {
     for (const auto& argument : strings)
         args.push_back(argument.c_str());
 
+    // MinGW has a distinct driver entry point even though its executable
+    // name is ld.lld. Dispatch directly so it cannot be mistaken for ELF.
+    if (flavor == "mingw") {
+#if defined(VEX_LLD_HAS_MINGW)
+        const bool success = lld::mingw::link(
+            args, llvm::outs(), llvm::errs(),
+            /*exitEarly=*/false, /*disableOutput=*/false);
+        if (opts.verbose)
+            llvm::errs() << "vexl: selected LLD flavor: mingw\n";
+        return success;
+#else
+        return false;
+#endif
+    }
+
     const lld::Result result =
         lld::lldMain(args, llvm::outs(), llvm::errs(), drivers);
 
