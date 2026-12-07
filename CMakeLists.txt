@@ -88,9 +88,9 @@ find_library(VEX_TERMINFO_LIBRARY NAMES tinfo ncursesw ncurses)
 find_package(LLVM REQUIRED CONFIG)
 message(STATUS "VEX: Using LLVM ${LLVM_VERSION} from ${LLVM_DIR}")
 
-# Verify LLVM ≥ 15
-if(LLVM_VERSION_MAJOR LESS 15)
-  message(FATAL_ERROR "VEX requires LLVM 15 or newer (found ${LLVM_VERSION})")
+# Verify LLVM ≥ 22
+if(LLVM_VERSION_MAJOR LESS 22)
+  message(FATAL_ERROR "VEX requires LLVM 22 or newer (found ${LLVM_VERSION})")
 endif()
 
 include(AddLLVM)
