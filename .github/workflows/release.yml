@@ -491,7 +491,9 @@ jobs:
 
 
           # Ensure every bundled ELF dependency resolves from the relocated
-          # prefix or from the documented host OS runtime.
+          # prefix or from the documented host OS runtime. Resolve paths first:
+          # ldd may report equivalent paths such as "$PREFIX/bin/../lib/foo.so".
+          PREFIX_REAL="$(realpath -e "$PREFIX")"
           while IFS= read -r -d '' binary; do
             if file "$binary" | grep -q ELF; then
               DEPENDENCIES="$(ldd "$binary" 2>&1 || true)"
@@ -507,10 +509,17 @@ jobs:
                     continue
                     ;;
                 esac
-                if [[ "$location" != "$PREFIX/lib/"* ]]; then
-                  echo "::error::Non-glibc dependency is not bundled beside VEX: $soname => $location"
+                if ! RESOLVED_LOCATION="$(realpath -e "$location" 2>/dev/null)"; then
+                  echo "::error::Dependency path does not exist: $soname => $location"
                   exit 1
                 fi
+                case "$RESOLVED_LOCATION" in
+                  "$PREFIX_REAL"/lib/*) ;;
+                  *)
+                    echo "::error::Non-glibc dependency is not bundled beside VEX: $soname => $location (resolved: $RESOLVED_LOCATION)"
+                    exit 1
+                    ;;
+                esac
               done <<< "$DEPENDENCIES"
             fi
           done < <(find "$PREFIX/bin" "$PREFIX/lib" -type f -print0)
