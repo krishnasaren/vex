@@ -43,8 +43,11 @@ bool PassPipeline::run(
 
     llvm::PassBuilder builder;
 
-    if (enablePolly && PollyIntegration::isAvailable())
-        PollyIntegration::registerPasses(builder);
+    if (enablePolly) {
+        if (!PollyIntegration::isAvailable() ||
+            !PollyIntegration::registerPasses(builder))
+            return false;
+    }
 
     llvm::LoopAnalysisManager loopAnalysisManager;
     llvm::FunctionAnalysisManager functionAnalysisManager;
