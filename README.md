@@ -189,8 +189,9 @@ CRT startup archive. It then links static C/POSIX libraries, so no GCC
 `crt1.o`/`crti.o`/`crtn.o` or VEX runtime `.so` is required for the generated
 executable. `-shared` is reserved for shared-library output.
 
-Use `-nostdlib` or `--no-runtime` only when providing a custom startup and
-runtime link plan. A truly portable single-file Linux binary still depends on
+Use `--no-runtime` to omit only the VEX runtime archive while retaining the
+platform CRT and system libraries. Use `-nostdlib` only when providing a custom
+startup and complete system-library link plan. A truly portable single-file Linux binary still depends on
 the target platform's ability to provide static libc and other requested
 system archives; the compiler reports missing startup or archive files through
 the integrated linker.
@@ -301,20 +302,13 @@ native libraries automatically.
 
 ## Packages
 
-Packages are placed under the project `packages/` directory. A package may
-contain VEX source, a precompiled static artifact, a precompiled shared
-artifact, or native external-linking material. Its own manifest records its
-source and artifact information.
-
-VEXB can use an existing precompiled package or rebuild a source package when
-the package manifest requests rebuilding. Static package artifacts are
-combined into the consuming static output when appropriate. Shared package
-artifacts are staged under the distribution directory and linked with the
-consumer.
-
-There is intentionally no ordinary dependency table. VEX source dependencies
-are handled by imports; unresolved native symbols are handled by explicit
-`[external-linking.<name>]` tables.
+`vpm` can manage package metadata and transfer package artifacts, but the
+current `vexb` build driver does not yet resolve manifest dependencies,
+rebuild source packages, or stage transitive shared-package dependencies
+automatically. Treat package artifacts as explicit build inputs until that
+resolver is implemented. The `[external-linking.*]` manifest tables are also
+retained as metadata only; they are not currently translated into linker
+arguments by `vexb`.
 
 ## `vpm`
 
