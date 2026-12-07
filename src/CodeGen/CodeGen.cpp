@@ -1,177 +1,301 @@
-// src/CodeGen/CodeGen.cpp — VexIR → LLVM IR → object/asm/bitcode
+
 #include "vex/CodeGen/CodeGen.h"
 #include "vex/CodeGen/LLVMEmitter.h"
-#include "vex/Driver/Options.h"
-#include <sys/types.h>
-#if defined(_WIN32) && !defined(__MINGW32__)
-using uid_t = unsigned int;
-using gid_t = unsigned int;
-using nlink_t = unsigned int;
-#elif defined(_WIN32)
-// The Linux LLVM 17 headers expose POSIX metadata types even when they are
-// consumed by a MinGW host compiler.
-using uid_t = unsigned int;
-using gid_t = unsigned int;
-using nlink_t = unsigned int;
-#endif
+
 #include "llvm/IR/LLVMContext.h"
 #include "llvm/IR/Module.h"
 #include "llvm/IR/Verifier.h"
 #include "llvm/IR/PassManager.h"
 #include "llvm/IR/LegacyPassManager.h"
+
 #include "llvm/Analysis/CGSCCPassManager.h"
 #include "llvm/Analysis/LoopAnalysisManager.h"
+
 #include "llvm/Passes/PassBuilder.h"
+#include "llvm/Support/CodeGen.h"
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/TargetSelect.h"
 #include "llvm/Support/raw_ostream.h"
+
 #include "llvm/Target/TargetMachine.h"
 #include "llvm/Target/TargetOptions.h"
 #include "llvm/TargetParser/Host.h"
-#include "llvm/Bitcode/BitcodeWriter.h"
+#include "llvm/TargetParser/Triple.h"
 #include "llvm/MC/TargetRegistry.h"
+#include "llvm/Bitcode/BitcodeWriter.h"
+
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <string_view>
 
 namespace vex {
 
 std::unique_ptr<llvm::Module> CodeGen::lower(IRModule& vexMod) {
     llvmCtx_ = std::make_unique<llvm::LLVMContext>();
-    auto llvmMod = std::make_unique<llvm::Module>(vexMod.name(), *llvmCtx_);
-    std::string triple = llvm::sys::getDefaultTargetTriple();
-    if (!opts_.target.empty()) triple = opts_.target;
-    llvmMod->setTargetTriple(triple);
 
-    LLVMEmitter emitter(*llvmMod, diags_, opts_);
-    if (!emitter.emit(vexMod)) return nullptr;
+    auto module = std::make_unique<llvm::Module>(
+        vexMod.name(), *llvmCtx_);
 
-    // Optimize if requested
-    if (opts_.optLevel > 0) runOptPipeline(*llvmMod, opts_.optLevel);
+    const std::string targetTriple =
+        opts_.target.empty()
+            ? llvm::sys::getDefaultTargetTriple()
+            : opts_.target;
 
-    if (llvm::verifyModule(*llvmMod, &llvm::errs())) return nullptr;
-    return llvmMod;
+    module->setTargetTriple(llvm::Triple(targetTriple));
+
+    LLVMEmitter emitter(*module, diags_, opts_);
+
+    if (!emitter.emit(vexMod))
+        return nullptr;
+
+    if (opts_.optLevel > 0)
+        runOptPipeline(*module, opts_.optLevel);
+
+    if (llvm::verifyModule(*module, &llvm::errs()))
+        return nullptr;
+
+    return module;
 }
 
 void CodeGen::runOptPipeline(llvm::Module& mod, int level) {
-    // Build an optimization pipeline using the new pass manager
-    std::string triple = mod.getTargetTriple();
-    if (triple.empty()) triple = llvm::sys::getDefaultTargetTriple();
-
     llvm::PassBuilder pb;
-    llvm::LoopAnalysisManager       lam;
-    llvm::FunctionAnalysisManager   fam;
-    llvm::CGSCCAnalysisManager      cgam;
-    llvm::ModuleAnalysisManager     mam;
+
+    llvm::LoopAnalysisManager lam;
+    llvm::FunctionAnalysisManager fam;
+    llvm::CGSCCAnalysisManager cgam;
+    llvm::ModuleAnalysisManager mam;
+
     pb.registerModuleAnalyses(mam);
     pb.registerCGSCCAnalyses(cgam);
     pb.registerFunctionAnalyses(fam);
     pb.registerLoopAnalyses(lam);
+
     pb.crossRegisterProxies(lam, fam, cgam, mam);
 
-    llvm::OptimizationLevel opt;
+    llvm::OptimizationLevel optLevel;
+
     switch (level) {
-    case 1:  opt = llvm::OptimizationLevel::O1; break;
-    case 2:  opt = llvm::OptimizationLevel::O2; break;
-    case 3:  opt = llvm::OptimizationLevel::O3; break;
-    default: opt = llvm::OptimizationLevel::O0; break;
+        case 1:
+            optLevel = llvm::OptimizationLevel::O1;
+            break;
+        case 2:
+            optLevel = llvm::OptimizationLevel::O2;
+            break;
+        case 3:
+            optLevel = llvm::OptimizationLevel::O3;
+            break;
+        default:
+            optLevel = llvm::OptimizationLevel::O0;
+            break;
     }
-    llvm::ModulePassManager mpm = pb.buildPerModuleDefaultPipeline(opt);
-    mpm.run(mod, mam);
+
+    auto pipeline = pb.buildPerModuleDefaultPipeline(optLevel);
+    pipeline.run(mod, mam);
 }
 
-static bool initTargets() {
-    static bool done = false;
-    if (!done) {
+static void initializeTargets() {
+    static std::once_flag flag;
+
+    std::call_once(flag, [] {
         llvm::InitializeAllTargetInfos();
         llvm::InitializeAllTargets();
         llvm::InitializeAllTargetMCs();
         llvm::InitializeAllAsmPrinters();
         llvm::InitializeAllAsmParsers();
-        done = true;
-    }
-    return true;
+    });
 }
 
-static std::unique_ptr<llvm::TargetMachine>
-createTM(const std::string& triple, int optLevel) {
-    initTargets();
-    std::string errMsg;
-    const llvm::Target* tgt = llvm::TargetRegistry::lookupTarget(triple, errMsg);
-    if (!tgt) {
-        llvm::errs() << "vexc: target not found: " << errMsg << "\n";
+static llvm::CodeGenOptLevel getCodeGenOptLevel(int level) {
+    switch (level) {
+        case 0:
+            return llvm::CodeGenOptLevel::None;
+        case 1:
+            return llvm::CodeGenOptLevel::Less;
+        case 2:
+            return llvm::CodeGenOptLevel::Default;
+        default:
+            return llvm::CodeGenOptLevel::Aggressive;
+    }
+}
+
+static std::unique_ptr<llvm::TargetMachine> createTargetMachine(
+    const std::string& targetTriple,
+    int optimizationLevel) {
+
+    initializeTargets();
+
+    llvm::Triple triple(targetTriple);
+    std::string error;
+
+    const llvm::Target* target =
+        llvm::TargetRegistry::lookupTarget(triple, error);
+
+    if (!target) {
+        llvm::errs() << "vexc: target lookup failed: "
+                     << error << '\n';
         return nullptr;
     }
-    llvm::TargetOptions topts;
-    llvm::CodeGenOpt::Level cgo;
-    switch (optLevel) {
-    case 0: cgo = llvm::CodeGenOpt::None;       break;
-    case 1: cgo = llvm::CodeGenOpt::Less;       break;
-    case 2: cgo = llvm::CodeGenOpt::Default;    break;
-    default:cgo = llvm::CodeGenOpt::Aggressive; break;
+
+    llvm::TargetOptions options;
+
+    return std::unique_ptr<llvm::TargetMachine>(
+        target->createTargetMachine(
+            triple,
+            "generic",
+            "",
+            options,
+            llvm::Reloc::PIC_,
+            std::nullopt,
+            getCodeGenOptLevel(optimizationLevel)
+        )
+    );
+}
+
+static std::unique_ptr<llvm::TargetMachine> createTargetMachineForModule(
+    llvm::Module& module,
+    int optimizationLevel) {
+
+    std::string triple = module.getTargetTriple().str();
+
+    if (triple.empty())
+        triple = llvm::sys::getDefaultTargetTriple();
+
+    auto targetMachine =
+        createTargetMachine(triple, optimizationLevel);
+
+    if (!targetMachine)
+        return nullptr;
+
+    module.setTargetTriple(targetMachine->getTargetTriple());
+    module.setDataLayout(targetMachine->createDataLayout());
+
+    return targetMachine;
+}
+
+bool CodeGen::emitObjectFile(
+    llvm::Module& mod,
+    std::string_view path) {
+
+    auto targetMachine =
+        createTargetMachineForModule(mod, opts_.optLevel);
+
+    if (!targetMachine)
+        return false;
+
+    std::error_code ec;
+
+    llvm::raw_fd_ostream out(
+        std::string(path),
+        ec,
+        llvm::sys::fs::OF_None
+    );
+
+    if (ec) {
+        llvm::errs() << "vexc: cannot create object file: "
+                     << ec.message() << '\n';
+        return false;
     }
-    std::unique_ptr<llvm::TargetMachine> tm(
-        tgt->createTargetMachine(triple, "generic", "",
-                                  topts, llvm::Reloc::PIC_, {}, cgo));
-    return tm;
-}
 
-static void setDataLayout(llvm::Module& mod, llvm::TargetMachine* tm) {
-    mod.setDataLayout(tm->createDataLayout());
-    if (mod.getTargetTriple().empty())
-        mod.setTargetTriple(tm->getTargetTriple().str());
-}
+    llvm::legacy::PassManager passes;
 
-bool CodeGen::emitObjectFile(llvm::Module& mod, std::string_view path) {
-    auto tm = createTM(mod.getTargetTriple().empty()
-        ? llvm::sys::getDefaultTargetTriple() : mod.getTargetTriple(),
-        opts_.optLevel);
-    if (!tm) return false;
-    setDataLayout(mod, tm.get());
-
-    std::error_code ec;
-    llvm::raw_fd_ostream out(path, ec, llvm::sys::fs::OF_None);
-    if (ec) { llvm::errs() << "vexc: " << ec.message() << "\n"; return false; }
-
-    // LLVM 18: use legacy PM shim for code emission
-    llvm::legacy::PassManager pm;
-    if (tm->addPassesToEmitFile(pm, out, nullptr,
-            llvm::CGFT_ObjectFile))
+    if (targetMachine->addPassesToEmitFile(
+            passes,
+            out,
+            nullptr,
+            llvm::CodeGenFileType::ObjectFile)) {
+        llvm::errs() << "vexc: target cannot emit object files\n";
         return false;
-    pm.run(mod);
-    return !ec;
+    }
+
+    passes.run(mod);
+    out.flush();
+
+    return !out.has_error();
 }
 
-bool CodeGen::emitAssembly(llvm::Module& mod, std::string_view path) {
-    auto tm = createTM(mod.getTargetTriple().empty()
-        ? llvm::sys::getDefaultTargetTriple() : mod.getTargetTriple(),
-        opts_.optLevel);
-    if (!tm) return false;
-    setDataLayout(mod, tm.get());
+bool CodeGen::emitAssembly(
+    llvm::Module& mod,
+    std::string_view path) {
 
-    std::error_code ec;
-    llvm::raw_fd_ostream out(path, ec);
-    if (ec) return false;
+    auto targetMachine =
+        createTargetMachineForModule(mod, opts_.optLevel);
 
-    llvm::legacy::PassManager pm;
-    if (tm->addPassesToEmitFile(pm, out, nullptr,
-            llvm::CGFT_AssemblyFile))
+    if (!targetMachine)
         return false;
-    pm.run(mod);
-    return !ec;
+
+    std::error_code ec;
+
+    llvm::raw_fd_ostream out(
+        std::string(path),
+        ec,
+        llvm::sys::fs::OF_None
+    );
+
+    if (ec) {
+        llvm::errs() << "vexc: cannot create assembly file: "
+                     << ec.message() << '\n';
+        return false;
+    }
+
+    llvm::legacy::PassManager passes;
+
+    if (targetMachine->addPassesToEmitFile(
+            passes,
+            out,
+            nullptr,
+            llvm::CodeGenFileType::AssemblyFile)) {
+        llvm::errs() << "vexc: target cannot emit assembly\n";
+        return false;
+    }
+
+    passes.run(mod);
+    out.flush();
+
+    return !out.has_error();
 }
 
-bool CodeGen::emitLLVMIR(llvm::Module& mod, std::string_view path) {
+bool CodeGen::emitLLVMIR(
+    llvm::Module& mod,
+    std::string_view path) {
+
     std::error_code ec;
-    llvm::raw_fd_ostream out(path, ec);
-    if (ec) return false;
+
+    llvm::raw_fd_ostream out(
+        std::string(path),
+        ec,
+        llvm::sys::fs::OF_Text
+    );
+
+    if (ec)
+        return false;
+
     mod.print(out, nullptr);
-    return true;
+    out.flush();
+
+    return !out.has_error();
 }
 
-bool CodeGen::emitBitcode(llvm::Module& mod, std::string_view path) {
+bool CodeGen::emitBitcode(
+    llvm::Module& mod,
+    std::string_view path) {
+
     std::error_code ec;
-    llvm::raw_fd_ostream out(path, ec, llvm::sys::fs::OF_None);
-    if (ec) return false;
+
+    llvm::raw_fd_ostream out(
+        std::string(path),
+        ec,
+        llvm::sys::fs::OF_None
+    );
+
+    if (ec)
+        return false;
+
     llvm::WriteBitcodeToFile(mod, out);
-    return true;
+    out.flush();
+
+    return !out.has_error();
 }
 
 } // namespace vex
