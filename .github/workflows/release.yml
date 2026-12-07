@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing release tag (example: v1.0.1)"
+        description: "Existing release tag (example: v1.0.0)"
         required: true
         type: string
 
@@ -27,11 +27,20 @@ jobs:
     timeout-minutes: 90
 
     steps:
+      # -------------------------------------------------------
+      # Checkout
+      # -------------------------------------------------------
+
       - name: Checkout release tag
         uses: actions/checkout@v4
         with:
           ref: ${{ inputs.tag || github.ref }}
           fetch-depth: 0
+          persist-credentials: false
+
+      # -------------------------------------------------------
+      # Validate tag
+      # -------------------------------------------------------
 
       - name: Validate release tag
         shell: bash
@@ -49,60 +58,154 @@ jobs:
           fi
 
           if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
-            echo "Invalid release tag: $TAG"
+            echo "::error::Invalid release tag: $TAG"
             exit 1
           fi
 
           if ! git rev-parse --verify "refs/tags/${TAG}^{commit}" >/dev/null 2>&1; then
-            echo "Release tag does not exist: $TAG"
+            echo "::error::Release tag does not exist: $TAG"
+            exit 1
+          fi
+
+          TAG_COMMIT="$(git rev-parse "refs/tags/${TAG}^{commit}")"
+          HEAD_COMMIT="$(git rev-parse HEAD)"
+
+          if [[ "$TAG_COMMIT" != "$HEAD_COMMIT" ]]; then
+            echo "::error::Checked-out commit does not match release tag."
+            echo "Tag commit: $TAG_COMMIT"
+            echo "HEAD:       $HEAD_COMMIT"
             exit 1
           fi
 
           echo "RELEASE_TAG=$TAG" >> "$GITHUB_ENV"
-          echo "Release tag: $TAG"
-          echo "Commit: $(git rev-parse HEAD)"
 
-      - name: Install dependencies
+          echo "Release tag: $TAG"
+          echo "Release commit: $TAG_COMMIT"
+
+      # -------------------------------------------------------
+      # Install base dependencies and official LLVM repository
+      # -------------------------------------------------------
+
+      - name: Install system dependencies
+        shell: bash
         run: |
+          set -euo pipefail
+
           sudo apt-get update
+
           sudo apt-get install -y \
             build-essential \
             cmake \
             ninja-build \
             git \
+            wget \
+            ca-certificates \
+            gnupg \
+            lsb-release
+
+      - name: Add official LLVM 22 repository
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          CODENAME="$(lsb_release -sc)"
+
+          if [[ "$CODENAME" != "noble" ]]; then
+            echo "::error::Expected Ubuntu 24.04 (noble), got $CODENAME"
+            exit 1
+          fi
+
+          sudo install -d -m 0755 /etc/apt/keyrings
+
+          wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key \
+            | gpg --dearmor \
+            | sudo tee /etc/apt/keyrings/llvm.gpg >/dev/null
+
+          sudo chmod 0644 /etc/apt/keyrings/llvm.gpg
+
+          echo "deb [signed-by=/etc/apt/keyrings/llvm.gpg] https://apt.llvm.org/noble/ llvm-toolchain-noble-22 main" \
+            | sudo tee /etc/apt/sources.list.d/llvm22.list
+
+          sudo apt-get update
+
+      - name: Install LLVM 22 toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          sudo apt-get install -y \
+            llvm-22 \
             llvm-22-dev \
             lld-22 \
             liblld-22-dev \
             libpolly-22-dev \
             libclang-rt-22-dev
 
+          llvm-config-22 --version
+          ld.lld-22 --version
+
+      # -------------------------------------------------------
+      # Discover LLVM, LLD, Polly and compiler-rt
+      # -------------------------------------------------------
+
       - name: Configure LLVM toolchain
         shell: bash
         run: |
           set -euo pipefail
 
-          LLVM_CONFIG=$(find /usr/lib/llvm-22 -name LLVMConfig.cmake -print -quit)
-          LLD_CONFIG=$(find /usr/lib/llvm-22 -name LLDConfig.cmake -print -quit)
-          POLLY_CONFIG=$(find /usr/lib/llvm-22 -name PollyConfig.cmake -print -quit)
-          BUILTINS=$(find /usr/lib/llvm-22 -name libclang_rt.builtins-x86_64.a -print -quit)
+          LLVM_ROOT="/usr/lib/llvm-22"
 
-          test -n "$LLVM_CONFIG" || { echo "LLVMConfig.cmake not found"; exit 1; }
-          test -n "$LLD_CONFIG" || { echo "LLDConfig.cmake not found"; exit 1; }
-          test -n "$POLLY_CONFIG" || { echo "PollyConfig.cmake not found"; exit 1; }
-          test -n "$BUILTINS" || { echo "compiler-rt builtins not found"; exit 1; }
+          find_config() {
+            local name="$1"
+            find "$LLVM_ROOT" -type f -name "$name" -print -quit
+          }
+
+          LLVM_CONFIG="$(find_config LLVMConfig.cmake)"
+          LLD_CONFIG="$(find_config LLDConfig.cmake)"
+          POLLY_CONFIG="$(find_config PollyConfig.cmake)"
+
+          BUILTINS="$(find "$LLVM_ROOT" -type f \
+            -name 'libclang_rt.builtins-x86_64.a' -print -quit)"
+
+          test -n "$LLVM_CONFIG" || {
+            echo "::error::LLVMConfig.cmake not found"
+            exit 1
+          }
+
+          test -n "$LLD_CONFIG" || {
+            echo "::error::LLDConfig.cmake not found"
+            exit 1
+          }
+
+          test -n "$POLLY_CONFIG" || {
+            echo "::error::PollyConfig.cmake not found"
+            exit 1
+          }
+
+          test -n "$BUILTINS" || {
+            echo "::error::x86_64 compiler-rt builtins not found"
+            exit 1
+          }
 
           echo "LLVM_DIR=$(dirname "$LLVM_CONFIG")" >> "$GITHUB_ENV"
           echo "LLD_DIR=$(dirname "$LLD_CONFIG")" >> "$GITHUB_ENV"
           echo "Polly_DIR=$(dirname "$POLLY_CONFIG")" >> "$GITHUB_ENV"
           echo "VEX_COMPILER_RT_BUILTINS=$BUILTINS" >> "$GITHUB_ENV"
 
-          echo "LLVM: $LLVM_CONFIG"
-          echo "LLD: $LLD_CONFIG"
-          echo "Polly: $POLLY_CONFIG"
+          echo "LLVM:        $LLVM_CONFIG"
+          echo "LLD:         $LLD_CONFIG"
+          echo "Polly:       $POLLY_CONFIG"
           echo "Compiler-RT: $BUILTINS"
 
+      # -------------------------------------------------------
+      # Configure
+      # -------------------------------------------------------
+
       - name: Configure Release
+        shell: bash
         run: |
+          set -euo pipefail
+
           cmake -S . -B build -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_INSTALL_PREFIX=/opt/vex \
@@ -114,45 +217,106 @@ jobs:
             -DVEX_BUILD_TESTS=ON \
             -DVEX_BUILD_RUNTIME=ON
 
-      - name: Build
+      # -------------------------------------------------------
+      # Build
+      # -------------------------------------------------------
+
+      - name: Build VEX
+        shell: bash
         run: |
+          set -euo pipefail
           cmake --build build --parallel 2
 
+      # -------------------------------------------------------
+      # Test
+      # -------------------------------------------------------
+
       - name: Run tests
+        shell: bash
         run: |
+          set -euo pipefail
           ctest --test-dir build --output-on-failure
 
+      # -------------------------------------------------------
+      # Install into staging directory
+      # -------------------------------------------------------
+
       - name: Install VEX
+        shell: bash
         run: |
           set -euo pipefail
 
           STAGE="$RUNNER_TEMP/vex-stage"
 
+          rm -rf "$STAGE"
+          mkdir -p "$STAGE"
+
           cmake --install build --prefix "$STAGE"
 
           test -x "$STAGE/bin/vexc" || {
-            echo "vexc executable missing from installation"
+            echo "::error::vexc executable missing from installation"
             exit 1
           }
 
-          echo "Installed files:"
-          find "$STAGE" -type f -o -type l | sort
+          echo "Installed distribution:"
+          find "$STAGE" \( -type f -o -type l \) -print | sort
+
+      # -------------------------------------------------------
+      # Distribution validation
+      # -------------------------------------------------------
+
+      - name: Validate installed distribution
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          STAGE="$RUNNER_TEMP/vex-stage"
+
+          test -x "$STAGE/bin/vexc"
+
+          if [[ ! -d "$STAGE/lib" ]]; then
+            echo "::error::Installation is missing lib/"
+            exit 1
+          fi
+
+          if [[ ! -d "$STAGE/include" ]]; then
+            echo "::error::Installation is missing include/"
+            exit 1
+          fi
+
+          echo "Installed executable:"
+          file "$STAGE/bin/vexc"
+
+          echo "Distribution size:"
+          du -sh "$STAGE"
+
+      # -------------------------------------------------------
+      # Create archive and checksum
+      # -------------------------------------------------------
 
       - name: Create distribution archive
         shell: bash
         run: |
           set -euo pipefail
 
+          STAGE="$RUNNER_TEMP/vex-stage"
           ARCHIVE="VEX-${RELEASE_TAG}-linux-x86_64.tar.gz"
 
-          tar -czf "$ARCHIVE" \
-            -C "$RUNNER_TEMP/vex-stage" .
+          tar -czf "$ARCHIVE" -C "$STAGE" .
+
+          test -s "$ARCHIVE"
 
           sha256sum "$ARCHIVE" > "${ARCHIVE}.sha256"
 
-          echo "Created:"
+          echo "Release files:"
           ls -lh "$ARCHIVE" "${ARCHIVE}.sha256"
+
+          echo "SHA256:"
           cat "${ARCHIVE}.sha256"
+
+      # -------------------------------------------------------
+      # Publish GitHub Release
+      # -------------------------------------------------------
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
@@ -164,3 +328,5 @@ jobs:
           files: |
             VEX-*.tar.gz
             VEX-*.tar.gz.sha256
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
