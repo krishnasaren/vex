@@ -1,9 +1,7 @@
 #pragma once
 // include/vex/Module/ModuleManifest.h
 
-
-
-// vex/Module/ModuleManifest.h  — Parsed vex.toml project manifest
+// vex/Module/ModuleManifest.h — Parsed vexbuild.toml project manifest
 #include <string>
 #include <vector>
 #include <unordered_map>
@@ -13,8 +11,8 @@ namespace vex {
 struct ManifestDependency {
     std::string name;
     std::string version;
-    std::string path;   // local path override
-    bool        optional = false;
+    std::string path;
+    bool optional = false;
 };
 
 struct ManifestBuild {
@@ -32,7 +30,10 @@ struct ManifestBuild {
     bool strip = false;
     bool lto = false;
     bool polly = false;
-    bool staticLink = false;
+    // VEX applications are standalone by default: bundle the VEX runtime,
+    // CRT and system libraries into the executable. Dynamic linking remains
+    // an explicit opt-in via static_executable = false.
+    bool staticLink = true;
 };
 
 struct ModuleManifest {
@@ -41,14 +42,15 @@ struct ModuleManifest {
     std::string description;
     std::string author;
     std::string license;
-    std::string entryPoint;   // default: "src/main.vex"
-    std::string edition;      // language edition "2024"
+    std::string entryPoint;
+    std::string edition;
 
     ManifestBuild build;
     bool useRuntime = true;
 
-    std::vector<ManifestDependency>         dependencies;
-    std::vector<ManifestDependency>         devDependencies;
-    std::unordered_map<std::string,std::string> metadata;
+    std::vector<ManifestDependency> devDependencies;
+    std::vector<ManifestDependency> dependencies;
+    std::unordered_map<std::string, std::string> metadata;
 };
+
 } // namespace vex
