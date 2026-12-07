@@ -292,6 +292,9 @@ jobs:
           test -d "$STAGE/std"
           test -f "$STAGE/licenses/VEX-LICENSE.txt"
           test -f "$STAGE/licenses/LLVM-LICENSE.txt"
+          grep -q '^LLVM_VERSION=22' "$STAGE/BUILD-INFO"
+          grep -q '^POLLY_ENABLED=ON' "$STAGE/BUILD-INFO"
+          grep -q '^COMPILER_RT_ARCHIVE=libclang_rt.builtins-x86_64.a' "$STAGE/BUILD-INFO"
           test -f "$STAGE/runtime/libvexruntime.a"
           find "$STAGE/lib" -maxdepth 1 -name 'libvexruntime.so.*' -type f | grep -q .
           test -f "$STAGE/runtime/libvexcrt_start.a"
