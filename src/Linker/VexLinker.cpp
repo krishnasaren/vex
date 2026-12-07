@@ -144,8 +144,13 @@ bool VexLinker::link(const LinkerOptions& opts) {
         return false;
     }
 
-    const std::string flavor =
+    std::string flavor =
         opts.flavor.empty() ? flavorForTriple(opts.target) : opts.flavor;
+    if (flavor == "lld-elf") flavor = "elf";
+    else if (flavor == "lld-coff") flavor = "coff";
+    else if (flavor == "lld-mingw") flavor = "mingw";
+    else if (flavor == "lld-macho") flavor = "darwin";
+    else if (flavor == "lld-wasm") flavor = "wasm";
 
     if (flavor.empty()) {
         llvm::errs()
