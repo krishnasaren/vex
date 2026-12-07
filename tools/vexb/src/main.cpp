@@ -17,14 +17,15 @@ static int initProject(const fs::path& root) {
     }
     std::ofstream out(manifest);
     if (!out) { std::cerr << "vexb: error: cannot create " << manifest << '\n'; return 1; }
-    out << "<build>\n"
-           "[project]\nname = \"app\"\nversion = \"0.1.0\"\n\n"
-           "[build]\ntype = \"executable\"\n"
-           "entry = \"src/main.vex\"\n"
-           "scripts = [\"src/main.vex\"]\n"
-           "output = \"build/bin/app\"\n"
-           "build_dir = \"build\"\n"
-           "</build>\n";
+    out << "[project]\n"
+       "name = \"app\"\n"
+       "version = \"0.1.0\"\n\n"
+       "[build]\n"
+       "type = \"executable\"\n"
+       "entry = \"src/main.vex\"\n"
+       "scripts = [\"src/main.vex\"]\n"
+       "output = \"build/bin/app\"\n"
+       "build_dir = \"build\"\n";
     std::ofstream source(root / "src" / "main.vex");
     if (!source) { std::cerr << "vexb: error: cannot create src/main.vex\n"; return 1; }
     source << "fn main() {\n}\n";
