@@ -215,7 +215,7 @@ jobs:
             -DLLD_DIR="$LLD_DIR" \
             -DPolly_DIR="$Polly_DIR" \
             -DVEX_COMPILER_RT_BUILTINS="$VEX_COMPILER_RT_BUILTINS" \
-            -DVEX_LLVM_ROOT="$LLVM_ROOT" \
+            -DVEX_LLVM_ROOT="$VEX_LLVM_ROOT" \
             -DVEX_ENABLE_POLLY=ON \
             -DVEX_BUILD_TESTS=ON \
             -DVEX_BUILD_RUNTIME=ON
@@ -415,7 +415,7 @@ jobs:
           BUILDER_OUTPUT="$("$PROJECT/build/bin/app")"
           test "$BUILDER_OUTPUT" = "VEX release smoke test"
 
-          # Exercise vexc's direct compile/link path as well (static executable).
+          # Exercise vexc's direct compile/link path with the bundled static VEX runtime and dynamic system libc.
           env -u LD_LIBRARY_PATH "$PREFIX/bin/vexc" "$PROJECT/src/main.vex" -o "$PROJECT/direct-app"
           test -x "$PROJECT/direct-app"
           COMPILER_OUTPUT="$("$PROJECT/direct-app")"
