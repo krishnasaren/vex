@@ -92,8 +92,8 @@ The Linux release archive extracts into a versioned directory:
 ```text
 VEX-1.0.0-linux-x86_64/
 ├── bin/          # vexc, vexl, vexb, vpm
-├── lib/          # VEX shared libraries, monolithic LLVM, Polly dependencies
-├── runtime/      # VEX runtime, CRT startup archive, Compiler-RT builtins
+├── lib/          # VEX shared runtime/compiler/linker, monolithic LLVM, Polly dependencies
+├── runtime/      # Static VEX runtime, CRT startup archive, Compiler-RT builtins
 ├── std/          # VEX standard library sources
 ├── include/      # VEX public and runtime headers
 ├── docs/
