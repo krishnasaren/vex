@@ -42,7 +42,9 @@ jobs:
           LLVM_CONFIG=$(find /usr/lib/llvm-22 -name LLVMConfig.cmake -print -quit)
           LLD_CONFIG=$(find /usr/lib/llvm-22 -name LLDConfig.cmake -print -quit)
           POLLY_CONFIG=$(find /usr/lib/llvm-22 -name PollyConfig.cmake -print -quit)
-          BUILTINS=$(find /usr/lib/llvm-22 -name libclang_rt.builtins-x86_64.a -print -quit)
+
+          BUILTINS=$(find /usr/lib/llvm-22 \
+            -name libclang_rt.builtins-x86_64.a -print -quit)
 
           test -n "$LLVM_CONFIG"
           test -n "$LLD_CONFIG"
@@ -55,14 +57,16 @@ jobs:
           echo "VEX_COMPILER_RT_BUILTINS=$BUILTINS" >> "$GITHUB_ENV"
 
       - name: Configure fuzz build
+        shell: bash
         run: |
+          set -euo pipefail
+
           cmake -S . -B build -G Ninja \
             -DCMAKE_BUILD_TYPE=Debug \
             -DCMAKE_C_COMPILER=clang-22 \
             -DCMAKE_CXX_COMPILER=clang++-22 \
             -DCMAKE_CXX_FLAGS="-fsanitize=fuzzer-no-link,address,undefined -fno-omit-frame-pointer" \
             -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined" \
-            -DCMAKE_SHARED_LINKER_FLAGS="-fsanitize=address,undefined" \
             -DLLVM_DIR="$LLVM_DIR" \
             -DLLD_DIR="$LLD_DIR" \
             -DPolly_DIR="$Polly_DIR" \
