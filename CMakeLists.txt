@@ -38,6 +38,7 @@ option(VEX_USE_PREBUILT_LLVM "Use prebuilt LLVM from llvm-prebuilt/" OFF)
 set(VEX_LLVM_ROOT "" CACHE PATH "LLVM installation root containing lib/cmake/llvm")
 set(VEX_LLVM_SOURCE_DIR "" CACHE PATH "LLVM source root for license files and toolchain provenance")
 set(VEX_COMPILER_RT_BUILTINS "" CACHE FILEPATH "Target-specific Compiler-RT builtins archive")
+set(VEX_LIBUNWIND_ARCHIVE "" CACHE FILEPATH "Target-specific static LLVM libunwind archive")
 set(VEX_TARGET_TRIPLE "" CACHE STRING "Target triple; empty means the host target")
 
 if(NOT VEX_BUILD_SHARED_LIBS OR VEX_BUILD_STATIC_LIBS)
@@ -259,6 +260,24 @@ else()
       "set -DVEX_COMPILER_RT_BUILTINS=/path/to/libclang_rt.builtins.a")
   endif()
   message(WARNING "VEX: target Compiler-RT builtins were not found")
+endif()
+
+# ── Static unwinder for fully static Linux executables ────────────────────────
+if(VEX_BUILD_VEXC OR VEX_BUILD_VEXB)
+  if(NOT VEX_LIBUNWIND_ARCHIVE)
+    find_file(VEX_LIBUNWIND_ARCHIVE NAMES libunwind.a
+      PATHS "${VEX_LLVM_ROOT}/lib" "${LLVM_LIBRARY_DIR}"
+      NO_DEFAULT_PATH)
+  endif()
+  if(NOT VEX_LIBUNWIND_ARCHIVE OR NOT EXISTS "${VEX_LIBUNWIND_ARCHIVE}")
+    message(FATAL_ERROR
+      "VEX: static executable linking requires LLVM libunwind (libunwind.a); "
+      "install the LLVM libunwind development package or set VEX_LIBUNWIND_ARCHIVE.")
+  endif()
+  set(_vex_libunwind_copy "${CMAKE_CURRENT_BINARY_DIR}/runtime/unwind/libunwind.a")
+  file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/runtime/unwind")
+  configure_file("${VEX_LIBUNWIND_ARCHIVE}" "${_vex_libunwind_copy}" COPYONLY)
+  set(VEX_LIBUNWIND_RELATIVE_PATH "runtime/unwind/libunwind.a")
 endif()
 
 # ── Version header ────────────────────────────────────────────────────────────
@@ -637,6 +656,19 @@ if(VEX_BUILD_RUNTIME)
   if(TARGET vexbuild AND TARGET vex_crt_start)
     target_compile_definitions(vexbuild PRIVATE
       VEX_DEFAULT_STARTUP_ARCHIVE="runtime/libvexcrt_start.a"
+    )
+  endif()
+endif()
+
+if(VEX_LIBUNWIND_RELATIVE_PATH)
+  if(TARGET vexc)
+    target_compile_definitions(vexc PRIVATE
+      VEX_DEFAULT_LIBUNWIND_ARCHIVE="${VEX_LIBUNWIND_RELATIVE_PATH}"
+    )
+  endif()
+  if(TARGET vexbuild)
+    target_compile_definitions(vexbuild PRIVATE
+      VEX_DEFAULT_LIBUNWIND_ARCHIVE="${VEX_LIBUNWIND_RELATIVE_PATH}"
     )
   endif()
 endif()
