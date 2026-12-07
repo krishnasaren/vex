@@ -8,36 +8,58 @@
 
 if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     message(FATAL_ERROR
-        "VEX fuzzing requires Clang. "
-        "Configure with clang/clang++."
+        "VEX fuzzing requires Clang. Configure with clang/clang++."
     )
 endif()
 
-if(NOT VEX_CORE_SOURCES OR NOT VEX_COMPILER_SOURCES)
+if(NOT VEX_CORE_SOURCES OR NOT VEX_COMPILER_SOURCES OR NOT VEX_LINKER_SOURCES)
     message(FATAL_ERROR
-        "VEX fuzzing requires VEX_CORE_SOURCES and VEX_COMPILER_SOURCES "
-        "from the root CMakeLists.txt."
+        "VEX fuzzing requires VEX_CORE_SOURCES, VEX_COMPILER_SOURCES "
+        "and VEX_LINKER_SOURCES from the root CMakeLists.txt."
     )
 endif()
 
-if(NOT VEX_LINKER_SOURCES)
-    message(FATAL_ERROR
-        "VEX fuzzing requires VEX_LINKER_SOURCES."
-    )
-endif()
+# Root CMakeLists.txt defines these paths relative to the repository root.
+# This directory is tests/fuzz, so convert them before using add_library().
+function(vex_make_absolute_sources output_var)
+    set(_absolute_sources)
 
-# -----------------------------------------------------------------------------
-# Sanitizer configuration
-# -----------------------------------------------------------------------------
+    foreach(_source IN LISTS ARGN)
+        if(IS_ABSOLUTE "${_source}")
+            list(APPEND _absolute_sources "${_source}")
+        else()
+            list(APPEND _absolute_sources
+                "${PROJECT_SOURCE_DIR}/${_source}"
+            )
+        endif()
+
+        if(NOT EXISTS "${PROJECT_SOURCE_DIR}/${_source}" AND
+           NOT IS_ABSOLUTE "${_source}")
+            message(FATAL_ERROR
+                "VEX fuzz source does not exist: ${PROJECT_SOURCE_DIR}/${_source}"
+            )
+        endif()
+    endforeach()
+
+    set(${output_var} "${_absolute_sources}" PARENT_SCOPE)
+endfunction()
+
+vex_make_absolute_sources(VEX_FUZZ_CORE_SOURCES
+    ${VEX_CORE_SOURCES}
+)
+
+vex_make_absolute_sources(VEX_FUZZ_COMPILER_SOURCES
+    ${VEX_COMPILER_SOURCES}
+)
+
+vex_make_absolute_sources(VEX_FUZZ_LINKER_SOURCES
+    ${VEX_LINKER_SOURCES}
+)
 
 set(VEX_FUZZ_COMPILE_OPTIONS
     -fsanitize=fuzzer-no-link,address,undefined
     -fno-omit-frame-pointer
 )
-
-# -----------------------------------------------------------------------------
-# Include directories
-# -----------------------------------------------------------------------------
 
 set(VEX_FUZZ_INCLUDE_DIRS
     "${PROJECT_SOURCE_DIR}/include"
@@ -50,7 +72,7 @@ set(VEX_FUZZ_INCLUDE_DIRS
 # -----------------------------------------------------------------------------
 
 add_library(vexfuzzcore STATIC
-    ${VEX_CORE_SOURCES}
+    ${VEX_FUZZ_CORE_SOURCES}
 )
 
 target_include_directories(vexfuzzcore PUBLIC
@@ -72,7 +94,7 @@ set_target_properties(vexfuzzcore PROPERTIES
 # -----------------------------------------------------------------------------
 
 add_library(vexfuzzlinker STATIC
-    ${VEX_LINKER_SOURCES}
+    ${VEX_FUZZ_LINKER_SOURCES}
 )
 
 target_include_directories(vexfuzzlinker PUBLIC
@@ -104,7 +126,7 @@ set_target_properties(vexfuzzlinker PROPERTIES
 # -----------------------------------------------------------------------------
 
 add_library(vexfuzzcompiler STATIC
-    ${VEX_COMPILER_SOURCES}
+    ${VEX_FUZZ_COMPILER_SOURCES}
 )
 
 target_include_directories(vexfuzzcompiler PUBLIC
@@ -160,21 +182,17 @@ list(LENGTH VEX_FUZZ_TARGETS TARGET_COUNT)
 list(LENGTH VEX_FUZZ_SOURCES SOURCE_COUNT)
 
 if(NOT TARGET_COUNT EQUAL SOURCE_COUNT)
-    message(FATAL_ERROR
-        "VEX fuzz target/source count mismatch."
-    )
+    message(FATAL_ERROR "VEX fuzz target/source count mismatch.")
 endif()
 
 foreach(FUZZ_TARGET FUZZ_SOURCE IN ZIP_LISTS
         VEX_FUZZ_TARGETS VEX_FUZZ_SOURCES)
 
     add_executable(${FUZZ_TARGET}
-        ${FUZZ_SOURCE}
+        "${CMAKE_CURRENT_SOURCE_DIR}/${FUZZ_SOURCE}"
     )
 
-    target_compile_features(${FUZZ_TARGET} PRIVATE
-        cxx_std_20
-    )
+    target_compile_features(${FUZZ_TARGET} PRIVATE cxx_std_20)
 
     target_compile_options(${FUZZ_TARGET} PRIVATE
         ${VEX_FUZZ_COMPILE_OPTIONS}
@@ -184,11 +202,9 @@ foreach(FUZZ_TARGET FUZZ_SOURCE IN ZIP_LISTS
         vexfuzzcompiler
     )
 
-    # The fuzzer executable supplies the sanitizer runtimes.
     target_link_options(${FUZZ_TARGET} PRIVATE
         -fsanitize=fuzzer,address,undefined
     )
-
 endforeach()
 
 message(STATUS
