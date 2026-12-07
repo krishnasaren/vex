@@ -45,6 +45,7 @@ struct ModuleManifest {
     std::string edition;      // language edition "2024"
 
     ManifestBuild build;
+    bool useRuntime = true;
 
     std::vector<ManifestDependency>         dependencies;
     std::vector<ManifestDependency>         devDependencies;
