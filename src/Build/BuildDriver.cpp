@@ -287,6 +287,14 @@ int BuildDriver::run(const std::string& manifestPath, bool verbose,
             linkerOptions.inputObjects.emplace_back(runtime.string());
         }
 #endif
+#ifdef VEX_DEFAULT_LIBUNWIND_ARCHIVE
+        if (manifest.build.staticLink) {
+            const auto unwind = resources::resolve(resourceRoot, VEX_DEFAULT_LIBUNWIND_ARCHIVE);
+            if (!resources::requireFile(unwind, "LLVM libunwind archive")) return 1;
+            linkerOptions.libraryPaths.emplace_back(unwind.parent_path().string());
+            linkerOptions.libraries.emplace_back("unwind");
+        }
+#endif
     }
 
 #ifdef VEX_DEFAULT_COMPILER_RT_BUILTINS
