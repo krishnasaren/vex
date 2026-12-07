@@ -1,6 +1,8 @@
 
 #include "vex/CodeGen/CodeGen.h"
 #include "vex/CodeGen/LLVMEmitter.h"
+#include "vex/Optimizer/PassPipeline.h"
+#include "vex/Optimizer/OptLevel.h"
 
 #include "llvm/IR/LLVMContext.h"
 #include "llvm/IR/Module.h"
@@ -60,39 +62,29 @@ std::unique_ptr<llvm::Module> CodeGen::lower(IRModule& vexMod) {
 }
 
 void CodeGen::runOptPipeline(llvm::Module& mod, int level) {
-    llvm::PassBuilder pb;
-
-    llvm::LoopAnalysisManager lam;
-    llvm::FunctionAnalysisManager fam;
-    llvm::CGSCCAnalysisManager cgam;
-    llvm::ModuleAnalysisManager mam;
-
-    pb.registerModuleAnalyses(mam);
-    pb.registerCGSCCAnalyses(cgam);
-    pb.registerFunctionAnalyses(fam);
-    pb.registerLoopAnalyses(lam);
-
-    pb.crossRegisterProxies(lam, fam, cgam, mam);
-
-    llvm::OptimizationLevel optLevel;
+    OptLevel optimizationLevel = OptLevel::O0;
 
     switch (level) {
-        case 1:
-            optLevel = llvm::OptimizationLevel::O1;
-            break;
-        case 2:
-            optLevel = llvm::OptimizationLevel::O2;
-            break;
-        case 3:
-            optLevel = llvm::OptimizationLevel::O3;
-            break;
-        default:
-            optLevel = llvm::OptimizationLevel::O0;
-            break;
+    case 1:
+        optimizationLevel = OptLevel::O1;
+        break;
+    case 2:
+        optimizationLevel = OptLevel::O2;
+        break;
+    case 3:
+        optimizationLevel = OptLevel::O3;
+        break;
+    default:
+        optimizationLevel = OptLevel::O0;
+        break;
     }
 
-    auto pipeline = pb.buildPerModuleDefaultPipeline(optLevel);
-    pipeline.run(mod, mam);
+    PassPipeline::run(
+        mod,
+        optimizationLevel,
+        opts_.enablePolly,
+        opts_.enablePGO,
+        opts_.pgoProfile);
 }
 
 static void initializeTargets() {
