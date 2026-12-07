@@ -1,15 +1,6 @@
 
 #include "vex/Linker/ObjectEmitter.h"
 
-#include <sys/types.h>
-#include <optional>
-
-#if defined(_WIN32)
-using uid_t = unsigned int;
-using gid_t = unsigned int;
-using nlink_t = unsigned int;
-#endif
-
 #include "llvm/IR/LLVMContext.h"
 #include "llvm/Target/TargetMachine.h"
 #include "llvm/TargetParser/Host.h"
@@ -21,24 +12,33 @@ using nlink_t = unsigned int;
 #include "llvm/IR/LegacyPassManager.h"
 
 #include <memory>
+#include <mutex>
+#include <optional>
 #include <string>
+#include <system_error>
 
 namespace vex {
+namespace {
 
-bool ObjectEmitter::setupTargetMachine(
-    llvm::Module& mod,
-    std::unique_ptr<llvm::TargetMachine>& tm) {
+void initializeLLVMTargets() {
+    static std::once_flag initializationFlag;
 
-    static bool initialized = false;
-
-    if (!initialized) {
+    std::call_once(initializationFlag, [] {
         llvm::InitializeAllTargetInfos();
         llvm::InitializeAllTargets();
         llvm::InitializeAllTargetMCs();
         llvm::InitializeAllAsmPrinters();
         llvm::InitializeAllAsmParsers();
-        initialized = true;
-    }
+    });
+}
+
+} // namespace
+
+bool ObjectEmitter::setupTargetMachine(
+    llvm::Module& mod,
+    std::unique_ptr<llvm::TargetMachine>& tm) {
+
+    initializeLLVMTargets();
 
     std::string targetTriple;
 
@@ -56,25 +56,33 @@ bool ObjectEmitter::setupTargetMachine(
     const llvm::Target* target =
         llvm::TargetRegistry::lookupTarget(triple, error);
 
-    if (!target)
+    if (!target) {
+        llvm::errs()
+            << "vex: error: cannot initialize target '"
+            << targetTriple << "': " << error << '\n';
         return false;
+    }
 
-    llvm::TargetOptions options;
+    llvm::TargetOptions targetOptions;
 
     tm.reset(target->createTargetMachine(
         triple,
         "generic",
         "",
-        options,
+        targetOptions,
         llvm::Reloc::PIC_,
         std::nullopt,
         llvm::CodeGenOptLevel::Default
     ));
 
-    if (!tm)
+    if (!tm) {
+        llvm::errs()
+            << "vex: error: target machine creation failed for '"
+            << targetTriple << "'\n";
         return false;
+    }
 
-    mod.setTargetTriple(triple);
+    mod.setTargetTriple(tm->getTargetTriple());
     mod.setDataLayout(tm->createDataLayout());
 
     return true;
@@ -84,35 +92,54 @@ bool ObjectEmitter::emit(
     llvm::Module& mod,
     std::string_view outputPath) {
 
-    std::unique_ptr<llvm::TargetMachine> tm;
+    if (outputPath.empty()) {
+        llvm::errs() << "vex: error: object output path is empty\n";
+        return false;
+    }
 
-    if (!setupTargetMachine(mod, tm))
+    std::unique_ptr<llvm::TargetMachine> targetMachine;
+
+    if (!setupTargetMachine(mod, targetMachine))
         return false;
 
-    std::error_code ec;
+    std::error_code error;
 
-    llvm::raw_fd_ostream out(
+    llvm::raw_fd_ostream output(
         std::string(outputPath),
-        ec,
+        error,
         llvm::sys::fs::OF_None
     );
 
-    if (ec)
+    if (error) {
+        llvm::errs()
+            << "vex: error: cannot create object file '"
+            << outputPath << "': " << error.message() << '\n';
         return false;
+    }
 
     llvm::legacy::PassManager passes;
 
-    if (tm->addPassesToEmitFile(
+    if (targetMachine->addPassesToEmitFile(
             passes,
-            out,
+            output,
             nullptr,
-            llvm::CodeGenFileType::ObjectFile))
+            llvm::CodeGenFileType::ObjectFile)) {
+        llvm::errs()
+            << "vex: error: target cannot emit object files\n";
         return false;
+    }
 
     passes.run(mod);
-    out.flush();
+    output.flush();
 
-    return !out.has_error();
+    if (output.has_error()) {
+        llvm::errs()
+            << "vex: error: writing object file failed: "
+            << outputPath << '\n';
+        return false;
+    }
+
+    return true;
 }
 
 } // namespace vex
