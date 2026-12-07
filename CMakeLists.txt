@@ -68,6 +68,19 @@ if((VEX_BUILD_VEXC OR VEX_BUILD_VEXB) AND NOT VEX_BUILD_RUNTIME)
   message(FATAL_ERROR "vexc/vexb executable linking requires VEX_BUILD_RUNTIME=ON and its matching CRT")
 endif()
 
+if(VEX_BUILD_VEXC OR VEX_BUILD_VEXB)
+  if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" OR
+     NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
+    message(FATAL_ERROR
+      "The current vexc/vexb release runtime is provisioned only for Linux x86-64")
+  endif()
+  if(VEX_TARGET_TRIPLE AND
+     NOT VEX_TARGET_TRIPLE MATCHES "^(x86_64|amd64|AMD64).*-linux")
+    message(FATAL_ERROR
+      "The current bundled VEX CRT/runtime/Compiler-RT set supports only x86-64 Linux targets")
+  endif()
+endif()
+
 # ── LLVM discovery ────────────────────────────────────────────────────────────
 # Priority: 1) caller-provided LLVM_DIR, 2) VEX_LLVM_ROOT, 3) repository prebuilt dir, 4) system LLVM.
 if(NOT LLVM_DIR AND VEX_LLVM_ROOT)
