@@ -36,6 +36,8 @@ using nlink_t = unsigned int;
 
 #include "llvm/Support/raw_ostream.h"
 #include "llvm/IR/Verifier.h"
+#include "llvm/TargetParser/Host.h"
+#include "llvm/TargetParser/Triple.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -214,7 +216,26 @@ static int linkObjects(
     VexLinker linker(diagnostics);
     LinkerOptions linkerOptions;
     linkerOptions.outputPath = outputFile;
-    linkerOptions.target = options.target.empty() ? "x86_64-unknown-linux-gnu" : options.target;
+
+    const std::string hostTriple = llvm::sys::getDefaultTargetTriple();
+    const std::string requestedTriple =
+        options.target.empty() ? hostTriple : options.target;
+    linkerOptions.target = llvm::Triple::normalize(requestedTriple);
+
+    const llvm::Triple targetInfo(linkerOptions.target);
+    const llvm::Triple hostInfo(llvm::Triple::normalize(hostTriple));
+    if (!linkerOptions.shared &&
+        (targetInfo.getArch() != hostInfo.getArch() ||
+         targetInfo.getOS() != hostInfo.getOS() ||
+         targetInfo.getEnvironment() != hostInfo.getEnvironment()) &&
+        (!options.noStartFiles || options.useRuntime || !options.noDefaultLibs)) {
+        std::fprintf(stderr,
+            "vexc: error: target '%s' has no matching bundled CRT/runtime/Compiler-RT; "
+            "use a target-matched sysroot and provide all startup and system inputs, "
+            "or compile with -c\\n",
+            linkerOptions.target.c_str());
+        return 1;
+    }
     linkerOptions.sysroot = options.sysroot;
     linkerOptions.inputObjects = objectFiles;
     linkerOptions.libraryPaths = options.libraryPaths;
