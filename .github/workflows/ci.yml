@@ -140,18 +140,33 @@ jobs:
           env -u LD_LIBRARY_PATH "$PREFIX/bin/vexb" --conf "$PROJECT/vexbuild.toml" --verbose
           test -x "$PROJECT/build/bin/app"
           # Capture a native backtrace if the freshly linked executable crashes.
+          APP="$PROJECT/build/bin/app"
+
+          echo "===== ELF PROGRAM HEADERS ====="
+          readelf -lW "$APP"
+
+          echo "===== ELF DYNAMIC SECTION ====="
+          readelf -dW "$APP"
+
+          echo "===== SYMBOLS ====="
+          readelf -Ws "$APP" | grep -E '(_start|__libc_start_main|vex_crt_main|vex_crt_fini|vex_rt_init| main$)' || true
+
+          echo "===== RELOCATIONS ====="
+          readelf -rW "$APP" | grep -E 'libc_start_main|JUMP_SLOT|GLOB_DAT' || true
+
+          echo "===== PLT DISASSEMBLY ====="
+          objdump -d -j .plt -j .plt.sec "$APP" || true
+
+          echo "===== SHARED LIBRARIES ====="
+          ldd "$APP" || true
+
+          echo "===== LIBC START DEBUG ====="
           gdb --quiet --batch \
             -ex "set pagination off" \
-            -ex "set disassembly-flavor intel" \
-            -ex "break _start" \
+            -ex "break __libc_start_main" \
             -ex "run" \
-            -ex "info registers" \
-            -ex "x/20i \$pc" \
-            -ex "continue" \
-            -ex "bt full" \
-            -ex "info registers" \
-            -ex "x/20i \$pc" \
-            --args "$PROJECT/build/bin/app" || true
+            -ex "bt" \
+            --args "$APP" || true
             
           BUILDER_OUTPUT="$("$PROJECT/build/bin/app")"
           test "$BUILDER_OUTPUT" = "VEX release smoke test"
