@@ -171,9 +171,31 @@ llvm::Value* LLVMEmitter::emitConst(const IRValue& v) {
     case IRInstrKind::BoolConst:
         return llvm::ConstantInt::get(typeMap_.boolTy(),
             static_cast<const IRBoolConstInstr&>(i).value() ? 1 : 0);
-    case IRInstrKind::StringConst:
-        return builder_.CreateGlobalString(
-            static_cast<const IRStringConstInstr&>(i).value(), ".str");
+    
+    case IRInstrKind::StringConst: {
+     const auto& string = static_cast<const IRStringConstInstr&>(i);
+
+     const std::string value(string.value());
+
+     // VEX str ABI: { const char* ptr, size_t len }
+     auto* strType =
+         llvm::StructType::get(ctx_, {typeMap_.ptrTy(), typeMap_.i64Ty()});
+
+     llvm::Value* data = builder_.CreateGlobalString(value, ".vex.str");
+
+     llvm::Value* result = llvm::UndefValue::get(strType);
+
+     result = builder_.CreateInsertValue(result, data, 0, "str.ptr");
+
+     result = builder_.CreateInsertValue(
+         result,
+         llvm::ConstantInt::get(typeMap_.i64Ty(),
+                                static_cast<uint64_t>(value.size())),
+         1, "str.len");
+
+     return result;
+    }
+
     case IRInstrKind::Const: {
         const auto& cc = static_cast<const IRConstInstr&>(i);
         switch (cc.constKind()) {
