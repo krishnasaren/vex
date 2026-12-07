@@ -85,7 +85,13 @@ if(VEX_COMPILER_RT_BUILTINS)
   )
 endif()
 if(VEX_LIBUNWIND_ARCHIVE)
-  install(FILES "${VEX_LIBUNWIND_ARCHIVE}"
+  # Install the normalized build-tree copy, not the original toolchain path.
+  # This guarantees the distribution contains a real archive file even when
+  # the system LLVM package exposes libunwind.a through a symlink.
+  if(NOT EXISTS "${_vex_libunwind_copy}")
+    message(FATAL_ERROR "VEX: staged LLVM libunwind archive is missing: ${_vex_libunwind_copy}")
+  endif()
+  install(FILES "${_vex_libunwind_copy}"
     DESTINATION "runtime/unwind"
     RENAME "libunwind.a"
   )
