@@ -30,13 +30,13 @@ bool PollyIntegration::registerPasses(llvm::PassBuilder& builder) {
         auto& options = llvm::cl::getRegisteredOptions();
         const auto found = options.find("polly");
         if (found == options.end()) {
-            llvm::errs() << "vexc: Polly is linked but its -polly option is unavailable\\n";
+            llvm::errs() << "vexc: Polly is linked but its -polly option is unavailable\n";
             return;
         }
 
         if (found->second->getNumOccurrences() == 0 &&
             found->second->addOccurrence(0, "polly", "true")) {
-            llvm::errs() << "vexc: failed to enable Polly's optimization option\\n";
+            llvm::errs() << "vexc: failed to enable Polly's optimization option\n";
             return;
         }
 
