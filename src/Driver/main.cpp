@@ -216,6 +216,7 @@ static int linkObjects(
     VexLinker linker(diagnostics);
     LinkerOptions linkerOptions;
     linkerOptions.outputPath = outputFile;
+    linkerOptions.shared = options.outputKind == OutputKind::SharedLibrary;
 
     const std::string hostTriple = llvm::sys::getDefaultTargetTriple();
     const std::string requestedTriple =
@@ -240,7 +241,6 @@ static int linkObjects(
     linkerOptions.inputObjects = objectFiles;
     linkerOptions.libraryPaths = options.libraryPaths;
     linkerOptions.libraries = options.libraries;
-    linkerOptions.shared = options.outputKind == OutputKind::SharedLibrary;
     // Executables are standalone by default. Libraries retain their selected
     // shared/static output mode, while an explicit -static also applies to a
     // non-shared executable link.
