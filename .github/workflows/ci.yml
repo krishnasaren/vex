@@ -140,7 +140,7 @@ jobs:
           BUILDER_OUTPUT="$("$PROJECT/build/bin/app")"
           test "$BUILDER_OUTPUT" = "VEX release smoke test"
 
-          # Exercise vexc's direct compile/link path as well (static executable).
+          # Exercise vexc's direct compile/link path with the bundled static VEX runtime and dynamic system libc.
           env -u LD_LIBRARY_PATH "$PREFIX/bin/vexc" "$PROJECT/src/main.vex" -o "$PROJECT/direct-app"
           test -x "$PROJECT/direct-app"
           COMPILER_OUTPUT="$("$PROJECT/direct-app")"
