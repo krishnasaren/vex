@@ -123,7 +123,7 @@ int BuildDriver::run(const std::string& manifestPath, bool verbose,
     // silently producing objects for one ABI and linking them as another.
     if (targetTriple != hostTriple) {
         std::cerr << "vexb: target '" << targetTriple
-                  << "' is not provisioned by this installation; host target is '
+                  << "' is not provisioned by this installation; host target is '"
                   << hostTriple << "'. Install matching sysroot, CRT, VEX runtime, "
                      "and Compiler-RT before cross-linking.\n";
         return 1;
@@ -187,7 +187,7 @@ int BuildDriver::run(const std::string& manifestPath, bool verbose,
         ? "" : (projectRoot / manifest.build.sysroot).lexically_normal().string();
     if (!linkerOptions.sysroot.empty() && !fs::is_directory(linkerOptions.sysroot)) {
         std::cerr << "vexb: sysroot directory not found: "
-                  << linkerOptions.sysroot << '\\n';
+                  << linkerOptions.sysroot << '\n';
         return 1;
     }
 
