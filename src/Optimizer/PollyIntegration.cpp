@@ -23,7 +23,7 @@ void PollyIntegration::registerPasses(llvm::PassBuilder& builder) {
     // and extension points gated by Polly's private -polly command-line flag.
     // VEX has its own --polly option, so insert Polly explicitly instead of
     // relying on LLVM's global command-line state.
-    builder.registerPipelineStartEPCallback(
+    builder.registerVectorizerStartEPCallback(
         [](llvm::ModulePassManager& modulePassManager,
            llvm::OptimizationLevel level) {
             if (!level.isOptimizingForSpeed())
