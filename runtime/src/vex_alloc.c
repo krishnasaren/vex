@@ -1,42 +1,164 @@
-/* vex_alloc.c — Memory allocation (wraps system allocator) */
-#include "../include/vex_rt.h"
-#include <stdlib.h>
-#include <string.h>
-#include <stdio.h>
 
-void* vex_alloc(size_t size, size_t align) {
-    if (size == 0) return NULL;
-#if defined(__GLIBC__) || defined(__linux__)
-    void* ptr = NULL;
-    if (posix_memalign(&ptr, align < sizeof(void*) ? sizeof(void*) : align, size) != 0) {
-        fprintf(stderr, "vex: out of memory (alloc %zu bytes)\n", size);
-        abort();
-    }
-    return ptr;
+/*
+ * VEX Runtime — Aligned Memory Allocator
+ *
+ * Public ABI is defined by runtime/include/vex_rt.h.
+ *
+ * Guarantees:
+ *   - Requested alignment is respected.
+ *   - Reallocation preserves the requested alignment.
+ *   - Reallocation copies no more than min(old_size, new_size).
+ *   - Zero-size allocation returns NULL.
+ *   - Allocation failures terminate through VEX panic handling.
+ */
+
+#include "../include/vex_rt.h"
+
+#include <stdint.h>
+#include <stddef.h>
+#include <string.h>
+#include <stdlib.h>
+
+#if defined(_WIN32)
+    #include <malloc.h>
+#elif defined(__unix__) || defined(__APPLE__)
+    #include <errno.h>
 #else
-    (void)align;
-    void* ptr = malloc(size);
-    if (!ptr) { fprintf(stderr, "vex: out of memory\n"); abort(); }
+    #error "VEX allocator: unsupported platform"
+#endif
+
+static size_t vex_normalize_alignment(size_t alignment)
+{
+    if (alignment == 0)
+        alignment = sizeof(void*);
+
+    if (alignment < sizeof(void*))
+        alignment = sizeof(void*);
+
+    /* Alignment must be a power of two. */
+    if ((alignment & (alignment - 1)) != 0)
+        vex_panic(
+            "invalid allocation alignment",
+            sizeof("invalid allocation alignment") - 1,
+            __FILE__,
+            __LINE__
+        );
+
+    return alignment;
+}
+
+static void* vex_platform_alloc(size_t size, size_t alignment)
+{
+    void* ptr = NULL;
+
+#if defined(_WIN32)
+
+    ptr = _aligned_malloc(size, alignment);
+
+    if (!ptr)
+        vex_panic(
+            "out of memory",
+            sizeof("out of memory") - 1,
+            __FILE__,
+            __LINE__
+        );
+
+#elif defined(__unix__) || defined(__APPLE__)
+
+    int result = posix_memalign(&ptr, alignment, size);
+
+    if (result != 0 || !ptr)
+        vex_panic(
+            "out of memory",
+            sizeof("out of memory") - 1,
+            __FILE__,
+            __LINE__
+        );
+
+#endif
+
     return ptr;
+}
+
+static void vex_platform_free(void* ptr)
+{
+    if (!ptr)
+        return;
+
+#if defined(_WIN32)
+    _aligned_free(ptr);
+#else
+    free(ptr);
 #endif
 }
 
-void* vex_alloc_zeroed(size_t size, size_t align) {
+/* Allocate aligned memory. */
+void* vex_alloc(size_t size, size_t align)
+{
+    if (size == 0)
+        return NULL;
+
+    align = vex_normalize_alignment(align);
+
+    return vex_platform_alloc(size, align);
+}
+
+/* Allocate and zero-initialize aligned memory. */
+void* vex_alloc_zeroed(size_t size, size_t align)
+{
+    if (size == 0)
+        return NULL;
+
     void* ptr = vex_alloc(size, align);
-    if (ptr) memset(ptr, 0, size);
+
+    memset(ptr, 0, size);
+
     return ptr;
 }
 
-void* vex_realloc(void* ptr, size_t old_size, size_t new_size, size_t align) {
-    (void)old_size; (void)align;
-    if (!ptr) return vex_alloc(new_size, align);
-    if (new_size == 0) { vex_free(ptr, old_size, align); return NULL; }
-    void* np = realloc(ptr, new_size);
-    if (!np) { fprintf(stderr, "vex: out of memory (realloc %zu)\n", new_size); abort(); }
-    return np;
+/*
+ * Reallocate while preserving alignment.
+ *
+ * We deliberately do not use the system realloc():
+ * ordinary realloc() does not guarantee preservation of
+ * an extended alignment requirement.
+ */
+void* vex_realloc(
+    void* ptr,
+    size_t old_size,
+    size_t new_size,
+    size_t align
+)
+{
+    if (!ptr)
+        return vex_alloc(new_size, align);
+
+    if (new_size == 0) {
+        vex_free(ptr, old_size, align);
+        return NULL;
+    }
+
+    align = vex_normalize_alignment(align);
+
+    void* new_ptr = vex_platform_alloc(new_size, align);
+
+    if (old_size != 0) {
+        size_t copy_size =
+            old_size < new_size ? old_size : new_size;
+
+        memcpy(new_ptr, ptr, copy_size);
+    }
+
+    vex_platform_free(ptr);
+
+    return new_ptr;
 }
 
-void vex_free(void* ptr, size_t size, size_t align) {
-    (void)size; (void)align;
-    free(ptr);
+/* Free memory allocated by the VEX allocator. */
+void vex_free(void* ptr, size_t size, size_t align)
+{
+    (void)size;
+    (void)align;
+
+    vex_platform_free(ptr);
 }
