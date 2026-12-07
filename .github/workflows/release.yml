@@ -419,17 +419,37 @@ jobs:
           env -u LD_LIBRARY_PATH "$PREFIX/bin/vexb" init "$PROJECT"
           env -u LD_LIBRARY_PATH "$PREFIX/bin/vexb" --conf "$PROJECT/vexbuild.toml" --verbose
           test -x "$PROJECT/build/bin/app"
+
+          # Release smoke applications must be standalone ELF executables:
+          # no PT_INTERP and no DT_NEEDED entries may remain.
+          assert_fully_static() {
+            local binary="$1"
+            if readelf -lW "$binary" | grep -q 'INTERP'; then
+              echo "::error::Unexpected ELF interpreter in $binary"
+              readelf -lW "$binary"
+              return 1
+            fi
+            if readelf -dW "$binary" 2>/dev/null | grep -q '(NEEDED)'; then
+              echo "::error::Unexpected dynamic dependency in $binary"
+              readelf -dW "$binary"
+              return 1
+            fi
+          }
+
+          assert_fully_static "$PROJECT/build/bin/app"
           BUILDER_OUTPUT="$("$PROJECT/build/bin/app")"
           test "$BUILDER_OUTPUT" = "VEX release smoke test"
 
-          # Exercise vexc's direct compile/link path with the bundled static VEX runtime and dynamic system libc.
+          # Exercise vexc's direct compile/link path and require a fully static standalone executable.
           env -u LD_LIBRARY_PATH "$PREFIX/bin/vexc" "$PROJECT/src/main.vex" -o "$PROJECT/direct-app"
           test -x "$PROJECT/direct-app"
+          assert_fully_static "$PROJECT/direct-app"
           COMPILER_OUTPUT="$("$PROJECT/direct-app")"
           test "$COMPILER_OUTPUT" = "VEX release smoke test"
           # Verify the linked Polly pass extension is activated by --polly.
           env -u LD_LIBRARY_PATH "$PREFIX/bin/vexc" -O2 --polly "$PROJECT/src/main.vex" -o "$PROJECT/polly-app"
           test -x "$PROJECT/polly-app"
+          assert_fully_static "$PROJECT/polly-app"
           POLLY_OUTPUT="$("$PROJECT/polly-app")"
           test "$POLLY_OUTPUT" = "VEX release smoke test"
           # Validate deterministic static-archive output.

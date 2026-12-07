@@ -26,7 +26,8 @@ static int initProject(const fs::path& root) {
        "entry = \"src/main.vex\"\n"
        "scripts = [\"src/main.vex\"]\n"
        "output = \"build/bin/app\"\n"
-       "build_dir = \"build\"\n";
+       "build_dir = \"build\"\n"
+       "static_executable = true\n";
     std::ofstream source(root / "src" / "main.vex");
     if (!source) { std::cerr << "vexb: error: cannot create src/main.vex\n"; return 1; }
     source << "import std::io\n\n"
