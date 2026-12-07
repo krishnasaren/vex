@@ -629,7 +629,14 @@ DriverOptions parseOptions(
             continue;
         }
 
-        if (arg == "-nostdlib" || arg == "--no-runtime") {
+        if (arg == "-nostdlib") {
+            opts.useRuntime = false;
+            opts.noStartFiles = true;
+            opts.noDefaultLibs = true;
+            continue;
+        }
+
+        if (arg == "--no-runtime") {
             opts.useRuntime = false;
             continue;
         }
