@@ -5,6 +5,9 @@
 #include "vex/Driver/Driver.h"
 #include "vex/Linker/VexLinker.h"
 #include "vex/Module/TomlParser.h"
+#include "vex/Core/ResourcePaths.h"
+
+#include "llvm/TargetParser/Host.h"
 
 #include <filesystem>
 #include <fstream>
@@ -29,7 +32,9 @@ static bool readFile(const fs::path& path, std::string& contents) {
     return true;
 }
 
-int BuildDriver::run(const std::string& manifestPath, bool verbose) {
+int BuildDriver::run(const std::string& manifestPath, bool verbose,
+                      const std::string& resourceRootString) {
+    const fs::path resourceRoot(resourceRootString);
     const fs::path manifestFile = fs::absolute(manifestPath);
     const fs::path projectRoot = manifestFile.parent_path();
 
@@ -72,7 +77,8 @@ int BuildDriver::run(const std::string& manifestPath, bool verbose) {
         return 1;
     }
 
-    fs::create_directories(outputPath.parent_path(), ec);
+    if (!outputPath.parent_path().empty())
+        fs::create_directories(outputPath.parent_path(), ec);
 
     if (ec) {
         std::cerr << "vexb: cannot create output directory: "
@@ -107,7 +113,24 @@ int BuildDriver::run(const std::string& manifestPath, bool verbose) {
     SourceManager diagnosticSources;
     TextDiagnosticConsumer consumer(diagnosticSources, true);
 
+    const std::string hostTriple = llvm::sys::getDefaultTargetTriple();
+    const std::string targetTriple =
+        manifest.build.target.empty() || manifest.build.target == "host"
+            ? hostTriple : manifest.build.target;
+
+    // This distribution currently ships a host-matched VEX CRT/runtime and
+    // Compiler-RT archive. Refuse incompatible cross links instead of
+    // silently producing objects for one ABI and linking them as another.
+    if (targetTriple != hostTriple) {
+        std::cerr << "vexb: target '" << targetTriple
+                  << "' is not provisioned by this installation; host target is '
+                  << hostTriple << "'. Install matching sysroot, CRT, VEX runtime, "
+                     "and Compiler-RT before cross-linking.\n";
+        return 1;
+    }
+
     CompilerOptions compilerOptions;
+    compilerOptions.targetTriple = targetTriple;
     compilerOptions.outputKind =
         CompilerOptions::OutputKind::ObjectFile;
 
@@ -159,22 +182,24 @@ int BuildDriver::run(const std::string& manifestPath, bool verbose) {
     LinkerOptions linkerOptions;
 
     linkerOptions.outputPath = outputPath.string();
-    linkerOptions.target = "x86_64-unknown-linux-gnu";
-    linkerOptions.sysroot =
-        manifest.build.sysroot == "."
-            ? ""
-            : manifest.build.sysroot;
+    linkerOptions.target = targetTriple;
+    linkerOptions.sysroot = manifest.build.sysroot == "."
+        ? "" : (projectRoot / manifest.build.sysroot).lexically_normal().string();
+    if (!linkerOptions.sysroot.empty() && !fs::is_directory(linkerOptions.sysroot)) {
+        std::cerr << "vexb: sysroot directory not found: "
+                  << linkerOptions.sysroot << '\\n';
+        return 1;
+    }
 
     linkerOptions.inputObjects = objectFiles;
     linkerOptions.static_ = manifest.build.staticLink;
     linkerOptions.lto = manifest.build.lto;
     linkerOptions.verbose = verbose;
-    linkerOptions.libraries = {
-        "c",
-        "m",
-        "pthread",
-        "dl"
-    };
+    if (manifest.build.type == "executable") {
+        linkerOptions.libraries = {"c", "m", "pthread", "dl"};
+    }
+    if (manifest.build.strip)
+        linkerOptions.extraFlags.emplace_back("--strip-all");
 
     if (manifest.build.type == "shared") {
         linkerOptions.shared = true;
@@ -184,25 +209,23 @@ int BuildDriver::run(const std::string& manifestPath, bool verbose) {
         return 1;
     }
 
+if (!linkerOptions.shared) {
 #ifdef VEX_DEFAULT_STARTUP_ARCHIVE
-    if (!linkerOptions.shared && !linkerOptions.static_) {
-        linkerOptions.startupObjects.emplace_back(
-            VEX_DEFAULT_STARTUP_ARCHIVE
-        );
-    }
+        const auto startup = resources::resolve(resourceRoot, VEX_DEFAULT_STARTUP_ARCHIVE);
+        if (!resources::requireFile(startup, "VEX startup archive")) return 1;
+        linkerOptions.startupObjects.emplace_back(startup.string());
 #endif
-
 #ifdef VEX_DEFAULT_RUNTIME_ARCHIVE
-    linkerOptions.inputObjects.emplace_back(
-        VEX_DEFAULT_RUNTIME_ARCHIVE
-    );
+        const auto runtime = resources::resolve(resourceRoot, VEX_DEFAULT_RUNTIME_ARCHIVE);
+        if (!resources::requireFile(runtime, "VEX runtime archive")) return 1;
+        linkerOptions.inputObjects.emplace_back(runtime.string());
 #endif
-
 #ifdef VEX_DEFAULT_COMPILER_RT_BUILTINS
-    linkerOptions.inputObjects.emplace_back(
-        VEX_DEFAULT_COMPILER_RT_BUILTINS
-    );
+        const auto builtins = resources::resolve(resourceRoot, VEX_DEFAULT_COMPILER_RT_BUILTINS);
+        if (!resources::requireFile(builtins, "Compiler-RT builtins archive")) return 1;
+        linkerOptions.inputObjects.emplace_back(builtins.string());
 #endif
+    }
 
     // 8. Link using libvexlinker.
     VexLinker linker(context.diags());
