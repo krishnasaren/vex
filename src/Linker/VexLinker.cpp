@@ -105,6 +105,14 @@ VexLinker::buildArgs(const LinkerOptions& opts) {
         args.emplace_back("-L" + path);
 
     if (!opts.startupObjects.empty()) {
+        const std::string flavor =
+            opts.flavor.empty() ? flavorForTriple(opts.target) : opts.flavor;
+        // Startup is supplied as an archive. The ELF entry symbol is not an
+        // ordinary undefined reference, so explicitly force its extraction.
+        if (flavor == "elf") {
+            args.emplace_back("-u");
+            args.emplace_back("_start");
+        }
         for (const auto& startup : opts.startupObjects)
             args.emplace_back(startup);
     }
