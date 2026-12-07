@@ -169,8 +169,383 @@ jobs:
           BUILTINS="$(find "$LLVM_ROOT" -type f \
             -name 'libclang_rt.builtins-x86_64.a' -print -quit)"
 
-          LIBUNWIND="$(find "$LLVM_ROOT" -type f \
-            -name 'libunwind.a' -print -quit)"
+          # libunwind-22-dev may install libunwind.a as a symlink.
+          # Query the package manifest first; find -type f alone misses symlinks.
+          LIBUNWIND="$(dpkg-query -L libunwind-22-dev \
+            | grep -E '/libunwind\.a
+
+          test -n "$LLVM_CONFIG" || {
+            echo "::error::LLVMConfig.cmake not found"
+            exit 1
+          }
+
+          test -n "$LLD_CONFIG" || {
+            echo "::error::LLDConfig.cmake not found"
+            exit 1
+          }
+
+          test -n "$POLLY_CONFIG" || {
+            echo "::error::PollyConfig.cmake not found"
+            exit 1
+          }
+
+          test -n "$BUILTINS" || {
+            echo "::error::x86_64 compiler-rt builtins not found"
+            exit 1
+          }
+
+          test -n "$LIBUNWIND" && test -s "$LIBUNWIND" || {
+            echo "::error::LLVM 22 static libunwind.a not found; install libunwind-22-dev"
+            exit 1
+          }
+
+          echo "LLVM_DIR=$(dirname "$LLVM_CONFIG")" >> "$GITHUB_ENV"
+          echo "LLD_DIR=$(dirname "$LLD_CONFIG")" >> "$GITHUB_ENV"
+          echo "Polly_DIR=$(dirname "$POLLY_CONFIG")" >> "$GITHUB_ENV"
+          echo "VEX_COMPILER_RT_BUILTINS=$BUILTINS" >> "$GITHUB_ENV"
+          echo "VEX_LIBUNWIND_ARCHIVE=$LIBUNWIND" >> "$GITHUB_ENV"
+          echo "VEX_LLVM_ROOT=$LLVM_ROOT" >> "$GITHUB_ENV"
+
+          echo "LLVM:        $LLVM_CONFIG"
+          echo "LLD:         $LLD_CONFIG"
+          echo "Polly:       $POLLY_CONFIG"
+          echo "Compiler-RT: $BUILTINS"
+          echo "Libunwind:   $LIBUNWIND"
+
+      # -------------------------------------------------------
+      # Configure
+      # -------------------------------------------------------
+
+      - name: Configure Release
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX=/opt/vex \
+            -DLLVM_DIR="$LLVM_DIR" \
+            -DLLD_DIR="$LLD_DIR" \
+            -DPolly_DIR="$Polly_DIR" \
+            -DVEX_COMPILER_RT_BUILTINS="$VEX_COMPILER_RT_BUILTINS" \
+            -DVEX_LIBUNWIND_ARCHIVE="$VEX_LIBUNWIND_ARCHIVE" \
+            -DVEX_LLVM_ROOT="$VEX_LLVM_ROOT" \
+            -DVEX_ENABLE_POLLY=ON \
+            -DVEX_BUILD_TESTS=ON \
+            -DVEX_BUILD_RUNTIME=ON
+
+      # -------------------------------------------------------
+      # Build
+      # -------------------------------------------------------
+
+      - name: Build VEX
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmake --build build --parallel 2
+
+      # -------------------------------------------------------
+      # Test
+      # -------------------------------------------------------
+
+      - name: Run tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          ctest --test-dir build --output-on-failure
+
+      # -------------------------------------------------------
+      # Install into staging directory
+      # -------------------------------------------------------
+
+      - name: Install VEX
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          STAGE="$RUNNER_TEMP/vex-stage"
+
+          rm -rf "$STAGE"
+          mkdir -p "$STAGE"
+
+          cmake --install build --prefix "$STAGE"
+
+          test -x "$STAGE/bin/vexc" || {
+            echo "::error::vexc executable missing from installation"
+            exit 1
+          }
+
+          echo "Installed distribution:"
+          find "$STAGE" \( -type f -o -type l \) -print | sort
+
+      # -------------------------------------------------------
+      # Bundle non-glibc LLVM/Polly shared dependencies
+      # -------------------------------------------------------
+
+      - name: Bundle toolchain shared-library dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          STAGE="$RUNNER_TEMP/vex-stage"
+          shopt -s nullglob
+          QUEUE=("$STAGE"/lib/*.so* "$STAGE"/bin/*)
+          INDEX=0
+
+          # Keep the host glibc/loader boundary; bundle the remaining shared
+          # dependencies so LLVM and Polly do not rely on apt packages being
+          # installed on the destination machine.
+          while (( INDEX < ${#QUEUE[@]} )); do
+            CURRENT="${QUEUE[$INDEX]}"
+            INDEX=$((INDEX + 1))
+            [[ -f "$CURRENT" ]] || continue
+
+            while read -r SONAME ARROW LOCATION REST; do
+              [[ "$ARROW" == "=>" && "$LOCATION" == /* ]] || continue
+              BASE="$(basename "$LOCATION")"
+              case "$BASE" in
+                libc.so*|libm.so*|libpthread.so*|libdl.so*|librt.so*|libresolv.so*|libnss_*.so*|ld-linux*.so*|linux-vdso.so*)
+                  continue
+                  ;;
+              esac
+
+              DEST="$STAGE/lib/$BASE"
+              # Remove dangling symlinks before copying.
+              if [[ -L "$DEST" && ! -e "$DEST" ]]; then
+                  rm -f -- "$DEST"
+              fi
+
+              if [[ ! -e "$DEST" ]]; then
+                  TEMP_DEST="${DEST}.tmp.$$"
+                  cp -L -- "$LOCATION" "$TEMP_DEST"
+                  mv -f -- "$TEMP_DEST" "$DEST"
+                  QUEUE+=("$DEST")
+              fi
+            done < <(ldd "$CURRENT" 2>/dev/null || true)
+          done
+
+          # Make every bundled DSO resolve its own sibling dependencies.
+          for LIBRARY in "$STAGE"/lib/*.so*; do
+            [[ -f "$LIBRARY" ]] || continue
+            patchelf --set-rpath '$ORIGIN' "$LIBRARY"
+          done
+
+          echo "Bundled shared libraries:"
+          find "$STAGE/lib" -maxdepth 1 -type f -name '*.so*' -printf '%f\n' | sort
+
+      # -------------------------------------------------------
+      # Distribution validation
+      # -------------------------------------------------------
+
+      - name: Validate installed distribution
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          STAGE="$RUNNER_TEMP/vex-stage"
+
+          test -x "$STAGE/bin/vexc"
+
+          if [[ ! -d "$STAGE/lib" ]]; then
+            echo "::error::Installation is missing lib/"
+            exit 1
+          fi
+
+          if [[ ! -d "$STAGE/include" ]]; then
+            echo "::error::Installation is missing include/"
+            exit 1
+          fi
+
+          # Required toolchain payloads must be present in the install tree.
+          test -e "$STAGE/lib/libLLVM-22.so" || test -e "$STAGE/lib/libLLVM-22.so.1"
+          test -d "$STAGE/runtime/builtins"
+          compgen -G "$STAGE/runtime/builtins/libclang_rt.builtins-*.a" >/dev/null
+          test -e "$STAGE/runtime/libvexruntime.a"
+          test -d "$STAGE/std"
+          test -f "$STAGE/std/std/io.vex"
+          test -f "$STAGE/include/vex_rt.h"
+          test -e "$STAGE/lib/libvexruntime.so.1"
+          nm -D "$STAGE/lib/libvexruntime.so.1" | grep -q ' vex_println$'
+          test -e "$STAGE/runtime/libvexcrt_start.a"
+
+          echo "Installed executable:"
+          file "$STAGE/bin/vexc" "$STAGE/bin/vexl" "$STAGE/bin/vexb"
+
+          echo "Distribution size:"
+          du -sh "$STAGE"
+
+      # -------------------------------------------------------
+      # Create archive and checksum
+      # -------------------------------------------------------
+
+      - name: Create distribution archive
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          STAGE="$RUNNER_TEMP/vex-stage"
+          VERSION="${RELEASE_TAG#v}"
+          DIST="VEX-${VERSION}-linux-x86_64"
+          ARCHIVE="${DIST}.tar.gz"
+
+          rm -rf "$DIST"
+          mkdir -p "$DIST"
+          cp -a "$STAGE/." "$DIST/"
+          tar -czf "$ARCHIVE" "$DIST"
+
+          test -s "$ARCHIVE"
+
+          sha256sum "$ARCHIVE" > "${ARCHIVE}.sha256"
+
+          echo "Release files:"
+          ls -lh "$ARCHIVE" "${ARCHIVE}.sha256"
+
+          echo "SHA256:"
+          cat "${ARCHIVE}.sha256"
+
+      # -------------------------------------------------------
+      # Relocation and end-to-end smoke test
+      # -------------------------------------------------------
+
+      - name: Test extracted relocatable toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          VERSION="${RELEASE_TAG#v}"
+          DIST="VEX-${VERSION}-linux-x86_64"
+          ARCHIVE="${DIST}.tar.gz"
+          EXTRACT="$RUNNER_TEMP/vex-relocated"
+          PROJECT="$RUNNER_TEMP/vex-smoke-project"
+          PREFIX="$EXTRACT/$DIST"
+
+          rm -rf "$EXTRACT" "$PROJECT"
+          mkdir -p "$EXTRACT"
+          tar -xzf "$ARCHIVE" -C "$EXTRACT"
+
+          # Run from outside the installation directory and without help from
+          # the build environment or LD_LIBRARY_PATH.
+          cd "$RUNNER_TEMP"
+          env -u LD_LIBRARY_PATH "$PREFIX/bin/vexc" --version
+          env -u LD_LIBRARY_PATH "$PREFIX/bin/vexl" --version
+          env -u LD_LIBRARY_PATH "$PREFIX/bin/vexb" --help
+
+          env -u LD_LIBRARY_PATH "$PREFIX/bin/vexb" init "$PROJECT"
+          env -u LD_LIBRARY_PATH "$PREFIX/bin/vexb" --conf "$PROJECT/vexbuild.toml" --verbose
+          test -x "$PROJECT/build/bin/app"
+
+          # Release smoke applications must be standalone ELF executables:
+          # no PT_INTERP and no DT_NEEDED entries may remain.
+          assert_fully_static() {
+            local binary="$1"
+            if readelf -lW "$binary" | grep -q 'INTERP'; then
+              echo "::error::Unexpected ELF interpreter in $binary"
+              readelf -lW "$binary"
+              return 1
+            fi
+            if readelf -dW "$binary" 2>/dev/null | grep -q '(NEEDED)'; then
+              echo "::error::Unexpected dynamic dependency in $binary"
+              readelf -dW "$binary"
+              return 1
+            fi
+          }
+
+          assert_fully_static "$PROJECT/build/bin/app"
+          BUILDER_OUTPUT="$("$PROJECT/build/bin/app")"
+          test "$BUILDER_OUTPUT" = "VEX release smoke test"
+
+          # Exercise vexc's direct compile/link path and require a fully static standalone executable.
+          env -u LD_LIBRARY_PATH "$PREFIX/bin/vexc" "$PROJECT/src/main.vex" -o "$PROJECT/direct-app"
+          test -x "$PROJECT/direct-app"
+          assert_fully_static "$PROJECT/direct-app"
+          COMPILER_OUTPUT="$("$PROJECT/direct-app")"
+          test "$COMPILER_OUTPUT" = "VEX release smoke test"
+          # Verify the linked Polly pass extension is activated by --polly.
+          env -u LD_LIBRARY_PATH "$PREFIX/bin/vexc" -O2 --polly "$PROJECT/src/main.vex" -o "$PROJECT/polly-app"
+          test -x "$PROJECT/polly-app"
+          assert_fully_static "$PROJECT/polly-app"
+          POLLY_OUTPUT="$("$PROJECT/polly-app")"
+          test "$POLLY_OUTPUT" = "VEX release smoke test"
+          # Validate deterministic static-archive output.
+          STATIC_PROJECT="$RUNNER_TEMP/vex-static-smoke"
+          env -u LD_LIBRARY_PATH "$PREFIX/bin/vexb" init "$STATIC_PROJECT"
+          sed -i 's/type = "executable"/type = "static"/; s#build/bin/app#build/lib/libsmoke.a#' "$STATIC_PROJECT/vexbuild.toml"
+          env -u LD_LIBRARY_PATH "$PREFIX/bin/vexb" --conf "$STATIC_PROJECT/vexbuild.toml"
+          test -f "$STATIC_PROJECT/build/lib/libsmoke.a"
+          ar t "$STATIC_PROJECT/build/lib/libsmoke.a" | grep -q 'main_0.o'
+
+          # Shared libraries intentionally do not embed the VEX runtime.
+          SHARED_PROJECT="$RUNNER_TEMP/vex-shared-smoke"
+          env -u LD_LIBRARY_PATH "$PREFIX/bin/vexb" init "$SHARED_PROJECT"
+          sed -i 's/type = "executable"/type = "shared"/; s#build/bin/app#build/lib/libsmoke.so#' "$SHARED_PROJECT/vexbuild.toml"
+          printf '\n[runtime]\nuse_runtime = false\n' >> "$SHARED_PROJECT/vexbuild.toml"
+          env -u LD_LIBRARY_PATH "$PREFIX/bin/vexb" --conf "$SHARED_PROJECT/vexbuild.toml"
+          test -f "$SHARED_PROJECT/build/lib/libsmoke.so"
+          nm -D --undefined-only "$SHARED_PROJECT/build/lib/libsmoke.so" | grep -q 'vex_println'
+
+
+          # Ensure every bundled ELF dependency resolves from the relocated
+          # prefix or from the documented host OS runtime.
+          while IFS= read -r -d '' binary; do
+            if file "$binary" | grep -q ELF; then
+              DEPENDENCIES="$(ldd "$binary" 2>&1 || true)"
+              if grep -q "not found" <<< "$DEPENDENCIES"; then
+                echo "::error::Unresolved shared dependency in $binary"
+                printf '%s\n' "$DEPENDENCIES"
+                exit 1
+              fi
+              while read -r soname arrow location remainder; do
+                [[ "$arrow" == "=>" ]] || continue
+                case "$soname" in
+                  libc.so*|libm.so*|libpthread.so*|libdl.so*|librt.so*|libresolv.so*|libnss_*.so*|ld-linux*.so*)
+                    continue
+                    ;;
+                esac
+                if [[ "$location" != "$PREFIX/lib/"* ]]; then
+                  echo "::error::Non-glibc dependency is not bundled beside VEX: $soname => $location"
+                  exit 1
+                fi
+              done <<< "$DEPENDENCIES"
+            fi
+          done < <(find "$PREFIX/bin" "$PREFIX/lib" -type f -print0)
+
+          LINKER_LIBRARY="$(find "$PREFIX/lib" -maxdepth 1 -name 'libvexlinker.so*' -type f | head -n 1)"
+          test -n "$LINKER_LIBRARY"
+          if readelf -d "$LINKER_LIBRARY" | grep -q 'NEEDED.*liblld'; then
+            echo "::error::LLD must be embedded in libvexlinker, not loaded as an external shared dependency"
+            exit 1
+          fi
+
+          echo "Relocated toolchain smoke test passed."
+
+      # -------------------------------------------------------
+      # Publish GitHub Release
+      # -------------------------------------------------------
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag || github.ref_name }}
+          name: VEX ${{ inputs.tag || github.ref_name }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: |
+            VEX-*.tar.gz
+            VEX-*.tar.gz.sha256
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+ \
+            | head -n 1 || true)"
+
+          if [[ -z "$LIBUNWIND" || ! -s "$LIBUNWIND" ]]; then
+            LIBUNWIND="$(find -L "$LLVM_ROOT" -type f \
+              -name 'libunwind.a' -print -quit)"
+          fi
+
+          if [[ -z "$LIBUNWIND" || ! -s "$LIBUNWIND" ]]; then
+            LIBUNWIND="$(find -L /usr/lib /usr/local/lib -type f \
+              -name 'libunwind.a' -print -quit 2>/dev/null || true)"
+          fi
 
           test -n "$LLVM_CONFIG" || {
             echo "::error::LLVMConfig.cmake not found"
