@@ -1,4 +1,3 @@
-```cmake
 # VEX compiler fuzz testing
 # Requires Clang and LLVM libFuzzer.
 
@@ -80,4 +79,3 @@ foreach(TARGET SOURCE IN ZIP_LISTS
     )
 
 endforeach()
-```
