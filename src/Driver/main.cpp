@@ -596,6 +596,9 @@ int main(int argc, char** argv) {
     if (shouldExit)
         return exitCode;
 
+    if (options.target.empty() || options.target == "host")
+        options.target = llvm::sys::getDefaultTargetTriple();
+
     if (options.resourceDir.empty()) {
         const fs::path executable = toolchain::executablePath(argv[0]);
         options.resourceDir = toolchain::resourceRoot(executable).string();
