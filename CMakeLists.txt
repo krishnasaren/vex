@@ -203,15 +203,24 @@ endif()
 # ── Compiler-RT builtins ──────────────────────────────────────────────────────
 if(NOT VEX_COMPILER_RT_BUILTINS)
   set(_rt_path "${LLVM_LIBRARY_DIR}/clang/${LLVM_VERSION_MAJOR}/lib/linux")
-  if(VEX_TARGET_TRIPLE MATCHES "aarch64")
-    set(_rt_names clang_rt.builtins-aarch64 clang_rt.builtins)
-  elseif(VEX_TARGET_TRIPLE MATCHES "riscv64")
-    set(_rt_names clang_rt.builtins-riscv64 clang_rt.builtins)
+  if(VEX_TARGET_TRIPLE)
+    set(_vex_rt_target_hint "${VEX_TARGET_TRIPLE}")
   else()
-    set(_rt_names clang_rt.builtins-x86_64 clang_rt.builtins)
+    set(_vex_rt_target_hint "${CMAKE_SYSTEM_PROCESSOR}")
   endif()
-  find_file(VEX_COMPILER_RT_BUILTINS NAMES ${_rt_names}
-    PATHS "${_rt_path}" NO_DEFAULT_PATH)
+  if(_vex_rt_target_hint MATCHES "aarch64|arm64")
+    set(_rt_names clang_rt.builtins-aarch64)
+  elseif(_vex_rt_target_hint MATCHES "riscv64")
+    set(_rt_names clang_rt.builtins-riscv64)
+  elseif(_vex_rt_target_hint MATCHES "x86_64|amd64|AMD64")
+    set(_rt_names clang_rt.builtins-x86_64)
+  else()
+    set(_rt_names)
+  endif()
+  if(_rt_names)
+    find_file(VEX_COMPILER_RT_BUILTINS NAMES ${_rt_names}
+      PATHS "${_rt_path}" NO_DEFAULT_PATH)
+  endif()
 endif()
 if(VEX_COMPILER_RT_BUILTINS)
   if(NOT EXISTS "${VEX_COMPILER_RT_BUILTINS}")
@@ -578,6 +587,13 @@ endif()
 # ── Runtime library ───────────────────────────────────────────────────────────
 if(VEX_BUILD_RUNTIME)
   add_subdirectory(runtime)
+
+  if((VEX_BUILD_VEXC OR VEX_BUILD_VEXB) AND NOT TARGET vex_crt_start)
+    message(FATAL_ERROR
+      "This build has no VEX CRT startup object for the selected host. "
+      "vexc/vexb executable linking is currently supported only on Linux x86-64; "
+      "disable those executables or add a target-matched CRT implementation.")
+  endif()
 
   # Runtime resources are resolved relative to the executable's installation
   # prefix. Never bake build-machine absolute paths into released binaries.
