@@ -240,16 +240,16 @@ static int linkObjects(
     if (options.noUndefined)
         linkerOptions.extraFlags.emplace_back("--no-undefined");
 
-    if (!linkerOptions.shared && options.useRuntime) {
+    if (!linkerOptions.shared) {
 #ifdef VEX_DEFAULT_RUNTIME_ARCHIVE
-        {
+        if (options.useRuntime) {
             const auto path = resources::resolve(resourceRoot, VEX_DEFAULT_RUNTIME_ARCHIVE);
             if (!resources::requireFile(path, "VEX runtime archive")) return 1;
             linkerOptions.inputObjects.emplace_back(path.string());
         }
 #endif
 #ifdef VEX_DEFAULT_COMPILER_RT_BUILTINS
-        {
+        if (!options.noDefaultLibs) {
             const auto path = resources::resolve(resourceRoot, VEX_DEFAULT_COMPILER_RT_BUILTINS);
             if (!resources::requireFile(path, "Compiler-RT builtins archive")) return 1;
             linkerOptions.inputObjects.emplace_back(path.string());
@@ -262,9 +262,6 @@ static int linkObjects(
             linkerOptions.startupObjects.emplace_back(path.string());
         }
 #endif
-
-        // The runtime uses the normal C/POSIX APIs. With --static these names
-        // resolve to static archives when the target sysroot provides them.
         if (!options.noDefaultLibs) {
             linkerOptions.libraries.emplace_back("c");
             linkerOptions.libraries.emplace_back("m");
