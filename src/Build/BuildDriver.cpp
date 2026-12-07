@@ -11,6 +11,7 @@
 #include <iostream>
 #include <string>
 #include <vector>
+#include <iterator>
 
 namespace vex {
 namespace fs = std::filesystem;
@@ -168,6 +169,12 @@ int BuildDriver::run(const std::string& manifestPath, bool verbose) {
     linkerOptions.static_ = manifest.build.staticLink;
     linkerOptions.lto = manifest.build.lto;
     linkerOptions.verbose = verbose;
+    linkerOptions.libraries = {
+        "c",
+        "m",
+        "pthread",
+        "dl"
+    };
 
     if (manifest.build.type == "shared") {
         linkerOptions.shared = true;
@@ -183,6 +190,12 @@ int BuildDriver::run(const std::string& manifestPath, bool verbose) {
             VEX_DEFAULT_STARTUP_ARCHIVE
         );
     }
+#endif
+
+#ifdef VEX_DEFAULT_RUNTIME_ARCHIVE
+    linkerOptions.inputObjects.emplace_back(
+        VEX_DEFAULT_RUNTIME_ARCHIVE
+    );
 #endif
 
 #ifdef VEX_DEFAULT_COMPILER_RT_BUILTINS
