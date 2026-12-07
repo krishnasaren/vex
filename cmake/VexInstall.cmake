@@ -141,6 +141,21 @@ file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/VERSION"
   "VEX ${PROJECT_VERSION}\nLLVM ${LLVM_VERSION}\n")
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/VERSION" DESTINATION ".")
 
+string(REPLACE ";" "," _vex_lld_component_names "${VEX_LLD_LIBS}")
+if(VEX_TARGET_TRIPLE)
+  set(_vex_release_target "${VEX_TARGET_TRIPLE}")
+else()
+  set(_vex_release_target "${CMAKE_SYSTEM_PROCESSOR}-unknown-${CMAKE_SYSTEM_NAME}")
+endif()
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/BUILD-INFO"
+  "VEX_VERSION=${PROJECT_VERSION}\n"
+  "LLVM_VERSION=${LLVM_VERSION}\n"
+  "LLD_COMPONENTS=${_vex_lld_component_names}\n"
+  "POLLY_ENABLED=${VEX_HAS_POLLY}\n"
+  "COMPILER_RT_ARCHIVE=${VEX_COMPILER_RT_INSTALL_NAME}\n"
+  "TARGET=${_vex_release_target}\n")
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/BUILD-INFO" DESTINATION ".")
+
 # ── CPack for tarball creation ────────────────────────────────────────────────
 set(CPACK_PACKAGE_NAME        "VEX")
 set(CPACK_PACKAGE_VERSION     "${PROJECT_VERSION}")
