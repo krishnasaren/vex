@@ -80,6 +80,10 @@ if(VEX_BUILD_VEXC OR VEX_BUILD_VEXB)
       "The current bundled VEX CRT/runtime/Compiler-RT set supports only x86-64 Linux targets")
   endif()
 endif()
+if(NOT VEX_TARGET_TRIPLE AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND
+   CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
+  set(VEX_TARGET_TRIPLE "x86_64-unknown-linux-gnu")
+endif()
 
 # ── LLVM discovery ────────────────────────────────────────────────────────────
 # Priority: 1) caller-provided LLVM_DIR, 2) VEX_LLVM_ROOT, 3) repository prebuilt dir, 4) system LLVM.
