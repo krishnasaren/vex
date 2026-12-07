@@ -205,7 +205,7 @@ int BuildDriver::run(const std::string& manifestPath, bool verbose,
         return 1;
     }
     linkerOptions.lto = false;
-    linkerOptions.useVexRuntime = true;
+    linkerOptions.useVexRuntime = !linkerOptions.shared;
     linkerOptions.verbose = verbose;
     if (manifest.build.type == "executable") {
         linkerOptions.libraries = {"c", "m", "pthread", "dl"};
