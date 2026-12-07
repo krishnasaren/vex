@@ -184,7 +184,7 @@ static ModuleDecl* parseCompilationUnit(VexContext& vctx,
 // Map CompilerOptions → DriverOptions for CodeGen
 static DriverOptions toDriverOptions(const CompilerOptions& co) {
     DriverOptions d;
-    d.target   = co.targetString();
+    d.target   = co.targetTriple.empty() ? co.targetString() : co.targetTriple;
     switch (co.optLevel) {
     case CompilerOptions::OptLevel::O0: d.optLevel = 0; break;
     case CompilerOptions::OptLevel::O1: d.optLevel = 1; break;
