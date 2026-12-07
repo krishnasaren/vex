@@ -25,7 +25,7 @@ sysroot = "."
 debug_info = true
 strip = false
 lto = false
-static_executable = false
+static_executable = true
 
 [profile.debug]
 optimization = "O0"
