@@ -340,6 +340,134 @@ jobs:
           compgen -G "$STAGE/runtime/builtins/libclang_rt.builtins-*.a" >/dev/null
           test -e "$STAGE/runtime/libvexruntime.a"
           test -e "$STAGE/lib/libvexruntime.so.1"
+          nm -D "$STAGE/lib/libvexruntime.so.1" | grep -q ' vex_println
+          test -e "$STAGE/runtime/libvexcrt_start.a"
+
+          echo "Installed executable:"
+          file "$STAGE/bin/vexc" "$STAGE/bin/vexl" "$STAGE/bin/vexb"
+
+          echo "Distribution size:"
+          du -sh "$STAGE"
+
+      # -------------------------------------------------------
+      # Create archive and checksum
+      # -------------------------------------------------------
+
+      - name: Create distribution archive
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          STAGE="$RUNNER_TEMP/vex-stage"
+          VERSION="${RELEASE_TAG#v}"
+          DIST="VEX-${VERSION}-linux-x86_64"
+          ARCHIVE="${DIST}.tar.gz"
+
+          rm -rf "$DIST"
+          mkdir -p "$DIST"
+          cp -a "$STAGE/." "$DIST/"
+          tar -czf "$ARCHIVE" "$DIST"
+
+          test -s "$ARCHIVE"
+
+          sha256sum "$ARCHIVE" > "${ARCHIVE}.sha256"
+
+          echo "Release files:"
+          ls -lh "$ARCHIVE" "${ARCHIVE}.sha256"
+
+          echo "SHA256:"
+          cat "${ARCHIVE}.sha256"
+
+      # -------------------------------------------------------
+      # Relocation and end-to-end smoke test
+      # -------------------------------------------------------
+
+      - name: Test extracted relocatable toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          VERSION="${RELEASE_TAG#v}"
+          DIST="VEX-${VERSION}-linux-x86_64"
+          ARCHIVE="${DIST}.tar.gz"
+          EXTRACT="$RUNNER_TEMP/vex-relocated"
+          PROJECT="$RUNNER_TEMP/vex-smoke-project"
+          PREFIX="$EXTRACT/$DIST"
+
+          rm -rf "$EXTRACT" "$PROJECT"
+          mkdir -p "$EXTRACT"
+          tar -xzf "$ARCHIVE" -C "$EXTRACT"
+
+          # Run from outside the installation directory and without help from
+          # the build environment or LD_LIBRARY_PATH.
+          cd "$RUNNER_TEMP"
+          env -u LD_LIBRARY_PATH "$PREFIX/bin/vexc" --version
+          env -u LD_LIBRARY_PATH "$PREFIX/bin/vexl" --version
+          env -u LD_LIBRARY_PATH "$PREFIX/bin/vexb" --help
+
+          env -u LD_LIBRARY_PATH "$PREFIX/bin/vexb" init "$PROJECT"
+          env -u LD_LIBRARY_PATH "$PREFIX/bin/vexb" --conf "$PROJECT/vexbuild.toml" --verbose
+          test -x "$PROJECT/build/bin/app"
+          BUILDER_OUTPUT="$("$PROJECT/build/bin/app")"
+          test "$BUILDER_OUTPUT" = "VEX release smoke test"
+
+          # Exercise vexc's direct compile/link path as well (static executable).
+          env -u LD_LIBRARY_PATH "$PREFIX/bin/vexc" "$PROJECT/src/main.vex" -o "$PROJECT/direct-app"
+          test -x "$PROJECT/direct-app"
+          COMPILER_OUTPUT="$("$PROJECT/direct-app")"
+          test "$COMPILER_OUTPUT" = "VEX release smoke test"
+
+          # Ensure every bundled ELF dependency resolves from the relocated
+          # prefix or from the documented host OS runtime.
+          while IFS= read -r -d '' binary; do
+            if file "$binary" | grep -q ELF; then
+              DEPENDENCIES="$(ldd "$binary" 2>&1 || true)"
+              if grep -q "not found" <<< "$DEPENDENCIES"; then
+                echo "::error::Unresolved shared dependency in $binary"
+                printf '%s\n' "$DEPENDENCIES"
+                exit 1
+              fi
+              while read -r soname arrow location remainder; do
+                [[ "$arrow" == "=>" ]] || continue
+                case "$soname" in
+                  libc.so*|libm.so*|libpthread.so*|libdl.so*|librt.so*|libresolv.so*|libnss_*.so*|ld-linux*.so*)
+                    continue
+                    ;;
+                esac
+                if [[ "$location" != "$PREFIX/lib/"* ]]; then
+                  echo "::error::Non-glibc dependency is not bundled beside VEX: $soname => $location"
+                  exit 1
+                fi
+              done <<< "$DEPENDENCIES"
+            fi
+          done < <(find "$PREFIX/bin" "$PREFIX/lib" -type f -print0)
+
+          LINKER_LIBRARY="$(find "$PREFIX/lib" -maxdepth 1 -name 'libvexlinker.so*' -type f | head -n 1)"
+          test -n "$LINKER_LIBRARY"
+          if readelf -d "$LINKER_LIBRARY" | grep -q 'NEEDED.*liblld'; then
+            echo "::error::LLD must be embedded in libvexlinker, not loaded as an external shared dependency"
+            exit 1
+          fi
+
+          echo "Relocated toolchain smoke test passed."
+
+      # -------------------------------------------------------
+      # Publish GitHub Release
+      # -------------------------------------------------------
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag || github.ref_name }}
+          name: VEX ${{ inputs.tag || github.ref_name }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: |
+            VEX-*.tar.gz
+            VEX-*.tar.gz.sha256
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
           test -e "$STAGE/runtime/libvexcrt_start.a"
 
           echo "Installed executable:"
