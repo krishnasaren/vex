@@ -12,6 +12,7 @@ set(_lld_libs
     lldCOFF
     lldMachO
     lldWasm
+    lldMinGW
     lldCommon
 )
 
@@ -43,7 +44,7 @@ find_path(LLD_INCLUDE_DIR
     NAMES lld/Common/Driver.h
     HINTS
         ${LLVM_INCLUDE_DIRS}
-        /usr/lib/llvm-17/include
+        /usr/lib/llvm-22/include
         /usr/local/include
         /opt/homebrew/opt/llvm/include
 )
@@ -55,7 +56,7 @@ else()
 endif()
 
 if(LLD_FOUND)
-    message(STATUS "VEX: LLD found — native linking enabled")
+    message(STATUS "VEX: LLD component libraries found")
 else()
     message(STATUS "VEX: LLD not found — in-process LLD unavailable")
 endif()
