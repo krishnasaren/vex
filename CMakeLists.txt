@@ -75,7 +75,7 @@ if(VEX_BUILD_VEXC OR VEX_BUILD_VEXB)
       "The current vexc/vexb release runtime is provisioned only for Linux x86-64")
   endif()
   if(VEX_TARGET_TRIPLE AND
-     NOT VEX_TARGET_TRIPLE MATCHES "^(x86_64|amd64|AMD64).*-linux")
+     NOT VEX_TARGET_TRIPLE MATCHES "^(x86_64|amd64|AMD64).*-linux-gnu")
     message(FATAL_ERROR
       "The current bundled VEX CRT/runtime/Compiler-RT set supports only x86-64 Linux targets")
   endif()
