@@ -29,7 +29,10 @@ static int initProject(const fs::path& root) {
        "build_dir = \"build\"\n";
     std::ofstream source(root / "src" / "main.vex");
     if (!source) { std::cerr << "vexb: error: cannot create src/main.vex\n"; return 1; }
-    source << "fn main() {\n}\n";
+    source << "import std::io\n\n"
+              "fn main() {\n"
+              "    io.println(\"VEX release smoke test\");\n"
+              "}\n";
     std::cout << "vexb: initialized " << root << '\n';
     return 0;
 }
