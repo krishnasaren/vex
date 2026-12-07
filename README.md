@@ -34,7 +34,14 @@ Linux is the supported build and test platform.
 - Git
 
 LLVM components must come from compatible builds. LLVM, LLD, Polly, and
-Compiler-RT should use the same LLVM version and target configuration.
+Compiler-RT must use the same LLVM version and target configuration.
+
+The current production release target is **x86_64-unknown-linux-gnu** on
+Ubuntu 24.04 or a compatible Linux distribution. Other targets are not
+advertised as supported until the matching LLVM backend, LLD driver, sysroot,
+system libraries, VEX CRT/runtime, and Compiler-RT builtins are available.
+The project builder rejects ABI-incompatible target triples rather than
+silently linking host runtime objects into a cross-target executable.
 
 ## Building VEX
 
@@ -46,6 +53,7 @@ cmake -S . -B build \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_CXX_STANDARD=20 \
   -DLLVM_DIR=/usr/lib/llvm-22/lib/cmake/llvm \
+  -DVEX_LLVM_ROOT=/usr/lib/llvm-22 \
   -DLLD_DIR=/usr/lib/llvm-22/lib/cmake/lld \
   -DPolly_DIR=/usr/lib/llvm-22/lib/cmake/polly \
   -DVEX_BUILD_VEXC=ON \
@@ -76,6 +84,34 @@ If Compiler-RT builtins are not found automatically, provide the target archive:
 cmake -S . -B build \
   -DVEX_COMPILER_RT_BUILTINS=/path/to/libclang_rt.builtins-x86_64.a
 ```
+
+## Release layout
+
+The Linux release archive extracts into a versioned directory:
+
+```text
+VEX-1.0.0-linux-x86_64/
+├── bin/          # vexc, vexl, vexb, vpm
+├── lib/          # VEX shared libraries, monolithic LLVM, Polly dependencies
+├── runtime/      # VEX runtime, CRT startup archive, Compiler-RT builtins
+├── std/          # VEX standard library sources
+├── include/      # VEX public and runtime headers
+├── docs/
+├── examples/
+└── licenses/
+```
+
+LLD's selected static driver libraries are embedded in `libvexlinker`; the
+release does not require an external `ld.lld` executable. Compiler-RT builtins
+are shipped as target-specific static archives. Toolchain resource archives
+are resolved relative to the extracted installation prefix, not the original
+build directory. Set `VEX_RESOURCE_DIR` only when deliberately overriding
+that resource root.
+
+Polly is linked into the compiler toolchain and enabled in the LLVM
+optimization pipeline when `--polly` is requested. LTO and PGO requests are
+rejected until the VEX object pipeline implements the corresponding
+bitcode/profile flow; they are not silently treated as successful features.
 
 ## Project layout
 
