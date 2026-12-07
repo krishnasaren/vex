@@ -32,6 +32,7 @@ using nlink_t = unsigned int;
 #include "llvm/Support/Error.h"
 #include "vex/Module/ImportResolver.h"
 #include "vex/Core/FileManager.h"
+#include "vex/Core/ResourcePaths.h"
 
 #include "llvm/Support/raw_ostream.h"
 #include "llvm/IR/Verifier.h"
@@ -171,7 +172,8 @@ static bool loadImportsForCLI(VexContext& context, ModuleDecl* module,
 static int linkObjects(
     const std::vector<std::string>& objectFiles,
     const DriverOptions& options,
-    const std::string& outputFile
+    const std::string& outputFile,
+    const fs::path& resourceRoot
 ) {
     if (objectFiles.empty()) {
         std::fprintf(stderr,
@@ -240,14 +242,25 @@ static int linkObjects(
 
     if (!linkerOptions.shared && options.useRuntime) {
 #ifdef VEX_DEFAULT_RUNTIME_ARCHIVE
-        linkerOptions.inputObjects.emplace_back(VEX_DEFAULT_RUNTIME_ARCHIVE);
+        {
+            const auto path = resources::resolve(resourceRoot, VEX_DEFAULT_RUNTIME_ARCHIVE);
+            if (!resources::requireFile(path, "VEX runtime archive")) return 1;
+            linkerOptions.inputObjects.emplace_back(path.string());
+        }
 #endif
 #ifdef VEX_DEFAULT_COMPILER_RT_BUILTINS
-        linkerOptions.inputObjects.emplace_back(VEX_DEFAULT_COMPILER_RT_BUILTINS);
+        {
+            const auto path = resources::resolve(resourceRoot, VEX_DEFAULT_COMPILER_RT_BUILTINS);
+            if (!resources::requireFile(path, "Compiler-RT builtins archive")) return 1;
+            linkerOptions.inputObjects.emplace_back(path.string());
+        }
 #endif
 #ifdef VEX_DEFAULT_STARTUP_ARCHIVE
-        if (!options.noStartFiles)
-            linkerOptions.startupObjects.emplace_back(VEX_DEFAULT_STARTUP_ARCHIVE);
+        if (!options.noStartFiles) {
+            const auto path = resources::resolve(resourceRoot, VEX_DEFAULT_STARTUP_ARCHIVE);
+            if (!resources::requireFile(path, "VEX startup archive")) return 1;
+            linkerOptions.startupObjects.emplace_back(path.string());
+        }
 #endif
 
         // The runtime uses the normal C/POSIX APIs. With --static these names
@@ -544,7 +557,15 @@ static int compileFile(
 // Main
 // ============================================================
 
+static int vexResourceAnchor() { return 0; }
+
 int main(int argc, char** argv) {
+    const auto resourceRoot = resources::installRoot(
+        argv[0], reinterpret_cast<void*>(reinterpret_cast<std::uintptr_t>(&vexResourceAnchor)));
+    if (resourceRoot.empty()) {
+        std::fprintf(stderr, "vexc: error: cannot determine executable installation directory\n");
+        return 1;
+    }
     // --------------------------------------------------------
     // Phase 0: Parse arguments
     // --------------------------------------------------------
@@ -581,7 +602,7 @@ int main(int argc, char** argv) {
                 "vexc: error: --link-only requires object inputs and -o output\n");
             return 1;
         }
-        return linkObjects(options.inputFiles, options, options.outputFile);
+        return linkObjects(options.inputFiles, options, options.outputFile, resourceRoot);
     }
 
     if (options.inputFiles.empty()) {
@@ -711,7 +732,8 @@ int main(int argc, char** argv) {
         result = linkObjects(
             objectFiles,
             options,
-            output
+            output,
+            resourceRoot
         );
 
         // Remove temporary object files.
