@@ -169,10 +169,16 @@ jobs:
           BUILTINS="$(find "$LLVM_ROOT" -type f \
             -name 'libclang_rt.builtins-x86_64.a' -print -quit)"
 
-          # libunwind-22-dev may install libunwind.a as a symlink.
-          # Query the package manifest first; find -type f alone misses symlinks.
-          LIBUNWIND="$(dpkg-query -L libunwind-22-dev \
-            | grep -E '/libunwind\.a
+          # Resolve the archive from the package manifest (the archive may be a symlink).
+          LIBUNWIND="$(dpkg-query -L libunwind-22-dev | awk '/\/libunwind[.]a$/ { print; exit }')"
+
+          if [[ -z "$LIBUNWIND" || ! -s "$LIBUNWIND" ]]; then
+            LIBUNWIND="$(find -L "$LLVM_ROOT" -name libunwind.a -print -quit)"
+          fi
+
+          if [[ -z "$LIBUNWIND" || ! -s "$LIBUNWIND" ]]; then
+            LIBUNWIND="$(find -L /usr/lib /usr/local/lib -name libunwind.a -print -quit 2>/dev/null || true)"
+          fi
 
           test -n "$LLVM_CONFIG" || {
             echo "::error::LLVMConfig.cmake not found"
