@@ -31,6 +31,7 @@ struct ManifestBuild {
     bool debugInfo = false;
     bool strip = false;
     bool lto = false;
+    bool polly = false;
     bool staticLink = false;
 };
 
