@@ -8,6 +8,7 @@
 #include "vex/Core/ResourcePaths.h"
 
 #include "llvm/TargetParser/Host.h"
+#include "llvm/TargetParser/Triple.h"
 
 #include <filesystem>
 #include <fstream>
@@ -114,18 +115,23 @@ int BuildDriver::run(const std::string& manifestPath, bool verbose,
     TextDiagnosticConsumer consumer(diagnosticSources, true);
 
     const std::string hostTriple = llvm::sys::getDefaultTargetTriple();
-    const std::string targetTriple =
+    const std::string requestedTriple =
         manifest.build.target.empty() || manifest.build.target == "host"
             ? hostTriple : manifest.build.target;
+    const std::string targetTriple = llvm::Triple::normalize(requestedTriple);
+    const llvm::Triple targetInfo(targetTriple);
+    const llvm::Triple hostInfo(llvm::Triple::normalize(hostTriple));
 
     // This distribution currently ships a host-matched VEX CRT/runtime and
-    // Compiler-RT archive. Refuse incompatible cross links instead of
-    // silently producing objects for one ABI and linking them as another.
-    if (targetTriple != hostTriple) {
+    // Compiler-RT archive. Vendor spelling may differ, but architecture, OS,
+    // and ABI environment must match before any object or runtime is linked.
+    if (targetInfo.getArch() != hostInfo.getArch() ||
+        targetInfo.getOS() != hostInfo.getOS() ||
+        targetInfo.getEnvironment() != hostInfo.getEnvironment()) {
         std::cerr << "vexb: target '" << targetTriple
                   << "' is not provisioned by this installation; host target is '"
                   << hostTriple << "'. Install matching sysroot, CRT, VEX runtime, "
-                     "and Compiler-RT before cross-linking.\n";
+                     "and Compiler-RT before cross-linking.\\n";
         return 1;
     }
 
