@@ -189,6 +189,7 @@ static ModuleDecl* parseCompilationUnit(VexContext& vctx,
 static DriverOptions toDriverOptions(const CompilerOptions& co) {
     DriverOptions d;
     d.target   = co.targetTriple.empty() ? co.targetString() : co.targetTriple;
+    d.enablePolly = co.enablePolly;
     switch (co.optLevel) {
     case CompilerOptions::OptLevel::O0: d.optLevel = 0; break;
     case CompilerOptions::OptLevel::O1: d.optLevel = 1; break;
