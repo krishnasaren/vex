@@ -34,7 +34,7 @@ void PollyIntegration::registerPasses(llvm::PassBuilder& builder) {
             return;
         }
         if (found->second->getNumOccurrences() == 0 &&
-            !found->second->addOccurrence(0, "polly", "true")) {
+            found->second->addOccurrence(0, "polly", "true")) {
             llvm::errs() << "vexc: failed to enable Polly's optimization option\\n";
         }
     });
