@@ -341,7 +341,7 @@ jobs:
           compgen -G "$STAGE/runtime/builtins/libclang_rt.builtins-*.a" >/dev/null
           test -e "$STAGE/runtime/libvexruntime.a"
           test -e "$STAGE/lib/libvexruntime.so.1"
-          nm -D "$STAGE/lib/libvexruntime.so.1" | grep -q ' vex_println
+          nm -D "$STAGE/lib/libvexruntime.so.1" | grep -q ' vex_println$'
           test -e "$STAGE/runtime/libvexcrt_start.a"
 
           echo "Installed executable:"
