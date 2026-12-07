@@ -43,7 +43,7 @@ bool ObjectEmitter::setupTargetMachine(
     std::string targetTriple;
 
     if (!mod.getTargetTriple().empty()) {
-        targetTriple = mod.getTargetTriple();
+        targetTriple = mod.getTargetTriple().str();
     } else if (!opts_.target.empty()) {
         targetTriple = opts_.target;
     } else {
