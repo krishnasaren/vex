@@ -142,6 +142,7 @@ int BuildDriver::run(const std::string& manifestPath, bool verbose,
 
     compilerOptions.projectRoot = projectRoot.string();
     compilerOptions.stdlibPath = (resourceRoot / "std").string();
+    compilerOptions.enablePolly = manifest.build.polly;
 
     compilerOptions.emitDebugInfo = manifest.build.debugInfo;
 
