@@ -233,7 +233,7 @@ static int linkObjects(
         std::fprintf(stderr,
             "vexc: error: target '%s' has no matching bundled CRT/runtime/Compiler-RT; "
             "use a target-matched sysroot and provide all startup and system inputs, "
-            "or compile with -c\\n",
+            "or compile with -c\n",
             linkerOptions.target.c_str());
         return 1;
     }
