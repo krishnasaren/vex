@@ -141,6 +141,7 @@ int BuildDriver::run(const std::string& manifestPath, bool verbose,
         CompilerOptions::OutputKind::ObjectFile;
 
     compilerOptions.projectRoot = projectRoot.string();
+    compilerOptions.stdlibPath = (resourceRoot / "std").string();
 
     compilerOptions.emitDebugInfo = manifest.build.debugInfo;
 
