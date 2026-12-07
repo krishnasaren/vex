@@ -213,6 +213,7 @@ jobs:
             -DLLD_DIR="$LLD_DIR" \
             -DPolly_DIR="$Polly_DIR" \
             -DVEX_COMPILER_RT_BUILTINS="$VEX_COMPILER_RT_BUILTINS" \
+            -DVEX_LLVM_ROOT="$LLVM_ROOT" \
             -DVEX_ENABLE_POLLY=ON \
             -DVEX_BUILD_TESTS=ON \
             -DVEX_BUILD_RUNTIME=ON
@@ -284,11 +285,61 @@ jobs:
             exit 1
           fi
 
+          # Required toolchain payloads must be present in the install tree.
+          test -e "$STAGE/lib/libLLVM-22.so" || test -e "$STAGE/lib/libLLVM-22.so.1"
+          test -d "$STAGE/runtime/builtins"
+          compgen -G "$STAGE/runtime/builtins/libclang_rt.builtins-*.a" >/dev/null
+          test -e "$STAGE/runtime/libvexruntime.a"
+          test -e "$STAGE/runtime/libvexcrt_start.a"
+
           echo "Installed executable:"
-          file "$STAGE/bin/vexc"
+          file "$STAGE/bin/vexc" "$STAGE/bin/vexl" "$STAGE/bin/vexb"
 
           echo "Distribution size:"
           du -sh "$STAGE"
+
+      # -------------------------------------------------------
+      # Relocation and end-to-end smoke test
+      # -------------------------------------------------------
+
+      - name: Test extracted relocatable toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          ARCHIVE="VEX-${RELEASE_TAG}-linux-x86_64.tar.gz"
+          EXTRACT="$RUNNER_TEMP/vex-relocated"
+          PROJECT="$RUNNER_TEMP/vex-smoke-project"
+
+          rm -rf "$EXTRACT" "$PROJECT"
+          mkdir -p "$EXTRACT"
+          tar -xzf "$ARCHIVE" -C "$EXTRACT"
+
+          # Run from outside the installation directory and without help from
+          # the build environment or LD_LIBRARY_PATH.
+          cd "$RUNNER_TEMP"
+          env -u LD_LIBRARY_PATH "$EXTRACT/bin/vexc" --version
+          env -u LD_LIBRARY_PATH "$EXTRACT/bin/vexl" --version
+          env -u LD_LIBRARY_PATH "$EXTRACT/bin/vexb" --help
+
+          env -u LD_LIBRARY_PATH "$EXTRACT/bin/vexb" init "$PROJECT"
+          env -u LD_LIBRARY_PATH "$EXTRACT/bin/vexb" --conf "$PROJECT/vexbuild.toml" --verbose
+          test -x "$PROJECT/build/bin/app"
+          "$PROJECT/build/bin/app"
+
+          # Ensure every bundled ELF dependency resolves from the relocated
+          # prefix or from the documented host OS runtime.
+          while IFS= read -r -d '' binary; do
+            if file "$binary" | grep -q ELF; then
+              if ldd "$binary" 2>&1 | grep -q "not found"; then
+                echo "::error::Unresolved shared dependency in $binary"
+                ldd "$binary"
+                exit 1
+              fi
+            fi
+          done < <(find "$EXTRACT/bin" "$EXTRACT/lib" -type f -print0)
+
+          echo "Relocated toolchain smoke test passed."
 
       # -------------------------------------------------------
       # Create archive and checksum
