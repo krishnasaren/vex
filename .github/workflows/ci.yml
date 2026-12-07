@@ -121,7 +121,7 @@ jobs:
           rm -rf "$STAGE" "$DIST" "$EXTRACT" "$PROJECT"
           cmake --install build --prefix "$STAGE"
           test -e "$STAGE/lib/libvexruntime.so.1"
-          nm -D "$STAGE/lib/libvexruntime.so.1" | grep -q ' vex_println
+          nm -D "$STAGE/lib/libvexruntime.so.1" | grep -q ' vex_println$'
           mkdir -p "$DIST" "$EXTRACT"
           cp -a "$STAGE/." "$DIST/"
           tar -czf "$RUNNER_TEMP/VEX-ci-linux-x86_64.tar.gz" -C "$RUNNER_TEMP" VEX-ci-linux-x86_64
@@ -150,34 +150,3 @@ jobs:
               exit 1
             fi
           done < <(find "$PREFIX/bin" "$PREFIX/lib" -type f -print0)
-
-
-          mkdir -p "$DIST" "$EXTRACT"
-          cp -a "$STAGE/." "$DIST/"
-          tar -czf "$RUNNER_TEMP/VEX-ci-linux-x86_64.tar.gz" -C "$RUNNER_TEMP" VEX-ci-linux-x86_64
-          tar -xzf "$RUNNER_TEMP/VEX-ci-linux-x86_64.tar.gz" -C "$EXTRACT"
-          PREFIX="$EXTRACT/VEX-ci-linux-x86_64"
-
-          cd "$RUNNER_TEMP"
-          env -u LD_LIBRARY_PATH "$PREFIX/bin/vexc" --version
-          env -u LD_LIBRARY_PATH "$PREFIX/bin/vexl" --version
-          env -u LD_LIBRARY_PATH "$PREFIX/bin/vexb" init "$PROJECT"
-          env -u LD_LIBRARY_PATH "$PREFIX/bin/vexb" --conf "$PROJECT/vexbuild.toml" --verbose
-          test -x "$PROJECT/build/bin/app"
-          BUILDER_OUTPUT="$("$PROJECT/build/bin/app")"
-          test "$BUILDER_OUTPUT" = "VEX release smoke test"
-
-          # Exercise vexc's direct compile/link path as well (static executable).
-          env -u LD_LIBRARY_PATH "$PREFIX/bin/vexc" "$PROJECT/src/main.vex" -o "$PROJECT/direct-app"
-          test -x "$PROJECT/direct-app"
-          COMPILER_OUTPUT="$("$PROJECT/direct-app")"
-          test "$COMPILER_OUTPUT" = "VEX release smoke test"
-
-          while IFS= read -r -d '' binary; do
-            if file "$binary" | grep -q ELF && ldd "$binary" 2>&1 | grep -q "not found"; then
-              echo "::error::Unresolved dependency in $binary"
-              ldd "$binary"
-              exit 1
-            fi
-          done < <(find "$PREFIX/bin" "$PREFIX/lib" -type f -print0)
-
