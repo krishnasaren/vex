@@ -275,7 +275,7 @@ jobs:
 
           STAGE="$RUNNER_TEMP/vex-stage"
           shopt -s nullglob
-          QUEUE=("$STAGE"/lib/*.so*)
+          QUEUE=("$STAGE"/lib/*.so* "$STAGE"/bin/*)
           INDEX=0
 
           # Keep the host glibc/loader boundary; bundle the remaining shared
