@@ -4,6 +4,7 @@
 
 #include "vex/Driver/Options.h"
 #include "vex/Core/Version.h"
+#include "llvm/TargetParser/Host.h"
 
 #include <cstdio>
 #include <string>
@@ -215,7 +216,7 @@ DriverOptions parseOptions(
 
         if (arg == "-dumpmachine") {
             std::fprintf(stdout, "%s\n", opts.target.empty()
-                ? "x86_64-unknown-linux-gnu" : opts.target.c_str());
+                ? llvm::sys::getDefaultTargetTriple().c_str() : opts.target.c_str());
             shouldExit = true;
             continue;
         }
