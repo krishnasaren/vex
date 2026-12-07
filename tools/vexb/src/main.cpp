@@ -52,7 +52,7 @@ int main(int argc, char** argv) {
     const auto resourceRoot = vex::resources::installRoot(
         argv[0], reinterpret_cast<void*>(reinterpret_cast<std::uintptr_t>(&vexBuilderResourceAnchor)));
     if (resourceRoot.empty()) {
-        std::cerr << "vexb: error: cannot determine executable installation directory\\n";
+        std::cerr << "vexb: error: cannot determine executable installation directory\n";
         return 1;
     }
     bool verbose = false;
