@@ -171,6 +171,15 @@ bool VexLinker::link(const LinkerOptions& opts) {
         return false;
     }
 
+    // The current VEX argument translator and packaged CRT/sysroot contract
+    // are ELF/Linux-specific. A linked LLD driver alone does not make another
+    // platform's ABI or startup-file handling production-ready.
+    if (flavor != "elf") {
+        llvm::errs() << "vexl: error: target flavor '" << flavor
+                     << "' is not enabled by this VEX release; ELF/Linux is supported\n";
+        return false;
+    }
+
     lld::DriverDef drivers[] = {
 #if defined(VEX_LLD_HAS_ELF)
         {lld::Gnu, &lld::elf::link},
