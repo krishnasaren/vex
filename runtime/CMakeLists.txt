@@ -25,6 +25,7 @@ set(VEX_RUNTIME_SOURCES
 # a runtime libvexruntime.so dependency.
 add_library(vex_rt STATIC ${VEX_RUNTIME_SOURCES})
 
+if(VEX_BUILD_SHARED_LIBS)
 # Shared runtime for dynamically linked VEX programs. The process CRT shim is
 # intentionally excluded: it defines the executable entry wrapper, not a
 # reusable shared-library ABI.
@@ -49,6 +50,8 @@ target_compile_options(vexruntime PRIVATE
   $<$<CONFIG:Debug>:-O0 -g3 -DVEX_DEBUG>
 )
 target_link_libraries(vexruntime PUBLIC pthread dl m)
+
+endif()
 
 # VEX-owned Linux x86-64 CRT archive. Keep this target platform-gated because
 # the source uses ELF assembly and is intentionally not a Windows CRT.
