@@ -1,9 +1,9 @@
 # cmake/VexOptions.cmake
 # All user-configurable VEX build options
 
-option(VEX_ENABLE_POLLY     "Enable Polly loop optimizer integration"    OFF)
+option(VEX_ENABLE_POLLY     "Enable Polly loop optimizer integration"    ON)
 option(VEX_BUILD_TESTS      "Build unit and integration tests"            ON)
-option(VEX_BUILD_TOOLS      "Build vex-fmt, vex-doc, vex-lsp, vpm tools" ON)
+option(VEX_BUILD_TOOLS      "Build auxiliary VEX tools" OFF)
 option(VEX_BUILD_RUNTIME    "Build the VEX runtime library"               ON)
 option(VEX_ENABLE_LTO       "Enable Link-Time Optimization in release"    OFF)
 option(VEX_ENABLE_ASAN      "Enable AddressSanitizer"                     OFF)
