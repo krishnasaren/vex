@@ -3,8 +3,7 @@
 # Requires Clang and LLVM libFuzzer.
 
 if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
-    message(FATAL_ERROR
-        "VEX fuzzing requires Clang")
+    message(FATAL_ERROR "VEX fuzzing requires Clang")
 endif()
 
 set(VEX_FUZZ_TARGETS
@@ -15,18 +14,18 @@ set(VEX_FUZZ_TARGETS
 )
 
 set(VEX_FUZZ_SOURCES
-    VexLexerFuzz
     FuzzLexer.cpp
-
-    VexParserFuzz
     FuzzParser.cpp
-
-    VexSemaFuzz
     FuzzSema.cpp
-
-    VexCodeGenFuzz
     FuzzCodeGen.cpp
 )
+
+list(LENGTH VEX_FUZZ_TARGETS TARGET_COUNT)
+list(LENGTH VEX_FUZZ_SOURCES SOURCE_COUNT)
+
+if(NOT TARGET_COUNT EQUAL SOURCE_COUNT)
+    message(FATAL_ERROR "Fuzzer target/source count mismatch")
+endif()
 
 foreach(TARGET SOURCE IN ZIP_LISTS
         VEX_FUZZ_TARGETS VEX_FUZZ_SOURCES)
@@ -38,9 +37,7 @@ foreach(TARGET SOURCE IN ZIP_LISTS
         vexcore
     )
 
-    target_compile_features(${TARGET} PRIVATE
-        cxx_std_20
-    )
+    target_compile_features(${TARGET} PRIVATE cxx_std_20)
 
     target_compile_options(${TARGET} PRIVATE
         -fsanitize=fuzzer-no-link,address,undefined
@@ -50,5 +47,4 @@ foreach(TARGET SOURCE IN ZIP_LISTS
     target_link_options(${TARGET} PRIVATE
         -fsanitize=fuzzer,address,undefined
     )
-
 endforeach()
