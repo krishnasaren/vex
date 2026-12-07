@@ -23,7 +23,7 @@ _start:
 
     andq  $-16, %rsp
     subq  $16, %rsp
-    movq  %r10, 8(%rsp)           /* stack_end, seventh argument */
+    movq  %r10, (%rsp)           /* stack_end, seventh argument */
     call  __libc_start_main
 
     hlt                            /* __libc_start_main is _Noreturn */
