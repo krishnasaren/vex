@@ -193,7 +193,8 @@ static int linkObjects(
             members.push_back(std::move(*member));
         }
         auto error = llvm::writeArchive(
-            outputFile, members, /*WriteSymtab=*/true,
+            outputFile, members,
+            llvm::SymtabWritingMode::NormalSymtab,
             llvm::object::Archive::K_GNU,
             /*Deterministic=*/true,
             /*Thin=*/false);
