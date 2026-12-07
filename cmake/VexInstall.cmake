@@ -45,21 +45,24 @@ endif()
 # Preserve the real SONAME symlink chain. ELF DT_NEEDED entries may refer to
 # libLLVM-<major>.so.<abi>, not the unversioned development symlink.
 if(_llvm_dylib)
-  install(FILES "${_llvm_dylib}" DESTINATION "lib" FOLLOW_SYMLINK_CHAIN)
+  get_filename_component(_vex_llvm_lib_dir "${_llvm_dylib}" DIRECTORY)
+  get_filename_component(_vex_llvm_lib_name "${_llvm_dylib}" NAME)
+  # DIRECTORY installation preserves the unversioned and SONAME symlinks
+  # alongside the real versioned shared object.
+  install(DIRECTORY "${_vex_llvm_lib_dir}/" DESTINATION "lib"
+    FILES_MATCHING PATTERN "${_vex_llvm_lib_name}*")
 else()
   message(FATAL_ERROR "Cannot package LLVM: monolithic libLLVM was not found")
 endif()
 
 # ── Polly shared library bundling ─────────────────────────────────────────────
-if(VEX_HAS_POLLY)
-  if(_polly_lib)
-    install(FILES "${_polly_lib}" DESTINATION "lib" FOLLOW_SYMLINK_CHAIN)
-  elseif(TARGET Polly)
-    get_target_property(_vex_polly_type Polly TYPE)
-    if(_vex_polly_type STREQUAL "SHARED_LIBRARY" OR
-       _vex_polly_type STREQUAL "MODULE_LIBRARY")
-      install(FILES "$<TARGET_FILE:Polly>" DESTINATION "lib" FOLLOW_SYMLINK_CHAIN)
-    endif()
+if(VEX_HAS_POLLY AND _polly_lib AND _polly_lib MATCHES "\\.a$")
+  install(FILES "${_polly_lib}" DESTINATION "lib")
+elseif(VEX_HAS_POLLY AND TARGET Polly)
+  get_target_property(_vex_polly_type Polly TYPE)
+  if(_vex_polly_type STREQUAL "SHARED_LIBRARY" OR
+     _vex_polly_type STREQUAL "MODULE_LIBRARY")
+    install(FILES "$<TARGET_FILE:Polly>" DESTINATION "lib")
   endif()
 endif()
 
@@ -70,12 +73,10 @@ if(VEX_LLVM_ROOT)
 else()
   set(_vex_llvm_lib_dir "${LLVM_LIBRARY_DIR}")
 endif()
-file(GLOB _vex_llvm_shared_libraries
-  "${_vex_llvm_lib_dir}/libPolly*.so*"
-  "${_vex_llvm_lib_dir}/libisl*.so*")
-if(_vex_llvm_shared_libraries)
-  install(FILES ${_vex_llvm_shared_libraries} DESTINATION "lib" FOLLOW_SYMLINK_CHAIN)
-endif()
+install(DIRECTORY "${_vex_llvm_lib_dir}/" DESTINATION "lib"
+  FILES_MATCHING
+    PATTERN "libPolly*.so*"
+    PATTERN "libisl*.so*")
 
 # ── Compiler-RT builtins ──────────────────────────────────────────────────────
 if(VEX_COMPILER_RT_BUILTINS)
