@@ -79,8 +79,11 @@ VexLinker::buildArgs(const LinkerOptions& opts) {
     if (opts.shared)
         args.emplace_back("--shared");
 
-    if (opts.static_)
+    if (opts.static_) {
         args.emplace_back("--static");
+        if (!opts.pie)
+            args.emplace_back("-no-pie");
+    }
 
     if (!opts.sysroot.empty())
         args.emplace_back("--sysroot=" + opts.sysroot);
@@ -155,8 +158,12 @@ VexLinker::buildArgs(const LinkerOptions& opts) {
     for (const auto& object : opts.inputObjects)
         args.emplace_back(object);
 
+    if (opts.static_ && !opts.libraries.empty())
+        args.emplace_back("--start-group");
     for (const auto& library : opts.libraries)
         args.emplace_back("-l" + library);
+    if (opts.static_ && !opts.libraries.empty())
+        args.emplace_back("--end-group");
 
     args.insert(args.end(),
                 opts.extraFlags.begin(),
