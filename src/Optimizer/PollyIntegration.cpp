@@ -19,13 +19,14 @@ bool PollyIntegration::isAvailable() {
 #endif
 }
 
-void PollyIntegration::registerPasses(llvm::PassBuilder& builder) {
+bool PollyIntegration::registerPasses(llvm::PassBuilder& builder) {
 #if defined(VEX_HAS_POLLY)
     // Polly's PassBuilder extension is deliberately inert unless its global
     // -polly option is enabled. VEX owns its CLI parser, so enable the option
     // through LLVM's registered-option API instead of pretending that merely
     // registering Polly makes it execute.
     static std::once_flag enableOnce;
+    static bool enabled = false;
     std::call_once(enableOnce, [] {
         auto& options = llvm::cl::getRegisteredOptions();
         const auto found = options.find("polly");
