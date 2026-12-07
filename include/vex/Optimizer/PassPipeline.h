@@ -29,8 +29,6 @@ public:
 
 private:
     static llvm::OptimizationLevel toLLVMLevel(OptLevel level);
-
-    static void registerPollyPasses(llvm::PassBuilder& builder);
 };
 
 } // namespace vex
