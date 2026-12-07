@@ -263,6 +263,12 @@ bool VexLinker::link(const LinkerOptions& opts) {
 
     std::vector<std::string> strings = buildArgs(opts);
     strings.front() = programName;
+    if (opts.verbose) {
+    llvm::errs() << "vexl: final LLD arguments:\n";
+    for (size_t i = 0; i < strings.size(); ++i) {
+        llvm::errs() << "  [" << i << "] " << strings[i] << '\n';
+        }
+    }
 
     std::vector<const char*> args;
     args.reserve(strings.size());
