@@ -17,7 +17,7 @@ if(_vex_runtime_targets)
 endif()
 
 set(_vex_library_targets)
-foreach(_target vexcore vexcompiler vexlinker vexbuild vpm_lib)
+foreach(_target vexcore vexcompiler vexlinker vexbuild vexruntime vpm_lib)
   if(TARGET ${_target})
     list(APPEND _vex_library_targets ${_target})
   endif()
