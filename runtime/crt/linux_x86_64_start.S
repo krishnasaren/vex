@@ -49,4 +49,17 @@ _fini:
     ret
 .size _fini, .-_fini
 
+/*
+ * glibc's non-PIE crt1.o provides this no-op hook.  Static libc may pull
+ * dl-reloc-static-pie.o through __libc_start_main; that object must not be
+ * selected for a fixed-address ET_EXEC binary.  Supplying the same hook as
+ * the platform's non-PIE crt1.o keeps VEX's bundled entry point self-contained.
+ */
+.globl _dl_relocate_static_pie
+.hidden _dl_relocate_static_pie
+.type _dl_relocate_static_pie, @function
+_dl_relocate_static_pie:
+    ret
+.size _dl_relocate_static_pie, .-_dl_relocate_static_pie
+
 .section .note.GNU-stack,"",@progbits
