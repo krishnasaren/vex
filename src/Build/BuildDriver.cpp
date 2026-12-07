@@ -200,7 +200,11 @@ int BuildDriver::run(const std::string& manifestPath, bool verbose,
 
     linkerOptions.inputObjects = objectFiles;
     linkerOptions.static_ = manifest.build.staticLink;
-    linkerOptions.lto = manifest.build.lto;
+    if (manifest.build.lto) {
+        std::cerr << "vexb: LTO is not available until VEX emits LTO-capable bitcode objects\\n";
+        return 1;
+    }
+    linkerOptions.lto = false;
     linkerOptions.verbose = verbose;
     if (manifest.build.type == "executable") {
         linkerOptions.libraries = {"c", "m", "pthread", "dl"};
