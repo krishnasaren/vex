@@ -22,6 +22,7 @@ struct LinkerOptions {
     bool                     pie       = false;
     bool                     lto       = false;
     bool                     verbose   = false;
+    bool                     useVexRuntime = false;
     std::string              soname;       // -soname for shared libs
     std::string              rpath;
     std::string              entryPoint;   // override default _start
