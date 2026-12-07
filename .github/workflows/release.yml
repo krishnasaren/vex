@@ -309,7 +309,7 @@ jobs:
           done
 
           echo "Bundled shared libraries:"
-          find "$STAGE/lib" -maxdepth 1 -type f -name '*.so*' -printf '%f\\n' | sort
+          find "$STAGE/lib" -maxdepth 1 -type f -name '*.so*' -printf '%f\n' | sort
 
       # -------------------------------------------------------
       # Distribution validation
@@ -422,7 +422,7 @@ jobs:
               DEPENDENCIES="$(ldd "$binary" 2>&1 || true)"
               if grep -q "not found" <<< "$DEPENDENCIES"; then
                 echo "::error::Unresolved shared dependency in $binary"
-                printf '%s\\n' "$DEPENDENCIES"
+                printf '%s\n' "$DEPENDENCIES"
                 exit 1
               fi
               while read -r soname arrow location remainder; do
