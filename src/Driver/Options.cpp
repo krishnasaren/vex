@@ -44,7 +44,8 @@ void printHelp(const char* program) {
         "  --link-only            Link existing objects without compiling VEX\n\n"
 
         "Linking:\n"
-        "  -static                Force static executable linking\n"
+        "  -static                Link a standalone executable (default)\n"
+        "  --dynamic              Opt into dynamic system-library linking\n"
         "  -pie / -no-pie         Enable / disable position-independent executable\n"
         "  -rdynamic              Export executable symbols to the dynamic symbol table\n"
         "  -s, --strip-all        Strip all symbols at link time\n"
