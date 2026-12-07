@@ -350,9 +350,9 @@ static int compileFile(
             ? fs::absolute(fs::path(inputFile)).parent_path()
             : fs::path(context.opts().projectRoot);
         root = fs::weakly_canonical(root);
-        const fs::path stdlib = context.opts().stdlibPath.empty()
-            ? root / "stdlib" : fs::path(context.opts().stdlibPath);
-        resolver.addStdlibPath(stdlib.string());
+        resolver.addStdlibPath((root / "stdlib").string());
+        if (!context.opts().stdlibPath.empty())
+            resolver.addStdlibPath(context.opts().stdlibPath);
         resolver.addSearchPath((root / "packages").string());
         resolver.addSearchPath(root.string());
         std::unordered_set<std::string> active;
@@ -571,6 +571,7 @@ int main(int argc, char** argv) {
     // --------------------------------------------------------
 
     CompilationJob job;
+    job.compilerOptions.stdlibPath = (resourceRoot / "std").string();
 
     bool shouldExit = false;
     int exitCode = 0;
