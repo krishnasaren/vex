@@ -8,7 +8,7 @@ llvm::Value* IntrinsicEmitter::emit(llvm::Intrinsic::ID id,
     std::vector<llvm::Type*> types;
     types.reserve(args.size());
     for (auto* arg : args) types.push_back(arg->getType());
-    llvm::Function* fn = llvm::Intrinsic::getDeclaration(&mod_, id, types);
+    llvm::Function* fn = llvm::Intrinsic::getOrInsertDeclaration(&mod_, id, types);
     auto* call = builder_.CreateCall(fn, args);
     if (!name.empty()) call->setName(llvm::StringRef(name.data(), name.size()));
     return call;
