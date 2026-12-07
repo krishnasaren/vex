@@ -35,4 +35,18 @@ _start:
 
 .size _start, .-_start
 
+.globl _init
+.hidden _init
+.type _init, @function
+_init:
+    ret
+.size _init, .-_init
+
+.globl _fini
+.hidden _fini
+.type _fini, @function
+_fini:
+    ret
+.size _fini, .-_fini
+
 .section .note.GNU-stack,"",@progbits
