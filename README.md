@@ -223,7 +223,6 @@ version = "0.1.0"
 [build]
 type = "executable"
 entry = "src/main.vex"
-source_dir = "src"
 output = "build/bin/hello"
 build_dir = "build"
 target = "x86_64-unknown-linux-gnu"
@@ -231,10 +230,6 @@ sysroot = "."
 
 [runtime]
 use_runtime = true
-
-[packages]
-directory = "packages"
-dist = "dist"
 </build>
 ```
 
