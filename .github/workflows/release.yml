@@ -139,7 +139,8 @@ jobs:
             lld-22 \
             liblld-22-dev \
             libpolly-22-dev \
-            libclang-rt-22-dev
+            libclang-rt-22-dev \
+            patchelf
 
           llvm-config-22 --version
           ld.lld-22 --version
@@ -261,6 +262,54 @@ jobs:
 
           echo "Installed distribution:"
           find "$STAGE" \( -type f -o -type l \) -print | sort
+
+      # -------------------------------------------------------
+      # Bundle non-glibc LLVM/Polly shared dependencies
+      # -------------------------------------------------------
+
+      - name: Bundle toolchain shared-library dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          STAGE="$RUNNER_TEMP/vex-stage"
+          shopt -s nullglob
+          QUEUE=("$STAGE"/lib/*.so*)
+          INDEX=0
+
+          # Keep the host glibc/loader boundary; bundle the remaining shared
+          # dependencies so LLVM and Polly do not rely on apt packages being
+          # installed on the destination machine.
+          while (( INDEX < ${#QUEUE[@]} )); do
+            CURRENT="${QUEUE[$INDEX]}"
+            INDEX=$((INDEX + 1))
+            [[ -f "$CURRENT" ]] || continue
+
+            while read -r SONAME ARROW LOCATION REST; do
+              [[ "$ARROW" == "=>" && "$LOCATION" == /* ]] || continue
+              BASE="$(basename "$LOCATION")"
+              case "$BASE" in
+                libc.so*|libm.so*|libpthread.so*|libdl.so*|librt.so*|libresolv.so*|libnss_*.so*|ld-linux*.so*|linux-vdso.so*)
+                  continue
+                  ;;
+              esac
+
+              DEST="$STAGE/lib/$BASE"
+              if [[ ! -e "$DEST" ]]; then
+                cp -L "$LOCATION" "$DEST"
+                QUEUE+=("$DEST")
+              fi
+            done < <(ldd "$CURRENT" 2>/dev/null || true)
+          done
+
+          # Make every bundled DSO resolve its own sibling dependencies.
+          for LIBRARY in "$STAGE"/lib/*.so*; do
+            [[ -f "$LIBRARY" ]] || continue
+            patchelf --set-rpath '$ORIGIN' "$LIBRARY"
+          done
+
+          echo "Bundled shared libraries:"
+          find "$STAGE/lib" -maxdepth 1 -type f -name '*.so*' -printf '%f\\n' | sort
 
       # -------------------------------------------------------
       # Distribution validation
