@@ -192,9 +192,15 @@ configure_file(
 # ── RPATH configuration (for release binary finding its bundled libs) ─────────
 # Embeds $ORIGIN/../lib so the installed vexc finds bundled libLLVM without
 # needing the user to set LD_LIBRARY_PATH.
+# ── RPATH configuration ──────────────────────────────────────────────
+
+# Installed binaries: locate bundled libraries.
 set(CMAKE_INSTALL_RPATH "$ORIGIN/../lib;$ORIGIN")
-set(CMAKE_BUILD_WITH_INSTALL_RPATH ON)
 set(CMAKE_INSTALL_RPATH_USE_LINK_PATH OFF)
+
+# Build-tree binaries: locate libraries in the build tree.
+set(CMAKE_BUILD_WITH_INSTALL_RPATH OFF)
+set(CMAKE_BUILD_RPATH_USE_ORIGIN ON)
 
 # ── Source file lists ─────────────────────────────────────────────────────────
 
