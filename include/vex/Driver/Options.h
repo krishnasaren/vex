@@ -58,7 +58,7 @@ struct DriverOptions {
     bool msan  = false;
 
     bool warningsAsErrors = false;
-    bool staticLink = false;
+    bool staticLink = true;
     bool useRuntime = true;
     bool linkOnly = false;
     bool noStartFiles = false;
