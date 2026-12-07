@@ -1,28 +1,96 @@
+
 name: Fuzz
 
 on:
   schedule:
     - cron: "0 3 * * *"
+
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   fuzz:
+    name: Parser Fuzzing
     runs-on: ubuntu-latest
+    timeout-minutes: 20
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Install clang + libFuzzer
-        run: sudo apt-get update && sudo apt-get install -y clang
-
-      - name: Build with fuzzing
+      - name: Install LLVM and Clang
         run: |
-          mkdir build
-          cd build
-          cmake -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ ..
-          make
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential \
+            cmake \
+            ninja-build \
+            llvm-22-dev \
+            clang-22 \
+            lld-22 \
+            liblld-22-dev \
+            libpolly-22-dev \
+            libclang-rt-22-dev
 
-      - name: Run fuzzing
+      - name: Configure LLVM toolchain
+        shell: bash
         run: |
-          ./fuzz/fuzz_parser
+          set -euo pipefail
+
+          LLVM_CONFIG=$(find /usr/lib/llvm-22 -name LLVMConfig.cmake -print -quit)
+          LLD_CONFIG=$(find /usr/lib/llvm-22 -name LLDConfig.cmake -print -quit)
+          POLLY_CONFIG=$(find /usr/lib/llvm-22 -name PollyConfig.cmake -print -quit)
+          BUILTINS=$(find /usr/lib/llvm-22 -name libclang_rt.builtins-x86_64.a -print -quit)
+
+          test -n "$LLVM_CONFIG"
+          test -n "$LLD_CONFIG"
+          test -n "$POLLY_CONFIG"
+          test -n "$BUILTINS"
+
+          echo "LLVM_DIR=$(dirname "$LLVM_CONFIG")" >> "$GITHUB_ENV"
+          echo "LLD_DIR=$(dirname "$LLD_CONFIG")" >> "$GITHUB_ENV"
+          echo "Polly_DIR=$(dirname "$POLLY_CONFIG")" >> "$GITHUB_ENV"
+          echo "VEX_COMPILER_RT_BUILTINS=$BUILTINS" >> "$GITHUB_ENV"
+
+      - name: Configure fuzz build
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_C_COMPILER=clang-22 \
+            -DCMAKE_CXX_COMPILER=clang++-22 \
+            -DCMAKE_CXX_FLAGS="-fsanitize=fuzzer-no-link,address,undefined -fno-omit-frame-pointer" \
+            -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined" \
+            -DCMAKE_SHARED_LINKER_FLAGS="-fsanitize=address,undefined" \
+            -DLLVM_DIR="$LLVM_DIR" \
+            -DLLD_DIR="$LLD_DIR" \
+            -DPolly_DIR="$Polly_DIR" \
+            -DVEX_COMPILER_RT_BUILTINS="$VEX_COMPILER_RT_BUILTINS" \
+            -DVEX_ENABLE_POLLY=OFF \
+            -DVEX_ENABLE_FUZZING=ON \
+            -DVEX_BUILD_TESTS=ON
+
+      - name: Build parser fuzzer
+        run: |
+          cmake --build build \
+            --target VexParserFuzz \
+            --parallel 2
+
+      - name: Run parser fuzzing
+        run: |
+          mkdir -p build/fuzz-artifacts
+
+          ./build/tests/fuzz/VexParserFuzz \
+            -max_total_time=60 \
+            -print_final_stats=1 \
+            -artifact_prefix=build/fuzz-artifacts/ \
+            tests/fuzz/corpus/parser
+
+      - name: Upload crash artifacts
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vex-fuzz-crashes
+          path: build/fuzz-artifacts/
+          if-no-files-found: ignore
