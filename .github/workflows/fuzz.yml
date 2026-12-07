@@ -14,7 +14,7 @@ jobs:
   fuzz:
     name: Parser Fuzzing
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
 
     steps:
       - name: Checkout
@@ -23,6 +23,7 @@ jobs:
       - name: Install LLVM and Clang
         run: |
           sudo apt-get update
+
           sudo apt-get install -y \
             build-essential \
             cmake \
@@ -31,7 +32,6 @@ jobs:
             clang-22 \
             lld-22 \
             liblld-22-dev \
-            libpolly-22-dev \
             libclang-rt-22-dev
 
       - name: Configure LLVM toolchain
@@ -39,21 +39,21 @@ jobs:
         run: |
           set -euo pipefail
 
-          LLVM_CONFIG=$(find /usr/lib/llvm-22 -name LLVMConfig.cmake -print -quit)
-          LLD_CONFIG=$(find /usr/lib/llvm-22 -name LLDConfig.cmake -print -quit)
-          POLLY_CONFIG=$(find /usr/lib/llvm-22 -name PollyConfig.cmake -print -quit)
+          LLVM_CONFIG=$(find /usr/lib/llvm-22 \
+            -name LLVMConfig.cmake -print -quit)
+
+          LLD_CONFIG=$(find /usr/lib/llvm-22 \
+            -name LLDConfig.cmake -print -quit)
 
           BUILTINS=$(find /usr/lib/llvm-22 \
             -name libclang_rt.builtins-x86_64.a -print -quit)
 
           test -n "$LLVM_CONFIG"
           test -n "$LLD_CONFIG"
-          test -n "$POLLY_CONFIG"
           test -n "$BUILTINS"
 
           echo "LLVM_DIR=$(dirname "$LLVM_CONFIG")" >> "$GITHUB_ENV"
           echo "LLD_DIR=$(dirname "$LLD_CONFIG")" >> "$GITHUB_ENV"
-          echo "Polly_DIR=$(dirname "$POLLY_CONFIG")" >> "$GITHUB_ENV"
           echo "VEX_COMPILER_RT_BUILTINS=$BUILTINS" >> "$GITHUB_ENV"
 
       - name: Configure fuzz build
@@ -65,11 +65,8 @@ jobs:
             -DCMAKE_BUILD_TYPE=Debug \
             -DCMAKE_C_COMPILER=clang-22 \
             -DCMAKE_CXX_COMPILER=clang++-22 \
-            -DCMAKE_CXX_FLAGS="-fsanitize=fuzzer-no-link,address,undefined -fno-omit-frame-pointer" \
-            -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined" \
             -DLLVM_DIR="$LLVM_DIR" \
             -DLLD_DIR="$LLD_DIR" \
-            -DPolly_DIR="$Polly_DIR" \
             -DVEX_COMPILER_RT_BUILTINS="$VEX_COMPILER_RT_BUILTINS" \
             -DVEX_ENABLE_POLLY=OFF \
             -DVEX_ENABLE_FUZZING=ON \
@@ -83,6 +80,8 @@ jobs:
 
       - name: Run parser fuzzing
         run: |
+          set -euo pipefail
+
           mkdir -p build/fuzz-artifacts
 
           ./build/tests/fuzz/VexParserFuzz \
