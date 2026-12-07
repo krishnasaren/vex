@@ -241,12 +241,11 @@ static int linkObjects(
     linkerOptions.inputObjects = objectFiles;
     linkerOptions.libraryPaths = options.libraryPaths;
     linkerOptions.libraries = options.libraries;
-    // Executables are standalone by default. Libraries retain their selected
-    // shared/static output mode, while an explicit -static also applies to a
-    // non-shared executable link.
-    linkerOptions.static_ = !linkerOptions.shared &&
-                            (options.staticLink ||
-                             options.outputKind == OutputKind::Executable);
+    // Keep system libraries dynamically linked by default. The VEX runtime,
+    // CRT startup archive and Compiler-RT builtins are bundled static inputs;
+    // this does not require a fully static glibc link. Honour -static only
+    // when the caller explicitly requests it.
+    linkerOptions.static_ = !linkerOptions.shared && options.staticLink;
     linkerOptions.lto = options.enableLTO;
     linkerOptions.useVexRuntime = !linkerOptions.shared && options.useRuntime;
     linkerOptions.verbose = options.verbose;
