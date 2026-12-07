@@ -95,6 +95,9 @@ install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/stdlib/"
 install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/include/vex"
   DESTINATION "include"
 )
+install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/runtime/include/"
+  DESTINATION "include"
+)
 
 # ── Docs ──────────────────────────────────────────────────────────────────────
 install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/docs/"
