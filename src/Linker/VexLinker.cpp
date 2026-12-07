@@ -4,8 +4,10 @@
 #include "lld/Common/Driver.h"
 #include "llvm/Support/raw_ostream.h"
 
+#include <filesystem>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <vector>
 
 #if defined(VEX_LLD_HAS_ELF)
@@ -101,8 +103,32 @@ VexLinker::buildArgs(const LinkerOptions& opts) {
         args.emplace_back(opts.entryPoint);
     }
 
+    // LLD's GNU driver does not reliably infer Debian/Ubuntu multiarch
+    // library directories when called through lldMain (unlike a compiler
+    // driver). Add the target's sysroot library directories explicitly so
+    // ordinary system libraries such as libc, libm and libdl resolve.
     for (const auto& path : opts.libraryPaths)
         args.emplace_back("-L" + path);
+
+    if (flavorForTriple(opts.target) == "elf") {
+        namespace fs = std::filesystem;
+        const fs::path root = opts.sysroot.empty() ? fs::path("/") : fs::path(opts.sysroot);
+        const std::string arch = opts.target.substr(0, opts.target.find('-'));
+        const std::string multiarch = arch + "-linux-gnu";
+        const std::vector<fs::path> defaults = {
+            root / "lib" / multiarch,
+            root / "usr" / "lib" / multiarch,
+            root / "lib64",
+            root / "usr" / "lib64",
+            root / "lib",
+            root / "usr" / "lib"
+        };
+        for (const auto& directory : defaults) {
+            std::error_code ec;
+            if (fs::is_directory(directory, ec))
+                args.emplace_back("-L" + directory.string());
+        }
+    }
 
     const std::string selectedFlavor =
         opts.flavor.empty() ? flavorForTriple(opts.target) : opts.flavor;
