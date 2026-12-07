@@ -199,6 +199,14 @@ if(NOT VEX_COMPILER_RT_BUILTINS)
     PATHS "${_rt_path}" NO_DEFAULT_PATH)
 endif()
 if(VEX_COMPILER_RT_BUILTINS)
+  if(NOT EXISTS "${VEX_COMPILER_RT_BUILTINS}")
+    message(FATAL_ERROR "VEX_COMPILER_RT_BUILTINS does not exist: ${VEX_COMPILER_RT_BUILTINS}")
+  endif()
+  get_filename_component(_vex_compiler_rt_name "${VEX_COMPILER_RT_BUILTINS}" NAME)
+  set(_vex_compiler_rt_copy "${CMAKE_CURRENT_BINARY_DIR}/runtime/builtins/${_vex_compiler_rt_name}")
+  file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/runtime/builtins")
+  configure_file("${VEX_COMPILER_RT_BUILTINS}" "${_vex_compiler_rt_copy}" COPYONLY)
+  set(VEX_COMPILER_RT_RELATIVE_PATH "runtime/builtins/${_vex_compiler_rt_name}")
   message(STATUS "VEX: Compiler-RT builtins: ${VEX_COMPILER_RT_BUILTINS}")
 else()
   if(VEX_BUILD_VEXC)
@@ -556,36 +564,41 @@ endif()
 if(VEX_BUILD_RUNTIME)
   add_subdirectory(runtime)
 
-  if(TARGET vexc AND TARGET vex_rt AND TARGET vex_crt_start)
+  # Runtime resources are resolved relative to the executable's installation
+  # prefix. Never bake build-machine absolute paths into released binaries.
+  if(TARGET vexc AND TARGET vex_rt)
     target_compile_definitions(vexc PRIVATE
-      VEX_DEFAULT_RUNTIME_ARCHIVE="$<TARGET_FILE:vex_rt>"
-      VEX_DEFAULT_STARTUP_ARCHIVE="$<TARGET_FILE:vex_crt_start>"
+      VEX_DEFAULT_RUNTIME_ARCHIVE="runtime/libvexruntime.a"
     )
   endif()
-
-  if(TARGET vexbuild AND TARGET vex_crt_start)
-    target_compile_definitions(vexbuild PRIVATE
-      VEX_DEFAULT_STARTUP_ARCHIVE="$<TARGET_FILE:vex_crt_start>"
-    )
-  endif()
-
   if(TARGET vexbuild AND TARGET vex_rt)
     target_compile_definitions(vexbuild PRIVATE
-      VEX_DEFAULT_RUNTIME_ARCHIVE="$<TARGET_FILE:vex_rt>"
+      VEX_DEFAULT_RUNTIME_ARCHIVE="runtime/libvexruntime.a"
     )
   endif()
-
-  if(TARGET vexbuild AND VEX_COMPILER_RT_BUILTINS)
+  if(TARGET vexc AND TARGET vex_crt_start)
+    target_compile_definitions(vexc PRIVATE
+      VEX_DEFAULT_STARTUP_ARCHIVE="runtime/libvexcrt_start.a"
+    )
+  endif()
+  if(TARGET vexbuild AND TARGET vex_crt_start)
     target_compile_definitions(vexbuild PRIVATE
-      VEX_DEFAULT_COMPILER_RT_BUILTINS="${VEX_COMPILER_RT_BUILTINS}"
+      VEX_DEFAULT_STARTUP_ARCHIVE="runtime/libvexcrt_start.a"
     )
   endif()
 endif()
 
-if(TARGET vexc AND VEX_COMPILER_RT_BUILTINS)
-  target_compile_definitions(vexc PRIVATE
-    VEX_DEFAULT_COMPILER_RT_BUILTINS="${VEX_COMPILER_RT_BUILTINS}"
-  )
+if(VEX_COMPILER_RT_RELATIVE_PATH)
+  if(TARGET vexc)
+    target_compile_definitions(vexc PRIVATE
+      VEX_DEFAULT_COMPILER_RT_BUILTINS="${VEX_COMPILER_RT_RELATIVE_PATH}"
+    )
+  endif()
+  if(TARGET vexbuild)
+    target_compile_definitions(vexbuild PRIVATE
+      VEX_DEFAULT_COMPILER_RT_BUILTINS="${VEX_COMPILER_RT_RELATIVE_PATH}"
+    )
+  endif()
 endif()
 
 # ── Tools ─────────────────────────────────────────────────────────────────────
