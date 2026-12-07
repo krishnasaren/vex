@@ -1,40 +1,85 @@
+
 #include "vex/Optimizer/PassPipeline.h"
 #include "vex/Optimizer/PollyIntegration.h"
+
+#include "llvm/Analysis/CGSCCPassManager.h"
+#include "llvm/Analysis/LoopAnalysisManager.h"
 #include "llvm/IR/PassManager.h"
+#include "llvm/Passes/PassBuilder.h"
 
 namespace vex {
+
 llvm::OptimizationLevel PassPipeline::toLLVMLevel(OptLevel level) {
     switch (level) {
-    case OptLevel::O1: return llvm::OptimizationLevel::O1;
-    case OptLevel::O2: return llvm::OptimizationLevel::O2;
-    case OptLevel::O3: return llvm::OptimizationLevel::O3;
-    case OptLevel::Os: return llvm::OptimizationLevel::Os;
-    case OptLevel::Oz: return llvm::OptimizationLevel::Oz;
-    default: return llvm::OptimizationLevel::O0;
+    case OptLevel::O1:
+        return llvm::OptimizationLevel::O1;
+    case OptLevel::O2:
+        return llvm::OptimizationLevel::O2;
+    case OptLevel::O3:
+        return llvm::OptimizationLevel::O3;
+    case OptLevel::Os:
+        return llvm::OptimizationLevel::Os;
+    case OptLevel::Oz:
+        return llvm::OptimizationLevel::Oz;
+    case OptLevel::O0:
+    default:
+        return llvm::OptimizationLevel::O0;
     }
 }
-bool PassPipeline::run(llvm::Module& mod, OptLevel level, bool enablePolly,
-                       bool enablePGO, std::string_view pgoProfile) {
-    (void)enablePGO; (void)pgoProfile;
-    if (level == OptLevel::O0) return false;
-    llvm::PassBuilder pb;
-    llvm::LoopAnalysisManager lam;
-    llvm::FunctionAnalysisManager fam;
-    llvm::CGSCCAnalysisManager cgam;
-    llvm::ModuleAnalysisManager mam;
-    pb.registerModuleAnalyses(mam); pb.registerCGSCCAnalyses(cgam);
-    pb.registerFunctionAnalyses(fam); pb.registerLoopAnalyses(lam);
-    pb.crossRegisterProxies(lam, fam, cgam, mam);
-    auto mpm = pb.buildPerModuleDefaultPipeline(toLLVMLevel(level));
-    mpm.run(mod, mam);
-    if (enablePolly && PollyIntegration::isAvailable()) PollyIntegration::run(mod);
+
+bool PassPipeline::run(
+    llvm::Module& module,
+    OptLevel level,
+    bool enablePolly,
+    bool enablePGO,
+    std::string_view pgoProfile) {
+
+    (void)enablePGO;
+    (void)pgoProfile;
+
+    llvm::PassBuilder builder;
+
+    if (enablePolly && PollyIntegration::isAvailable())
+        PollyIntegration::registerPasses(builder);
+
+    llvm::LoopAnalysisManager loopAnalysisManager;
+    llvm::FunctionAnalysisManager functionAnalysisManager;
+    llvm::CGSCCAnalysisManager cgsccAnalysisManager;
+    llvm::ModuleAnalysisManager moduleAnalysisManager;
+
+    builder.registerModuleAnalyses(moduleAnalysisManager);
+    builder.registerCGSCCAnalyses(cgsccAnalysisManager);
+    builder.registerFunctionAnalyses(functionAnalysisManager);
+    builder.registerLoopAnalyses(loopAnalysisManager);
+
+    builder.crossRegisterProxies(
+        loopAnalysisManager,
+        functionAnalysisManager,
+        cgsccAnalysisManager,
+        moduleAnalysisManager);
+
+    llvm::ModulePassManager pipeline =
+        builder.buildPerModuleDefaultPipeline(toLLVMLevel(level));
+
+    pipeline.run(module, moduleAnalysisManager);
+
     return true;
 }
-bool PassPipeline::runFunctionPasses(llvm::Module& mod, OptLevel level) {
-    return run(mod, level, false, false, {});
+
+bool PassPipeline::runFunctionPasses(
+    llvm::Module& module,
+    OptLevel level) {
+    return run(module, level, false, false, {});
 }
-bool PassPipeline::runLTOPasses(llvm::Module& mod, OptLevel level) {
-    return run(mod, level, false, false, {});
+
+bool PassPipeline::runLTOPasses(
+    llvm::Module& module,
+    OptLevel level) {
+    return run(module, level, false, false, {});
 }
-void PassPipeline::registerPollyPasses(llvm::PassBuilder&) {}
+
+void PassPipeline::registerPollyPasses(llvm::PassBuilder& builder) {
+    PollyIntegration::registerPasses(builder);
+}
+
 } // namespace vex
