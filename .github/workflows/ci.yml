@@ -146,8 +146,8 @@ jobs:
           env -u LD_LIBRARY_PATH "$PREFIX/bin/vexc" --version
           env -u LD_LIBRARY_PATH "$PREFIX/bin/vexl" --version
           env -u LD_LIBRARY_PATH "$PREFIX/bin/vexb" init "$PROJECT"
-          # Static linking is opt-in; enable it explicitly for this executable smoke test.
-          sed -i '/^type = "executable"$/a static_executable = true' "$PROJECT/vexbuild.toml"
+          # vexb init must generate a standalone executable manifest by default.
+          grep -qx 'static_executable = true' "$PROJECT/vexbuild.toml"
           env -u LD_LIBRARY_PATH "$PREFIX/bin/vexb" --conf "$PROJECT/vexbuild.toml" --verbose
           test -x "$PROJECT/build/bin/app"
           # Capture a native backtrace if the freshly linked executable crashes.
