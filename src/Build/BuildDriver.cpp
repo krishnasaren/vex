@@ -138,6 +138,14 @@ int BuildDriver::run(const std::string& manifestPath, bool verbose,
                      "link the VEX runtime once from the final executable\n";
         return 1;
     }
+    if (manifest.build.lto) {
+        std::cerr << "vexb: LTO is not available until VEX emits LTO-capable bitcode objects\n";
+        return 1;
+    }
+    if (!isExecutable && manifest.build.staticLink) {
+        std::cerr << "vexb: static_executable is valid only for executable output\n";
+        return 1;
+    }
 
     std::vector<std::string> sources;
     if (!manifest.build.scripts.empty()) {
@@ -243,11 +251,6 @@ int BuildDriver::run(const std::string& manifestPath, bool verbose,
     }
 
     // 7. Configure the existing in-process linker.
-    if (isSharedLibrary && manifest.build.staticLink) {
-        std::cerr << "vexb: static_executable is valid only for executable output\n";
-        return 1;
-    }
-
     LinkerOptions linkerOptions;
     linkerOptions.outputPath = outputPath.string();
     linkerOptions.target = targetTriple;
@@ -263,10 +266,6 @@ int BuildDriver::run(const std::string& manifestPath, bool verbose,
     }
 
     linkerOptions.inputObjects = objectFiles;
-    if (manifest.build.lto) {
-        std::cerr << "vexb: LTO is not available until VEX emits LTO-capable bitcode objects\n";
-        return 1;
-    }
     linkerOptions.lto = false;
     linkerOptions.verbose = verbose;
     linkerOptions.libraries = {"c", "m", "pthread", "dl"};
