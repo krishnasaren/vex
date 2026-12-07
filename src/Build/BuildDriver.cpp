@@ -9,6 +9,9 @@
 
 #include "llvm/TargetParser/Host.h"
 #include "llvm/TargetParser/Triple.h"
+#include "llvm/Object/Archive.h"
+#include "llvm/Object/ArchiveWriter.h"
+#include "llvm/Support/Error.h"
 
 #include <filesystem>
 #include <fstream>
@@ -30,6 +33,35 @@ static bool readFile(const fs::path& path, std::string& contents) {
         std::istreambuf_iterator<char>()
     );
 
+    return true;
+}
+
+static bool writeStaticArchive(const fs::path& output,
+                               const std::vector<std::string>& objects) {
+    std::vector<llvm::NewArchiveMember> members;
+    members.reserve(objects.size());
+
+    for (const auto& object : objects) {
+        auto member = llvm::NewArchiveMember::getFile(object, true);
+        if (!member) {
+            std::cerr << "vexb: cannot read archive member " << object
+                      << ": " << llvm::toString(member.takeError()) << '\n';
+            return false;
+        }
+        members.push_back(std::move(*member));
+    }
+
+    auto error = llvm::writeArchive(
+        output.string(), members,
+        llvm::SymtabWritingMode::NormalSymtab,
+        llvm::object::Archive::K_GNU,
+        /*Deterministic=*/true,
+        /*Thin=*/false);
+    if (error) {
+        std::cerr << "vexb: cannot create static archive " << output
+                  << ": " << llvm::toString(std::move(error)) << '\n';
+        return false;
+    }
     return true;
 }
 
@@ -87,16 +119,31 @@ int BuildDriver::run(const std::string& manifestPath, bool verbose,
         return 1;
     }
 
-    // 4. Select source files.
-    std::vector<std::string> sources;
+    // 4. Validate build type and select source files.
+    const bool isStaticLibrary = manifest.build.type == "static";
+    const bool isSharedLibrary = manifest.build.type == "shared";
+    const bool isExecutable = manifest.build.type == "executable";
+    if (!isStaticLibrary && !isSharedLibrary && !isExecutable) {
+        std::cerr << "vexb: unsupported build type: "
+                  << manifest.build.type << '\n';
+        return 1;
+    }
+    if (!isExecutable && manifest.build.scripts.empty()) {
+        std::cerr << "vexb: library builds require one or more build.scripts entries\n";
+        return 1;
+    }
+    if (isSharedLibrary && manifest.useRuntime) {
+        std::cerr << "vexb: shared libraries must set [runtime] use_runtime = false; "
+                     "link the VEX runtime once from the final executable\n";
+        return 1;
+    }
 
+    std::vector<std::string> sources;
     if (!manifest.build.scripts.empty()) {
         for (const auto& script : manifest.build.scripts)
             sources.push_back((projectRoot / script).string());
     } else if (!manifest.build.entry.empty()) {
-        sources.push_back(
-            (projectRoot / manifest.build.entry).string()
-        );
+        sources.push_back((projectRoot / manifest.build.entry).string());
     } else {
         std::cerr << "vexb: no source files configured\n";
         return 1;
@@ -125,9 +172,10 @@ int BuildDriver::run(const std::string& manifestPath, bool verbose,
     // This distribution currently ships a host-matched VEX CRT/runtime and
     // Compiler-RT archive. Vendor spelling may differ, but architecture, OS,
     // and ABI environment must match before any object or runtime is linked.
-    if (targetInfo.getArch() != hostInfo.getArch() ||
-        targetInfo.getOS() != hostInfo.getOS() ||
-        targetInfo.getEnvironment() != hostInfo.getEnvironment()) {
+    if (!isStaticLibrary &&
+        (targetInfo.getArch() != hostInfo.getArch() ||
+         targetInfo.getOS() != hostInfo.getOS() ||
+         targetInfo.getEnvironment() != hostInfo.getEnvironment())) {
         std::cerr << "vexb: target '" << targetTriple
                   << "' is not provisioned by this installation; host target is '"
                   << hostTriple << "'. Install matching sysroot, CRT, VEX runtime, "
@@ -186,11 +234,25 @@ int BuildDriver::run(const std::string& manifestPath, bool verbose,
         objectFiles.push_back(objectBase.string() + ".o");
     }
 
-    // 7. Configure the existing in-process linker.
-    LinkerOptions linkerOptions;
+    // Static libraries are deterministic archives of compiled object files.
+    if (isStaticLibrary) {
+        if (!writeStaticArchive(outputPath, objectFiles)) return 1;
+        std::cout << "vexb: archive created: " << outputPath << '\n';
+        return 0;
+    }
 
+    // 7. Configure the existing in-process linker.
+    if (isSharedLibrary && manifest.build.staticLink) {
+        std::cerr << "vexb: static_executable is valid only for executable output\n";
+        return 1;
+    }
+
+    LinkerOptions linkerOptions;
     linkerOptions.outputPath = outputPath.string();
     linkerOptions.target = targetTriple;
+    linkerOptions.shared = isSharedLibrary;
+    linkerOptions.static_ = isExecutable && manifest.build.staticLink;
+
     linkerOptions.sysroot = manifest.build.sysroot == "."
         ? "" : (projectRoot / manifest.build.sysroot).lexically_normal().string();
     if (!linkerOptions.sysroot.empty() && !fs::is_directory(linkerOptions.sysroot)) {
@@ -200,46 +262,38 @@ int BuildDriver::run(const std::string& manifestPath, bool verbose,
     }
 
     linkerOptions.inputObjects = objectFiles;
-    linkerOptions.static_ = manifest.build.staticLink;
     if (manifest.build.lto) {
         std::cerr << "vexb: LTO is not available until VEX emits LTO-capable bitcode objects\n";
         return 1;
     }
     linkerOptions.lto = false;
     linkerOptions.verbose = verbose;
-    if (manifest.build.type == "executable") {
-        linkerOptions.libraries = {"c", "m", "pthread", "dl"};
-    }
+    linkerOptions.libraries = {"c", "m", "pthread", "dl"};
     if (manifest.build.strip)
         linkerOptions.extraFlags.emplace_back("--strip-all");
 
-    if (manifest.build.type == "shared") {
-        linkerOptions.shared = true;
-    } else if (manifest.build.type != "executable") {
-        std::cerr << "vexb: unsupported build type: "
-                  << manifest.build.type << '\n';
-        return 1;
-    }
+    linkerOptions.useVexRuntime = isExecutable && manifest.useRuntime;
 
-    linkerOptions.useVexRuntime = !linkerOptions.shared;
-
-    if (!linkerOptions.shared) {
+    if (isExecutable) {
 #ifdef VEX_DEFAULT_STARTUP_ARCHIVE
         const auto startup = resources::resolve(resourceRoot, VEX_DEFAULT_STARTUP_ARCHIVE);
         if (!resources::requireFile(startup, "VEX startup archive")) return 1;
         linkerOptions.startupObjects.emplace_back(startup.string());
 #endif
 #ifdef VEX_DEFAULT_RUNTIME_ARCHIVE
-        const auto runtime = resources::resolve(resourceRoot, VEX_DEFAULT_RUNTIME_ARCHIVE);
-        if (!resources::requireFile(runtime, "VEX runtime archive")) return 1;
-        linkerOptions.inputObjects.emplace_back(runtime.string());
-#endif
-#ifdef VEX_DEFAULT_COMPILER_RT_BUILTINS
-        const auto builtins = resources::resolve(resourceRoot, VEX_DEFAULT_COMPILER_RT_BUILTINS);
-        if (!resources::requireFile(builtins, "Compiler-RT builtins archive")) return 1;
-        linkerOptions.inputObjects.emplace_back(builtins.string());
+        if (manifest.useRuntime) {
+            const auto runtime = resources::resolve(resourceRoot, VEX_DEFAULT_RUNTIME_ARCHIVE);
+            if (!resources::requireFile(runtime, "VEX runtime archive")) return 1;
+            linkerOptions.inputObjects.emplace_back(runtime.string());
+        }
 #endif
     }
+
+#ifdef VEX_DEFAULT_COMPILER_RT_BUILTINS
+    const auto builtins = resources::resolve(resourceRoot, VEX_DEFAULT_COMPILER_RT_BUILTINS);
+    if (!resources::requireFile(builtins, "Compiler-RT builtins archive")) return 1;
+    linkerOptions.inputObjects.emplace_back(builtins.string());
+#endif
 
     // 8. Link using libvexlinker.
     VexLinker linker(context.diags());
