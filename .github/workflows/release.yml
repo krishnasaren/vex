@@ -426,11 +426,15 @@ jobs:
                 exit 1
               fi
               while read -r soname arrow location remainder; do
-                if [[ "$soname" == libLLVM* || "$soname" == libPolly* ]]; then
-                  if [[ "$arrow" != "=>" || "$location" != "$PREFIX/lib/"* ]]; then
-                    echo "::error::LLVM/Polly dependency escaped the relocated VEX prefix: $soname => $location"
-                    exit 1
-                  fi
+                [[ "$arrow" == "=>" ]] || continue
+                case "$soname" in
+                  libc.so*|libm.so*|libpthread.so*|libdl.so*|librt.so*|libresolv.so*|libnss_*.so*|ld-linux*.so*)
+                    continue
+                    ;;
+                esac
+                if [[ "$location" != "$PREFIX/lib/"* ]]; then
+                  echo "::error::Non-glibc dependency is not bundled beside VEX: $soname => $location"
+                  exit 1
                 fi
               done <<< "$DEPENDENCIES"
             fi
