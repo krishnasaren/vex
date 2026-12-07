@@ -52,8 +52,13 @@ std::unique_ptr<llvm::Module> CodeGen::lower(IRModule& vexMod) {
     if (!emitter.emit(vexMod))
         return nullptr;
 
-    if (opts_.optLevel > 0)
-        runOptPipeline(*module, opts_.optLevel);
+    if (opts_.enablePolly && opts_.optLevel == 0) {
+        llvm::errs() << "vexc: Polly requires optimization level O1 or higher\\n";
+        return nullptr;
+    }
+    if ((opts_.optLevel > 0 || opts_.enablePGO) &&
+        !runOptPipeline(*module, opts_.optLevel))
+        return nullptr;
 
     if (llvm::verifyModule(*module, &llvm::errs()))
         return nullptr;
@@ -61,7 +66,7 @@ std::unique_ptr<llvm::Module> CodeGen::lower(IRModule& vexMod) {
     return module;
 }
 
-void CodeGen::runOptPipeline(llvm::Module& mod, int level) {
+bool CodeGen::runOptPipeline(llvm::Module& mod, int level) {
     OptLevel optimizationLevel = OptLevel::O0;
 
     switch (level) {
@@ -79,7 +84,7 @@ void CodeGen::runOptPipeline(llvm::Module& mod, int level) {
         break;
     }
 
-    PassPipeline::run(
+    return PassPipeline::run(
         mod,
         optimizationLevel,
         opts_.enablePolly,
