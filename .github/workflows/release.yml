@@ -140,6 +140,7 @@ jobs:
             liblld-22-dev \
             libpolly-22-dev \
             libclang-rt-22-dev \
+            libunwind-22-dev \
             patchelf
 
           llvm-config-22 --version
@@ -168,6 +169,9 @@ jobs:
           BUILTINS="$(find "$LLVM_ROOT" -type f \
             -name 'libclang_rt.builtins-x86_64.a' -print -quit)"
 
+          LIBUNWIND="$(find "$LLVM_ROOT" -type f \
+            -name 'libunwind.a' -print -quit)"
+
           test -n "$LLVM_CONFIG" || {
             echo "::error::LLVMConfig.cmake not found"
             exit 1
@@ -188,16 +192,23 @@ jobs:
             exit 1
           }
 
+          test -n "$LIBUNWIND" && test -s "$LIBUNWIND" || {
+            echo "::error::LLVM 22 static libunwind.a not found; install libunwind-22-dev"
+            exit 1
+          }
+
           echo "LLVM_DIR=$(dirname "$LLVM_CONFIG")" >> "$GITHUB_ENV"
           echo "LLD_DIR=$(dirname "$LLD_CONFIG")" >> "$GITHUB_ENV"
           echo "Polly_DIR=$(dirname "$POLLY_CONFIG")" >> "$GITHUB_ENV"
           echo "VEX_COMPILER_RT_BUILTINS=$BUILTINS" >> "$GITHUB_ENV"
+          echo "VEX_LIBUNWIND_ARCHIVE=$LIBUNWIND" >> "$GITHUB_ENV"
           echo "VEX_LLVM_ROOT=$LLVM_ROOT" >> "$GITHUB_ENV"
 
           echo "LLVM:        $LLVM_CONFIG"
           echo "LLD:         $LLD_CONFIG"
           echo "Polly:       $POLLY_CONFIG"
           echo "Compiler-RT: $BUILTINS"
+          echo "Libunwind:   $LIBUNWIND"
 
       # -------------------------------------------------------
       # Configure
@@ -215,6 +226,7 @@ jobs:
             -DLLD_DIR="$LLD_DIR" \
             -DPolly_DIR="$Polly_DIR" \
             -DVEX_COMPILER_RT_BUILTINS="$VEX_COMPILER_RT_BUILTINS" \
+            -DVEX_LIBUNWIND_ARCHIVE="$VEX_LIBUNWIND_ARCHIVE" \
             -DVEX_LLVM_ROOT="$VEX_LLVM_ROOT" \
             -DVEX_ENABLE_POLLY=ON \
             -DVEX_BUILD_TESTS=ON \
