@@ -21,6 +21,14 @@ bool PollyIntegration::isAvailable() {
 
 bool PollyIntegration::registerPasses(llvm::PassBuilder& builder) {
 #if defined(VEX_HAS_POLLY)
+    // Polly's LLVM 22 registration code uses the PassInstrumentationCallbacks
+    // pointer unconditionally while registering pass names. Fail clearly if a
+    // caller supplies a PassBuilder without instrumentation callbacks.
+    if (!builder.getPassInstrumentationCallbacks()) {
+        llvm::errs() << "vexc: Polly requires PassInstrumentationCallbacks\\n";
+        return false;
+    }
+
     // Polly's PassBuilder extension is inert until its global -polly option is
     // enabled. VEX owns argument parsing, so set the registered LLVM option
     // explicitly. Re-check on every pipeline construction because in-process
