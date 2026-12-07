@@ -34,8 +34,12 @@ bool PassPipeline::run(
     bool enablePGO,
     std::string_view pgoProfile) {
 
-    (void)enablePGO;
-    (void)pgoProfile;
+    // PGO is not wired into this pipeline yet. Do not silently report a
+    // successful optimized build when the caller explicitly requested it.
+    if (enablePGO) {
+        (void)pgoProfile;
+        return false;
+    }
 
     llvm::PassBuilder builder;
 
