@@ -58,6 +58,19 @@ int BuildDriver::run(const std::string& manifestPath, bool verbose,
 
     ModuleManifest manifest = parsed.take();
 
+    if (manifest.build.type != "shared" &&
+        manifest.build.type != "executable") {
+        std::cerr << "vexb: unsupported build type: "
+                  << manifest.build.type << '\n';
+        return 1;
+    }
+    if (!manifest.build.useRuntime &&
+        manifest.build.type == "executable") {
+        std::cerr << "vexb: executable builds without the VEX runtime require "
+                     "custom startup objects, which vexbuild.toml does not yet expose\n";
+        return 1;
+    }
+
     // 3. Resolve build paths.
     const fs::path buildDir =
         projectRoot / manifest.build.buildDir;
@@ -221,12 +234,6 @@ int BuildDriver::run(const std::string& manifestPath, bool verbose,
 
     if (manifest.build.strip)
         linkerOptions.extraFlags.emplace_back("--strip-all");
-
-    if (manifest.build.type != "shared" && manifest.build.type != "executable") {
-        std::cerr << "vexb: unsupported build type: "
-                  << manifest.build.type << '\n';
-        return 1;
-    }
 
     // 8. Link using libvexlinker.
     VexLinker linker(context.diags());
