@@ -120,6 +120,8 @@ jobs:
 
           rm -rf "$STAGE" "$DIST" "$EXTRACT" "$PROJECT"
           cmake --install build --prefix "$STAGE"
+          test -d "$STAGE/std"
+          test -f "$STAGE/std/std/io.vex"
           test -e "$STAGE/lib/libvexruntime.so.1"
           nm -D "$STAGE/lib/libvexruntime.so.1" | grep -q ' vex_println$'
           mkdir -p "$DIST" "$EXTRACT"
