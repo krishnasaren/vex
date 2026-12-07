@@ -104,6 +104,15 @@ VexLinker::buildArgs(const LinkerOptions& opts) {
     for (const auto& path : opts.libraryPaths)
         args.emplace_back("-L" + path);
 
+    const std::string selectedFlavor =
+        opts.flavor.empty() ? flavorForTriple(opts.target) : opts.flavor;
+    if (opts.useVexRuntime && selectedFlavor == "elf") {
+        // Weak CRT references do not pull members from a static archive.
+        // Force the runtime initialization object into the final executable.
+        args.emplace_back("-u");
+        args.emplace_back("vex_rt_init");
+    }
+
     if (!opts.startupObjects.empty()) {
         const std::string flavor =
             opts.flavor.empty() ? flavorForTriple(opts.target) : opts.flavor;
