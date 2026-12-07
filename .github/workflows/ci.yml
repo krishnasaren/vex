@@ -127,6 +127,8 @@ jobs:
 
           rm -rf "$STAGE" "$DIST" "$EXTRACT" "$PROJECT"
           cmake --install build --prefix "$STAGE"
+          test -s "$STAGE/runtime/unwind/libunwind.a"
+          file "$STAGE/runtime/unwind/libunwind.a"
           test -d "$STAGE/std"
           test -f "$STAGE/std/std/io.vex"
           test -f "$STAGE/include/vex_rt.h"
@@ -137,6 +139,8 @@ jobs:
           tar -czf "$RUNNER_TEMP/VEX-ci-linux-x86_64.tar.gz" -C "$RUNNER_TEMP" VEX-ci-linux-x86_64
           tar -xzf "$RUNNER_TEMP/VEX-ci-linux-x86_64.tar.gz" -C "$EXTRACT"
           PREFIX="$EXTRACT/VEX-ci-linux-x86_64"
+          test -s "$PREFIX/runtime/unwind/libunwind.a"
+          file "$PREFIX/runtime/unwind/libunwind.a"
 
           cd "$RUNNER_TEMP"
           env -u LD_LIBRARY_PATH "$PREFIX/bin/vexc" --version
