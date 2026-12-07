@@ -590,7 +590,7 @@ int main(int argc, char** argv) {
     // --------------------------------------------------------
 
     CompilationJob job;
-    job.compilerOptions.stdlibPath = resourceRoot.string();
+    job.compilerOptions.stdlibPath = (resourceRoot / "std").string();
 
     bool shouldExit = false;
     int exitCode = 0;
