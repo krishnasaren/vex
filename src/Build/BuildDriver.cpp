@@ -131,7 +131,7 @@ int BuildDriver::run(const std::string& manifestPath, bool verbose,
         std::cerr << "vexb: target '" << targetTriple
                   << "' is not provisioned by this installation; host target is '"
                   << hostTriple << "'. Install matching sysroot, CRT, VEX runtime, "
-                     "and Compiler-RT before cross-linking.\\n";
+                     "and Compiler-RT before cross-linking.\n";
         return 1;
     }
 
@@ -201,7 +201,7 @@ int BuildDriver::run(const std::string& manifestPath, bool verbose,
     linkerOptions.inputObjects = objectFiles;
     linkerOptions.static_ = manifest.build.staticLink;
     if (manifest.build.lto) {
-        std::cerr << "vexb: LTO is not available until VEX emits LTO-capable bitcode objects\\n";
+        std::cerr << "vexb: LTO is not available until VEX emits LTO-capable bitcode objects\n";
         return 1;
     }
     linkerOptions.lto = false;
