@@ -1,32 +1,10 @@
+
 # VEX compiler fuzz testing
 # Requires Clang and LLVM libFuzzer.
 
 if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     message(FATAL_ERROR "VEX fuzzing requires Clang")
 endif()
-
-# ---------------------------------------------------------
-# Allow unresolved sanitizer symbols in instrumented shared
-# libraries. The final fuzz executable supplies the runtimes.
-# ---------------------------------------------------------
-
-foreach(_target
-    vexcore
-    vexcompiler
-    vexlinker
-    vexbuild
-    vexruntime
-)
-    if(TARGET ${_target})
-        get_target_property(_target_type ${_target} TYPE)
-
-        if(_target_type STREQUAL "SHARED_LIBRARY")
-            target_link_options(${_target} PRIVATE
-                "LINKER:--allow-shlib-undefined"
-            )
-        endif()
-    endif()
-endforeach()
 
 # ---------------------------------------------------------
 # Fuzzer targets and source files
@@ -57,24 +35,24 @@ endif()
 # Build fuzz executables
 # ---------------------------------------------------------
 
-foreach(TARGET SOURCE IN ZIP_LISTS
+foreach(FUZZ_TARGET FUZZ_SOURCE IN ZIP_LISTS
         VEX_FUZZ_TARGETS VEX_FUZZ_SOURCES)
 
-    add_executable(${TARGET} ${SOURCE})
+    add_executable(${FUZZ_TARGET} ${FUZZ_SOURCE})
 
-    target_link_libraries(${TARGET} PRIVATE
+    target_link_libraries(${FUZZ_TARGET} PRIVATE
         vexcompiler
         vexcore
     )
 
-    target_compile_features(${TARGET} PRIVATE cxx_std_20)
+    target_compile_features(${FUZZ_TARGET} PRIVATE cxx_std_20)
 
-    target_compile_options(${TARGET} PRIVATE
+    target_compile_options(${FUZZ_TARGET} PRIVATE
         -fsanitize=fuzzer-no-link,address,undefined
         -fno-omit-frame-pointer
     )
 
-    target_link_options(${TARGET} PRIVATE
+    target_link_options(${FUZZ_TARGET} PRIVATE
         -fsanitize=fuzzer,address,undefined
     )
 
