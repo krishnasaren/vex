@@ -406,7 +406,14 @@ jobs:
           env -u LD_LIBRARY_PATH "$PREFIX/bin/vexb" init "$PROJECT"
           env -u LD_LIBRARY_PATH "$PREFIX/bin/vexb" --conf "$PROJECT/vexbuild.toml" --verbose
           test -x "$PROJECT/build/bin/app"
-          "$PROJECT/build/bin/app"
+          BUILDER_OUTPUT="$("$PROJECT/build/bin/app")"
+          test "$BUILDER_OUTPUT" = "VEX release smoke test"
+
+          # Exercise vexc's direct compile/link path as well (static executable).
+          env -u LD_LIBRARY_PATH "$PREFIX/bin/vexc" "$PROJECT/src/main.vex" -o "$PROJECT/direct-app"
+          test -x "$PROJECT/direct-app"
+          COMPILER_OUTPUT="$("$PROJECT/direct-app")"
+          test "$COMPILER_OUTPUT" = "VEX release smoke test"
 
           # Ensure every bundled ELF dependency resolves from the relocated
           # prefix or from the documented host OS runtime.
