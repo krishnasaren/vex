@@ -34,7 +34,8 @@ jobs:
             wget \
             ca-certificates \
             gnupg \
-            lsb-release
+            lsb-release \
+            gdb
 
       - name: Add official LLVM 22 repository
         shell: bash
@@ -137,6 +138,9 @@ jobs:
           env -u LD_LIBRARY_PATH "$PREFIX/bin/vexb" init "$PROJECT"
           env -u LD_LIBRARY_PATH "$PREFIX/bin/vexb" --conf "$PROJECT/vexbuild.toml" --verbose
           test -x "$PROJECT/build/bin/app"
+          # Capture a native backtrace if the freshly linked executable crashes.
+          gdb --quiet --batch -ex "set pagination off" -ex run -ex "bt full" \
+            --args "$PROJECT/build/bin/app" || true
           BUILDER_OUTPUT="$("$PROJECT/build/bin/app")"
           test "$BUILDER_OUTPUT" = "VEX release smoke test"
 
