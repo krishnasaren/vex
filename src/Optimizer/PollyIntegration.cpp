@@ -25,7 +25,7 @@ bool PollyIntegration::registerPasses(llvm::PassBuilder& builder) {
     // pointer unconditionally while registering pass names. Fail clearly if a
     // caller supplies a PassBuilder without instrumentation callbacks.
     if (!builder.getPassInstrumentationCallbacks()) {
-        llvm::errs() << "vexc: Polly requires PassInstrumentationCallbacks\\n";
+        llvm::errs() << "vexc: Polly requires PassInstrumentationCallbacks\n";
         return false;
     }
 
