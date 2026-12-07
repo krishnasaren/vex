@@ -71,7 +71,6 @@ else()
   set(_vex_llvm_lib_dir "${LLVM_LIBRARY_DIR}")
 endif()
 file(GLOB _vex_llvm_shared_libraries
-  "${_vex_llvm_lib_dir}/libLLVM*.so*"
   "${_vex_llvm_lib_dir}/libPolly*.so*"
   "${_vex_llvm_lib_dir}/libisl*.so*")
 if(_vex_llvm_shared_libraries)
