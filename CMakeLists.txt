@@ -523,6 +523,11 @@ if(VEX_BUILD_RUNTIME)
     target_compile_definitions(vexbuild PRIVATE
       VEX_DEFAULT_STARTUP_ARCHIVE="$<TARGET_FILE:vex_crt_start>")
   endif()
+  if(TARGET vexbuild AND TARGET vex_rt)
+  target_compile_definitions(vexbuild PRIVATE
+    VEX_DEFAULT_RUNTIME_ARCHIVE="$<TARGET_FILE:vex_rt>"
+  )
+endif()
   if(TARGET vexbuild AND VEX_COMPILER_RT_BUILTINS)
     target_compile_definitions(vexbuild PRIVATE
       VEX_DEFAULT_COMPILER_RT_BUILTINS="${VEX_COMPILER_RT_BUILTINS}")
