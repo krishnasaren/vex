@@ -241,10 +241,9 @@ static int linkObjects(
     linkerOptions.inputObjects = objectFiles;
     linkerOptions.libraryPaths = options.libraryPaths;
     linkerOptions.libraries = options.libraries;
-    // Keep system libraries dynamically linked by default. The VEX runtime,
-    // CRT startup archive and Compiler-RT builtins are bundled static inputs;
-    // this does not require a fully static glibc link. Honour -static only
-    // when the caller explicitly requests it.
+    // Executables are fully static by default. --dynamic explicitly opts
+    // into the host's dynamic system-library ABI. Shared libraries remain
+    // dynamically linked and never inherit the executable default.
     linkerOptions.static_ = !linkerOptions.shared && options.staticLink;
     linkerOptions.lto = options.enableLTO;
     linkerOptions.useVexRuntime = !linkerOptions.shared && options.useRuntime;
