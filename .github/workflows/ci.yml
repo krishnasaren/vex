@@ -201,8 +201,15 @@ jobs:
           assert_fully_static "$PROJECT/direct-app"
           COMPILER_OUTPUT="$("$PROJECT/direct-app")"
           test "$COMPILER_OUTPUT" = "VEX release smoke test"
-          # Verify the linked Polly pass extension is activated by --polly.
-          env -u LD_LIBRARY_PATH "$PREFIX/bin/vexc" -O2 --polly "$PROJECT/src/main.vex" -o "$PROJECT/polly-app"
+          # Debug the compiler invocation itself; the failure is in vexc, not
+          # in the generated Polly executable. Preserve a native backtrace.
+          gdb --quiet --batch \
+            -ex "set pagination off" \
+            -ex "set print thread-events off" \
+            -ex "run" \
+            -ex "bt full" \
+            -ex "info sharedlibrary" \
+            --args "$PREFIX/bin/vexc" -O2 --polly "$PROJECT/src/main.vex" -o "$PROJECT/polly-app"
           test -x "$PROJECT/polly-app"
           assert_fully_static "$PROJECT/polly-app"
           POLLY_OUTPUT="$("$PROJECT/polly-app")"
