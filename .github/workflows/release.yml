@@ -192,6 +192,7 @@ jobs:
           echo "LLD_DIR=$(dirname "$LLD_CONFIG")" >> "$GITHUB_ENV"
           echo "Polly_DIR=$(dirname "$POLLY_CONFIG")" >> "$GITHUB_ENV"
           echo "VEX_COMPILER_RT_BUILTINS=$BUILTINS" >> "$GITHUB_ENV"
+          echo "VEX_LLVM_ROOT=$LLVM_ROOT" >> "$GITHUB_ENV"
 
           echo "LLVM:        $LLVM_CONFIG"
           echo "LLD:         $LLD_CONFIG"
