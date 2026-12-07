@@ -205,7 +205,6 @@ int BuildDriver::run(const std::string& manifestPath, bool verbose,
         return 1;
     }
     linkerOptions.lto = false;
-    linkerOptions.useVexRuntime = !linkerOptions.shared;
     linkerOptions.verbose = verbose;
     if (manifest.build.type == "executable") {
         linkerOptions.libraries = {"c", "m", "pthread", "dl"};
@@ -220,6 +219,8 @@ int BuildDriver::run(const std::string& manifestPath, bool verbose,
                   << manifest.build.type << '\n';
         return 1;
     }
+
+    linkerOptions.useVexRuntime = !linkerOptions.shared;
 
     if (!linkerOptions.shared) {
 #ifdef VEX_DEFAULT_STARTUP_ARCHIVE
