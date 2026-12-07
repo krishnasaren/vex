@@ -86,9 +86,6 @@ VexLinker::buildArgs(const LinkerOptions& opts) {
     if (opts.pie)
         args.emplace_back("-pie");
 
-    if (opts.lto)
-        args.emplace_back("--lto-O2");
-
     if (!opts.soname.empty()) {
         args.emplace_back("-soname");
         args.emplace_back(opts.soname);
@@ -133,6 +130,11 @@ bool VexLinker::link(const LinkerOptions& opts) {
 
     if (opts.inputObjects.empty()) {
         llvm::errs() << "vexl: error: no input objects were provided\n";
+        return false;
+    }
+
+    if (opts.lto) {
+        llvm::errs() << "vexl: error: LTO is not available until VEX emits LTO-capable bitcode objects\n";
         return false;
     }
 
@@ -203,7 +205,7 @@ bool VexLinker::link(const LinkerOptions& opts) {
 
     if (!programName) {
         llvm::errs() << "vexl: error: LLD backend '" << flavor
-                     << "' is not included in this VEX build\\n";
+                     << "' is not included in this VEX build\n";
         return false;
     }
 
@@ -227,7 +229,7 @@ bool VexLinker::link(const LinkerOptions& opts) {
 
     if (!result.canRunAgain) {
         llvm::errs()
-            << "vexl: fatal: LLD reported that its internal state is unsafe for another link operation\\n";
+            << "vexl: fatal: LLD reported that its internal state is unsafe for another link operation\n";
         return false;
     }
 
