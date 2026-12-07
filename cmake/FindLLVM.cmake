@@ -14,7 +14,7 @@ set(_llvm_search_paths
     /usr/lib/llvm-22/lib/cmake/llvm
     /usr/lib/llvm-22/cmake
     /usr/local/lib/cmake/llvm
-    /usr/local/lib/llvm17/cmake
+    /usr/local/lib/llvm-22/cmake
     /opt/llvm/lib/cmake/llvm
     /opt/homebrew/opt/llvm/lib/cmake/llvm   # macOS Homebrew
     "C:/Program Files/LLVM/lib/cmake/llvm"  # Windows
