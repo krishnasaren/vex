@@ -213,6 +213,8 @@ jobs:
           STATIC_PROJECT="$RUNNER_TEMP/vex-static-smoke"
           env -u LD_LIBRARY_PATH "$PREFIX/bin/vexb" init "$STATIC_PROJECT"
           sed -i 's/type = "executable"/type = "static"/; s#build/bin/app#build/lib/libsmoke.a#' "$STATIC_PROJECT/vexbuild.toml"
+          # static_executable applies only to executable outputs; this is a library manifest.
+          sed -i '/^static_executable[[:space:]]*=/d' "$STATIC_PROJECT/vexbuild.toml"
           # Library targets must not declare an executable entry point.
           # Remove only [build].entry; preserve similarly named keys elsewhere.
           awk '
@@ -230,6 +232,8 @@ jobs:
           SHARED_PROJECT="$RUNNER_TEMP/vex-shared-smoke"
           env -u LD_LIBRARY_PATH "$PREFIX/bin/vexb" init "$SHARED_PROJECT"
           sed -i 's/type = "executable"/type = "shared"/; s#build/bin/app#build/lib/libsmoke.so#' "$SHARED_PROJECT/vexbuild.toml"
+          # static_executable applies only to executable outputs; this is a shared-library manifest.
+          sed -i '/^static_executable[[:space:]]*=/d' "$SHARED_PROJECT/vexbuild.toml"
           # Shared libraries are library targets too: omit [build].entry.
           awk '
             /^\[build\][[:space:]]*$/ { in_build=1; print; next }
