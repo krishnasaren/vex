@@ -84,6 +84,12 @@ if(VEX_COMPILER_RT_BUILTINS)
     DESTINATION "runtime/builtins"
   )
 endif()
+if(VEX_LIBUNWIND_ARCHIVE)
+  install(FILES "${VEX_LIBUNWIND_ARCHIVE}"
+    DESTINATION "runtime/unwind"
+    RENAME "libunwind.a"
+  )
+endif()
 
 # ── Standard library (VEX source files) ──────────────────────────────────────
 install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/stdlib/"
@@ -147,6 +153,7 @@ file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/BUILD-INFO"
   "LLD_IN_PROCESS=ON\nPOLLY_ENABLED=${VEX_HAS_POLLY}\n"
   "VEX_RUNTIME_STATIC=runtime/libvexruntime.a\nVEX_RUNTIME_SHARED=lib/libvexruntime.so.1\n"
   "COMPILER_RT_BUILTINS=${VEX_COMPILER_RT_RELATIVE_PATH}\n"
+  "LIBUNWIND_ARCHIVE=${VEX_LIBUNWIND_RELATIVE_PATH}\n"
   "TARGET=${VEX_TARGET_TRIPLE}\n")
 install(FILES
   "${CMAKE_CURRENT_BINARY_DIR}/VERSION"
