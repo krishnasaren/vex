@@ -296,9 +296,16 @@ jobs:
               esac
 
               DEST="$STAGE/lib/$BASE"
+              # Remove dangling symlinks before copying.
+              if [[ -L "$DEST" && ! -e "$DEST" ]]; then
+                  rm -f -- "$DEST"
+              fi
+
               if [[ ! -e "$DEST" ]]; then
-                cp -L "$LOCATION" "$DEST"
-                QUEUE+=("$DEST")
+                  TEMP_DEST="${DEST}.tmp.$$"
+                  cp -L -- "$LOCATION" "$TEMP_DEST"
+                  mv -f -- "$TEMP_DEST" "$DEST"
+                  QUEUE+=("$DEST")
               fi
             done < <(ldd "$CURRENT" 2>/dev/null || true)
           done
