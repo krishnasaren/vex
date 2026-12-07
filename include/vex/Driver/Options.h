@@ -58,7 +58,8 @@ struct DriverOptions {
     bool msan  = false;
 
     bool warningsAsErrors = false;
-    bool staticLink = false;
+    // Executables are self-contained by default; use --dynamic to opt out.
+    bool staticLink = true;
     bool useRuntime = true;
     bool linkOnly = false;
     bool noStartFiles = false;
