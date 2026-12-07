@@ -225,6 +225,12 @@ bool VexLinker::link(const LinkerOptions& opts) {
             << ", return code: " << result.retCode << '\n';
     }
 
+    if (!result.canRunAgain) {
+        llvm::errs()
+            << "vexl: fatal: LLD reported that its internal state is unsafe for another link operation\\n";
+        return false;
+    }
+
     return result.retCode == 0;
 }
 
