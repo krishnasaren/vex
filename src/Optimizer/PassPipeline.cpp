@@ -48,9 +48,8 @@ bool PassPipeline::run(
     // Keep the callbacks alive for the entire PassBuilder lifetime.
     llvm::PassInstrumentationCallbacks passInstrumentationCallbacks;
     llvm::PassBuilder builder(
-        module.getContext(),
         /*TM=*/nullptr,
-        /*PTO=*/std::nullopt,
+        /*PTO=*/llvm::PipelineTuningOptions(),
         /*PGOOpt=*/std::nullopt,
         &passInstrumentationCallbacks);
 
