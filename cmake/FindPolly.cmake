@@ -17,7 +17,7 @@ find_library(LLVM_POLLY_LIBRARY
     HINTS
         ${LLVM_LIBRARY_DIR}
         ${LLVM_LIBRARY_DIRS}
-        /usr/lib/llvm-17/lib
+        /usr/lib/llvm-22/lib
         /usr/local/lib
         /opt/homebrew/opt/llvm/lib
 )
