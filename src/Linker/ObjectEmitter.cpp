@@ -2,6 +2,7 @@
 #include "vex/Linker/ObjectEmitter.h"
 
 #include <sys/types.h>
+#include <optional>
 
 #if defined(_WIN32)
 using uid_t = unsigned int;
