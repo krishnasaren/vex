@@ -341,27 +341,135 @@ llvm::Value* LLVMEmitter::emitControl(const IRInstr& i) {
     }
 }
 
-llvm::Value* LLVMEmitter::emitCall(const IRInstr& i) {
-    const auto& c = static_cast<const IRCallInstr&>(i);
-    llvm::Function* fn = llvmMod_.getFunction(c.calleeName());
-    if (!fn) {
-        auto* fty = llvm::FunctionType::get(typeMap_.i64Ty(), {}, true);
-        fn = llvm::Function::Create(fty, llvm::Function::ExternalLinkage,
-                                     c.calleeName(), llvmMod_);
+
+llvm::Value* LLVMEmitter::emitCall(const IRInstr& i)
+{
+    const auto& call = static_cast<const IRCallInstr&>(i);
+
+    if (!call.hasNamedCallee()) {
+        llvm::errs()
+            << "VEX codegen: indirect calls are not yet supported "
+            << "by this emitter\n";
+        return nullptr;
     }
+
+    const std::string calleeName(call.calleeName());
+
     std::vector<llvm::Value*> args;
-    for (auto* a : c.args()) {
-        llvm::Value* v = lookup(a);
-        if (v) args.push_back(v);
+    args.reserve(call.args().size());
+
+    for (auto* argument : call.args()) {
+        llvm::Value* value = lookup(argument);
+
+        if (!value) {
+            llvm::errs()
+                << "VEX codegen: unresolved argument in call to "
+                << calleeName << '\n';
+            return nullptr;
+        }
+
+        args.push_back(value);
     }
-    auto* fty = fn->getFunctionType();
-    if (!fty->isVarArg()) {
-        while (args.size() > fty->getNumParams()) args.pop_back();
-        while (args.size() < fty->getNumParams())
-            args.push_back(llvm::UndefValue::get(fty->getParamType((unsigned)args.size())));
+
+    llvm::Function* function =
+        llvmMod_.getFunction(calleeName);
+
+    // Fallback for compiler-generated runtime helpers that do not
+    // yet have an explicit declaration in the VEX IR.
+    if (!function) {
+        std::vector<llvm::Type*> parameterTypes;
+        parameterTypes.reserve(args.size());
+
+        for (llvm::Value* argument : args)
+            parameterTypes.push_back(argument->getType());
+
+        auto* functionType = llvm::FunctionType::get(
+            typeMap_.i64Ty(),
+            parameterTypes,
+            false
+        );
+
+        function = llvm::Function::Create(
+            functionType,
+            llvm::Function::ExternalLinkage,
+            calleeName,
+            llvmMod_
+        );
     }
-    return builder_.CreateCall(fty, fn, args);
+
+    llvm::FunctionType* functionType =
+        function->getFunctionType();
+
+    if (!functionType->isVarArg() &&
+        args.size() != functionType->getNumParams()) {
+        llvm::errs()
+            << "VEX codegen: argument count mismatch calling "
+            << calleeName
+            << ": expected "
+            << functionType->getNumParams()
+            << ", received "
+            << args.size()
+            << '\n';
+
+        return nullptr;
+    }
+
+    for (size_t index = 0;
+         index < args.size() && index < functionType->getNumParams();
+         ++index) {
+
+        llvm::Type* expected =
+            functionType->getParamType(
+                static_cast<unsigned>(index)
+            );
+
+        llvm::Value*& actual = args[index];
+
+        if (actual->getType() == expected)
+            continue;
+
+        if (actual->getType()->isIntegerTy() &&
+            expected->isIntegerTy()) {
+
+            actual = builder_.CreateIntCast(
+                actual,
+                expected,
+                true,
+                "call.arg.cast"
+            );
+
+            continue;
+        }
+
+        if (actual->getType()->isPointerTy() &&
+            expected->isPointerTy()) {
+
+            actual = builder_.CreatePointerBitCastOrAddrSpaceCast(
+                actual,
+                expected,
+                "call.ptr.cast"
+            );
+
+            continue;
+        }
+
+        llvm::errs()
+            << "VEX codegen: incompatible argument type calling "
+            << calleeName
+            << " at parameter "
+            << index
+            << '\n';
+
+        return nullptr;
+    }
+
+    return builder_.CreateCall(
+        functionType,
+        function,
+        args
+    );
 }
+
 
 llvm::Value* LLVMEmitter::emitConvert(const IRInstr& i) {
     const auto& c = static_cast<const IRCastInstr&>(i);
