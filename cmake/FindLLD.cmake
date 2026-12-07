@@ -1,63 +1,46 @@
-# cmake/FindLLD.cmake
-# cmake/FindLLD.cmake
-# Find LLD linker libraries (part of LLVM project)
+# Find the LLD libraries used by VEX's in-process linker.
+#
+# The ELF backend is mandatory for the current Linux release. Other drivers
+# are optional and are exposed only when their imported CMake targets exist.
 
 if(NOT LLVM_FOUND)
-    find_package(LLVM QUIET CONFIG)
+  find_package(LLVM QUIET CONFIG)
 endif()
 
-# LLD libraries to find
-set(_lld_libs
-    lldELF
-    lldCOFF
-    lldMachO
-    lldWasm
-    lldCommon
-)
+find_package(LLD QUIET CONFIG)
 
 set(LLD_LIBRARIES)
-set(LLD_FOUND TRUE)
+set(LLD_FOUND FALSE)
 
-foreach(lib ${_lld_libs})
-    find_library(LLD_${lib}_LIBRARY
-        NAMES ${lib}
-        HINTS
-            ${LLVM_LIBRARY_DIR}
-            ${LLVM_LIBRARY_DIRS}
-            /usr/lib/llvm-17/lib
-            /usr/local/lib
-            /opt/homebrew/opt/llvm/lib
-    )
-    if(LLD_${lib}_LIBRARY)
-        list(APPEND LLD_LIBRARIES ${LLD_${lib}_LIBRARY})
-    else()
-        set(LLD_FOUND FALSE)
-        if(FindLLD_FIND_REQUIRED)
-            message(FATAL_ERROR "LLD library ${lib} not found")
-        endif()
+if(TARGET lldCommon AND TARGET lldELF)
+  set(LLD_FOUND TRUE)
+  list(APPEND LLD_LIBRARIES lldCommon lldELF)
+
+  foreach(_driver lldCOFF lldMachO lldWasm lldMinGW)
+    if(TARGET ${_driver})
+      list(APPEND LLD_LIBRARIES ${_driver})
     endif()
-endforeach()
+  endforeach()
+endif()
 
-# Find LLD include directory
 find_path(LLD_INCLUDE_DIR
-    NAMES lld/Common/Driver.h
-    HINTS
-        ${LLVM_INCLUDE_DIRS}
-        /usr/lib/llvm-17/include
-        /usr/local/include
-        /opt/homebrew/opt/llvm/include
+  NAMES lld/Common/Driver.h
+  HINTS ${LLVM_INCLUDE_DIRS}
 )
 
 if(LLD_INCLUDE_DIR)
-    set(LLD_INCLUDE_DIRS ${LLD_INCLUDE_DIR})
+  set(LLD_INCLUDE_DIRS "${LLD_INCLUDE_DIR}")
 else()
-    set(LLD_FOUND FALSE)
+  set(LLD_FOUND FALSE)
 endif()
 
 if(LLD_FOUND)
-    message(STATUS "VEX: LLD found — native linking enabled")
+  message(STATUS "VEX: LLD in-process libraries found: ${LLD_LIBRARIES}")
+elseif(FindLLD_FIND_REQUIRED)
+  message(FATAL_ERROR
+    "VEX requires LLD CMake targets lldCommon and lldELF plus lld/Common/Driver.h")
 else()
-    message(STATUS "VEX: LLD not found — using system linker")
+  message(STATUS "VEX: required in-process LLD libraries were not found")
 endif()
 
-mark_as_advanced(LLD_INCLUDE_DIR ${_lld_libs})
+mark_as_advanced(LLD_INCLUDE_DIR)
