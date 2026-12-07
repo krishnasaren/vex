@@ -122,6 +122,7 @@ jobs:
           cmake --install build --prefix "$STAGE"
           test -d "$STAGE/std"
           test -f "$STAGE/std/std/io.vex"
+          test -f "$STAGE/include/vex_rt.h"
           test -e "$STAGE/lib/libvexruntime.so.1"
           nm -D "$STAGE/lib/libvexruntime.so.1" | grep -q ' vex_println$'
           mkdir -p "$DIST" "$EXTRACT"
