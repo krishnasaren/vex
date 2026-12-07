@@ -120,6 +120,18 @@ install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE"
   DESTINATION "licenses" RENAME "VEX-LICENSE.txt")
 install(FILES "${VEX_LLVM_ROOT}/share/llvm/LICENSE.TXT"
   DESTINATION "licenses" RENAME "LLVM-LICENSE.txt" OPTIONAL)
+install(FILES
+  "/usr/share/doc/llvm-22/copyright"
+  DESTINATION "licenses" RENAME "LLVM-PACKAGE-COPYRIGHT.txt" OPTIONAL)
+install(FILES
+  "/usr/share/doc/liblld-22-dev/copyright"
+  DESTINATION "licenses" RENAME "LLD-PACKAGE-COPYRIGHT.txt" OPTIONAL)
+install(FILES
+  "/usr/share/doc/libpolly-22-dev/copyright"
+  DESTINATION "licenses" RENAME "POLLY-PACKAGE-COPYRIGHT.txt" OPTIONAL)
+install(FILES
+  "/usr/share/doc/libclang-rt-22-dev/copyright"
+  DESTINATION "licenses" RENAME "COMPILER-RT-PACKAGE-COPYRIGHT.txt" OPTIONAL)
 if(VEX_LLVM_SOURCE_DIR AND EXISTS "${VEX_LLVM_SOURCE_DIR}/LICENSE.TXT")
   install(FILES "${VEX_LLVM_SOURCE_DIR}/LICENSE.TXT"
     DESTINATION "licenses" RENAME "LLVM-LICENSE.txt")
