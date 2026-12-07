@@ -13,7 +13,7 @@ static int g_deinit_count = 0;
 void vex_register_init(VexModuleInitFn fn)     { if (g_init_count   < 1024) g_inits[g_init_count++]     = fn; }
 void vex_register_deinit(VexModuleDeinitFn fn) { if (g_deinit_count < 1024) g_deinits[g_deinit_count++] = fn; }
 
-void vex_rt_init(uint32_t async_workers) {
+void vex_module_runtime_init(uint32_t async_workers) {
     vex_async_init(async_workers);
     for (int i = 0; i < g_init_count; i++)
         if (g_inits[i]) g_inits[i]();
