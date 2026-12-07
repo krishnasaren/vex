@@ -32,7 +32,7 @@ struct ManifestBuild {
     bool strip = false;
     bool lto = false;
     bool polly = false;
-    bool staticLink = true;
+    bool staticLink = false;
 };
 
 struct ModuleManifest {

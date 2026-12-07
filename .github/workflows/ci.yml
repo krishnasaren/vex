@@ -146,6 +146,8 @@ jobs:
           env -u LD_LIBRARY_PATH "$PREFIX/bin/vexc" --version
           env -u LD_LIBRARY_PATH "$PREFIX/bin/vexl" --version
           env -u LD_LIBRARY_PATH "$PREFIX/bin/vexb" init "$PROJECT"
+          # Static linking is opt-in; enable it explicitly for this executable smoke test.
+          sed -i '/^type = "executable"$/a static_executable = true' "$PROJECT/vexbuild.toml"
           env -u LD_LIBRARY_PATH "$PREFIX/bin/vexb" --conf "$PROJECT/vexbuild.toml" --verbose
           test -x "$PROJECT/build/bin/app"
           # Capture a native backtrace if the freshly linked executable crashes.
@@ -211,6 +213,15 @@ jobs:
           STATIC_PROJECT="$RUNNER_TEMP/vex-static-smoke"
           env -u LD_LIBRARY_PATH "$PREFIX/bin/vexb" init "$STATIC_PROJECT"
           sed -i 's/type = "executable"/type = "static"/; s#build/bin/app#build/lib/libsmoke.a#' "$STATIC_PROJECT/vexbuild.toml"
+          # Library targets must not declare an executable entry point.
+          # Remove only [build].entry; preserve similarly named keys elsewhere.
+          awk '
+            /^\[build\][[:space:]]*$/ { in_build=1; print; next }
+            /^\[[^]]+\][[:space:]]*$/ { in_build=0 }
+            in_build && /^[[:space:]]*entry[[:space:]]*=/ { next }
+            { print }
+          ' "$STATIC_PROJECT/vexbuild.toml" > "$STATIC_PROJECT/vexbuild.toml.tmp"
+          mv "$STATIC_PROJECT/vexbuild.toml.tmp" "$STATIC_PROJECT/vexbuild.toml"
           env -u LD_LIBRARY_PATH "$PREFIX/bin/vexb" --conf "$STATIC_PROJECT/vexbuild.toml"
           test -f "$STATIC_PROJECT/build/lib/libsmoke.a"
           ar t "$STATIC_PROJECT/build/lib/libsmoke.a" | grep -q 'main_0.o'
@@ -219,6 +230,14 @@ jobs:
           SHARED_PROJECT="$RUNNER_TEMP/vex-shared-smoke"
           env -u LD_LIBRARY_PATH "$PREFIX/bin/vexb" init "$SHARED_PROJECT"
           sed -i 's/type = "executable"/type = "shared"/; s#build/bin/app#build/lib/libsmoke.so#' "$SHARED_PROJECT/vexbuild.toml"
+          # Shared libraries are library targets too: omit [build].entry.
+          awk '
+            /^\[build\][[:space:]]*$/ { in_build=1; print; next }
+            /^\[[^]]+\][[:space:]]*$/ { in_build=0 }
+            in_build && /^[[:space:]]*entry[[:space:]]*=/ { next }
+            { print }
+          ' "$SHARED_PROJECT/vexbuild.toml" > "$SHARED_PROJECT/vexbuild.toml.tmp"
+          mv "$SHARED_PROJECT/vexbuild.toml.tmp" "$SHARED_PROJECT/vexbuild.toml"
           printf '\n[runtime]\nuse_runtime = false\n' >> "$SHARED_PROJECT/vexbuild.toml"
           env -u LD_LIBRARY_PATH "$PREFIX/bin/vexb" --conf "$SHARED_PROJECT/vexbuild.toml"
           test -f "$SHARED_PROJECT/build/lib/libsmoke.so"

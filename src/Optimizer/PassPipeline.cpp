@@ -4,8 +4,11 @@
 
 #include "llvm/Analysis/CGSCCPassManager.h"
 #include "llvm/Analysis/LoopAnalysisManager.h"
+#include "llvm/IR/PassInstrumentation.h"
 #include "llvm/IR/PassManager.h"
 #include "llvm/Passes/PassBuilder.h"
+
+#include <optional>
 
 namespace vex {
 
@@ -41,7 +44,16 @@ bool PassPipeline::run(
         return false;
     }
 
-    llvm::PassBuilder builder;
+    // Polly's LLVM 22 PassBuilder extension registers pass names through
+    // PB.getPassInstrumentationCallbacks(). A default-constructed builder
+    // has no callbacks, so Polly dereferences a null pointer during setup.
+    // Keep the callbacks alive for the entire PassBuilder lifetime.
+    llvm::PassInstrumentationCallbacks passInstrumentationCallbacks;
+    llvm::PassBuilder builder(
+        /*TM=*/nullptr,
+        /*PTO=*/llvm::PipelineTuningOptions(),
+        /*PGOOpt=*/std::nullopt,
+        &passInstrumentationCallbacks);
 
     if (enablePolly) {
         if (!PollyIntegration::isAvailable() ||
