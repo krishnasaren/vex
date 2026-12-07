@@ -64,6 +64,9 @@ endif()
 if(VEX_BUILD_VEXB AND NOT VEX_BUILD_BUILDER)
   message(FATAL_ERROR "VEX_BUILD_VEXB requires VEX_BUILD_BUILDER=ON")
 endif()
+if((VEX_BUILD_VEXC OR VEX_BUILD_VEXB) AND NOT VEX_BUILD_RUNTIME)
+  message(FATAL_ERROR "vexc/vexb executable linking requires VEX_BUILD_RUNTIME=ON and its matching CRT")
+endif()
 
 # ── LLVM discovery ────────────────────────────────────────────────────────────
 # Priority: 1) caller-provided LLVM_DIR, 2) VEX_LLVM_ROOT, 3) repository prebuilt dir, 4) system LLVM.
