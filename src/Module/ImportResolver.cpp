@@ -51,7 +51,7 @@ std::string ImportResolver::resolve(std::string_view importPath,
     if (isStdlibImport) {
         for (const auto& root : stdlibPaths_) {
             if (auto path = tryPath((fs::path(root) / "std").string(),
-                                    key == "std" ? "" : modulePath.substr(5));
+                                    key == "std" ? "" : modulePath.substr(4));
                 !path.empty())
                 return remember(std::move(path));
         }
