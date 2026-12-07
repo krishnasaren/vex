@@ -45,9 +45,9 @@ packages. For example:
 cmake -S . -B build \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_CXX_STANDARD=20 \
-  -DLLVM_DIR=/usr/lib/llvm-18/lib/cmake/llvm \
-  -DLLD_DIR=/usr/lib/llvm-18/lib/cmake/lld \
-  -DPolly_DIR=/usr/lib/llvm-18/lib/cmake/polly \
+  -DLLVM_DIR=/usr/lib/llvm-22/lib/cmake/llvm \
+  -DLLD_DIR=/usr/lib/llvm-22/lib/cmake/lld \
+  -DPolly_DIR=/usr/lib/llvm-22/lib/cmake/polly \
   -DVEX_BUILD_VEXC=ON \
   -DVEX_BUILD_VEXL=ON \
   -DVEX_BUILD_VEXB=ON \
