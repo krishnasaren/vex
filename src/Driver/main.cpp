@@ -227,7 +227,7 @@ static int linkObjects(
                             (options.staticLink ||
                              options.outputKind == OutputKind::Executable);
     linkerOptions.lto = options.enableLTO;
-    linkerOptions.useVexRuntime = options.useRuntime;
+    linkerOptions.useVexRuntime = !linkerOptions.shared && options.useRuntime;
     linkerOptions.verbose = options.verbose;
     linkerOptions.pie = options.pie;
     linkerOptions.soname = options.soname;
