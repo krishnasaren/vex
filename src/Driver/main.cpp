@@ -288,6 +288,14 @@ static int linkObjects(
             linkerOptions.libraries.emplace_back("m");
             linkerOptions.libraries.emplace_back("pthread");
             linkerOptions.libraries.emplace_back("dl");
+#ifdef VEX_DEFAULT_LIBUNWIND_ARCHIVE
+            if (linkerOptions.static_) {
+                const auto unwind = resources::resolve(resourceRoot, VEX_DEFAULT_LIBUNWIND_ARCHIVE);
+                if (!resources::requireFile(unwind, "LLVM libunwind archive")) return 1;
+                linkerOptions.libraryPaths.emplace_back(unwind.parent_path().string());
+                linkerOptions.libraries.emplace_back("unwind");
+            }
+#endif
         }
     }
     return linker.link(linkerOptions) ? 0 : 1;
