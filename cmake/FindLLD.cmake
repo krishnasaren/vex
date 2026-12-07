@@ -36,7 +36,7 @@ endif()
 
 if(LLD_FOUND)
   message(STATUS "VEX: LLD in-process libraries found: ${LLD_LIBRARIES}")
-elseif(FindLLD_FIND_REQUIRED)
+elseif(LLD_FIND_REQUIRED)
   message(FATAL_ERROR
     "VEX requires LLD CMake targets lldCommon and lldELF plus lld/Common/Driver.h")
 else()
