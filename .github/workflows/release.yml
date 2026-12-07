@@ -363,13 +363,29 @@ jobs:
           # prefix or from the documented host OS runtime.
           while IFS= read -r -d '' binary; do
             if file "$binary" | grep -q ELF; then
-              if ldd "$binary" 2>&1 | grep -q "not found"; then
+              DEPENDENCIES="$(ldd "$binary" 2>&1 || true)"
+              if grep -q "not found" <<< "$DEPENDENCIES"; then
                 echo "::error::Unresolved shared dependency in $binary"
-                ldd "$binary"
+                printf '%s\\n' "$DEPENDENCIES"
                 exit 1
               fi
+              while read -r soname arrow location remainder; do
+                if [[ "$soname" == libLLVM* || "$soname" == libPolly* ]]; then
+                  if [[ "$arrow" != "=>" || "$location" != "$PREFIX/lib/"* ]]; then
+                    echo "::error::LLVM/Polly dependency escaped the relocated VEX prefix: $soname => $location"
+                    exit 1
+                  fi
+                fi
+              done <<< "$DEPENDENCIES"
             fi
           done < <(find "$PREFIX/bin" "$PREFIX/lib" -type f -print0)
+
+          LINKER_LIBRARY="$(find "$PREFIX/lib" -maxdepth 1 -name 'libvexlinker.so*' -type f | head -n 1)"
+          test -n "$LINKER_LIBRARY"
+          if readelf -d "$LINKER_LIBRARY" | grep -q 'NEEDED.*liblld'; then
+            echo "::error::LLD must be embedded in libvexlinker, not loaded as an external shared dependency"
+            exit 1
+          fi
 
           echo "Relocated toolchain smoke test passed."
 
