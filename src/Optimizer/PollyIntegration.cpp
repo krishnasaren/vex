@@ -23,28 +23,23 @@ bool PollyIntegration::registerPasses(llvm::PassBuilder& builder) {
 #if defined(VEX_HAS_POLLY)
     // Polly's PassBuilder extension is inert until its global -polly option is
     // enabled. VEX owns argument parsing, so set the registered LLVM option
-    // explicitly and fail the optimization request if that cannot be done.
-    static std::once_flag enableOnce;
-    static bool enabled = false;
-    std::call_once(enableOnce, [] {
-        auto& options = llvm::cl::getRegisteredOptions();
-        const auto found = options.find("polly");
-        if (found == options.end()) {
-            llvm::errs() << "vexc: Polly is linked but its -polly option is unavailable\n";
-            return;
-        }
+    // explicitly. Re-check on every pipeline construction because in-process
+    // LLD may reset LLVM command-line option occurrences after a link.
+    static std::mutex optionMutex;
+    std::lock_guard<std::mutex> lock(optionMutex);
 
-        if (found->second->getNumOccurrences() == 0 &&
-            found->second->addOccurrence(0, "polly", "true")) {
-            llvm::errs() << "vexc: failed to enable Polly's optimization option\n";
-            return;
-        }
-
-        enabled = true;
-    });
-
-    if (!enabled)
+    auto& options = llvm::cl::getRegisteredOptions();
+    const auto found = options.find("polly");
+    if (found == options.end()) {
+        llvm::errs() << "vexc: Polly is linked but its -polly option is unavailable\n";
         return false;
+    }
+
+    if (found->second->getNumOccurrences() == 0 &&
+        found->second->addOccurrence(0, "polly", "true")) {
+        llvm::errs() << "vexc: failed to enable Polly's optimization option\n";
+        return false;
+    }
 
     polly::registerPollyPasses(builder);
     return true;
