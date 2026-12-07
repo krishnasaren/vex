@@ -81,3 +81,38 @@ jobs:
           ctest --test-dir build \
             --output-on-failure \
             --parallel 2
+
+      - name: Test installed relocatable toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          STAGE="$RUNNER_TEMP/vex-stage"
+          DIST="$RUNNER_TEMP/VEX-ci-linux-x86_64"
+          EXTRACT="$RUNNER_TEMP/vex-relocated"
+          PROJECT="$RUNNER_TEMP/vex-smoke-project"
+
+          rm -rf "$STAGE" "$DIST" "$EXTRACT" "$PROJECT"
+          cmake --install build --prefix "$STAGE"
+          mkdir -p "$DIST" "$EXTRACT"
+          cp -a "$STAGE/." "$DIST/"
+          tar -czf "$RUNNER_TEMP/VEX-ci-linux-x86_64.tar.gz" -C "$RUNNER_TEMP" VEX-ci-linux-x86_64
+          tar -xzf "$RUNNER_TEMP/VEX-ci-linux-x86_64.tar.gz" -C "$EXTRACT"
+          PREFIX="$EXTRACT/VEX-ci-linux-x86_64"
+
+          cd "$RUNNER_TEMP"
+          env -u LD_LIBRARY_PATH "$PREFIX/bin/vexc" --version
+          env -u LD_LIBRARY_PATH "$PREFIX/bin/vexl" --version
+          env -u LD_LIBRARY_PATH "$PREFIX/bin/vexb" init "$PROJECT"
+          env -u LD_LIBRARY_PATH "$PREFIX/bin/vexb" --conf "$PROJECT/vexbuild.toml" --verbose
+          test -x "$PROJECT/build/bin/app"
+          "$PROJECT/build/bin/app"
+
+          while IFS= read -r -d '' binary; do
+            if file "$binary" | grep -q ELF && ldd "$binary" 2>&1 | grep -q "not found"; then
+              echo "::error::Unresolved dependency in $binary"
+              ldd "$binary"
+              exit 1
+            fi
+          done < <(find "$PREFIX/bin" "$PREFIX/lib" -type f -print0)
+
