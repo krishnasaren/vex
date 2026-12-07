@@ -19,6 +19,7 @@
 #include <string>
 #include <vector>
 #include <iterator>
+#include <utility>
 
 namespace vex {
 namespace fs = std::filesystem;
