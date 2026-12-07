@@ -42,34 +42,40 @@ if(VEX_BUILD_RUNTIME)
 endif()
 
 # ── LLVM shared library bundling ──────────────────────────────────────────────
-# Bundle libLLVM-18.so so the release is self-contained
-find_library(_llvm_so
-  NAMES "LLVM-${LLVM_VERSION_MAJOR}" "LLVM-${LLVM_VERSION}" LLVM
-  PATHS "${LLVM_LIBRARY_DIR}" NO_DEFAULT_PATH)
-if(_llvm_so)
-  install(FILES "${_llvm_so}"
-    DESTINATION "lib"
-    RENAME "libLLVM-${LLVM_VERSION_MAJOR}.so.${LLVM_VERSION}"
-  )
-  install(CODE "file(CREATE_LINK libLLVM-${LLVM_VERSION_MAJOR}.so.${LLVM_VERSION} \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/lib/libLLVM-${LLVM_VERSION_MAJOR}.so\" SYMBOLIC)")
+# Preserve the real SONAME symlink chain. ELF DT_NEEDED entries may refer to
+# libLLVM-<major>.so.<abi>, not the unversioned development symlink.
+if(_llvm_dylib)
+  install(FILES "${_llvm_dylib}" DESTINATION "lib" FOLLOW_SYMLINK_CHAIN)
+else()
+  message(FATAL_ERROR "Cannot package LLVM: monolithic libLLVM was not found")
 endif()
 
 # ── Polly shared library bundling ─────────────────────────────────────────────
-if(VEX_HAS_POLLY AND _polly_lib)
-  install(FILES "${_polly_lib}"
-    DESTINATION "lib"
-  )
+if(VEX_HAS_POLLY)
+  if(_polly_lib)
+    install(FILES "${_polly_lib}" DESTINATION "lib" FOLLOW_SYMLINK_CHAIN)
+  elseif(TARGET Polly)
+    get_target_property(_vex_polly_type Polly TYPE)
+    if(_vex_polly_type STREQUAL "SHARED_LIBRARY" OR
+       _vex_polly_type STREQUAL "MODULE_LIBRARY")
+      install(FILES "$<TARGET_FILE:Polly>" DESTINATION "lib" FOLLOW_SYMLINK_CHAIN)
+    endif()
+  endif()
 endif()
 
+# Bundle LLVM/Polly shared-library dependencies shipped by the selected LLVM
+# distribution. LLD itself is linked statically into libvexlinker.
 if(VEX_LLVM_ROOT)
-  file(GLOB _vex_llvm_shared_libraries
-    "${VEX_LLVM_ROOT}/lib/libLLVM*.so*"
-    "${VEX_LLVM_ROOT}/lib/libPolly*.so*"
-    "${VEX_LLVM_ROOT}/lib/liblld*.so*"
-    "${VEX_LLVM_ROOT}/lib/libLLD*.so*")
-  if(_vex_llvm_shared_libraries)
-    install(FILES ${_vex_llvm_shared_libraries} DESTINATION "lib")
-  endif()
+  set(_vex_llvm_lib_dir "${VEX_LLVM_ROOT}/lib")
+else()
+  set(_vex_llvm_lib_dir "${LLVM_LIBRARY_DIR}")
+endif()
+file(GLOB _vex_llvm_shared_libraries
+  "${_vex_llvm_lib_dir}/libLLVM*.so*"
+  "${_vex_llvm_lib_dir}/libPolly*.so*"
+  "${_vex_llvm_lib_dir}/libisl*.so*")
+if(_vex_llvm_shared_libraries)
+  install(FILES ${_vex_llvm_shared_libraries} DESTINATION "lib" FOLLOW_SYMLINK_CHAIN)
 endif()
 
 # ── Compiler-RT builtins ──────────────────────────────────────────────────────
