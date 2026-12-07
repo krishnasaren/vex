@@ -216,7 +216,7 @@ DriverOptions parseOptions(
         }
 
         if (arg == "-dumpmachine") {
-            std::fprintf(stdout, "%s\n", opts.target.empty()
+            std::fprintf(stdout, "%s\n", (opts.target.empty() || opts.target == "host")
                 ? llvm::sys::getDefaultTargetTriple().c_str() : opts.target.c_str());
             shouldExit = true;
             continue;
