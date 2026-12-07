@@ -299,6 +299,30 @@ jobs:
           du -sh "$STAGE"
 
       # -------------------------------------------------------
+      # Create archive and checksum
+      # -------------------------------------------------------
+
+      - name: Create distribution archive
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          STAGE="$RUNNER_TEMP/vex-stage"
+          ARCHIVE="VEX-${RELEASE_TAG}-linux-x86_64.tar.gz"
+
+          tar -czf "$ARCHIVE" -C "$STAGE" .
+
+          test -s "$ARCHIVE"
+
+          sha256sum "$ARCHIVE" > "${ARCHIVE}.sha256"
+
+          echo "Release files:"
+          ls -lh "$ARCHIVE" "${ARCHIVE}.sha256"
+
+          echo "SHA256:"
+          cat "${ARCHIVE}.sha256"
+
+      # -------------------------------------------------------
       # Relocation and end-to-end smoke test
       # -------------------------------------------------------
 
@@ -340,30 +364,6 @@ jobs:
           done < <(find "$EXTRACT/bin" "$EXTRACT/lib" -type f -print0)
 
           echo "Relocated toolchain smoke test passed."
-
-      # -------------------------------------------------------
-      # Create archive and checksum
-      # -------------------------------------------------------
-
-      - name: Create distribution archive
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          STAGE="$RUNNER_TEMP/vex-stage"
-          ARCHIVE="VEX-${RELEASE_TAG}-linux-x86_64.tar.gz"
-
-          tar -czf "$ARCHIVE" -C "$STAGE" .
-
-          test -s "$ARCHIVE"
-
-          sha256sum "$ARCHIVE" > "${ARCHIVE}.sha256"
-
-          echo "Release files:"
-          ls -lh "$ARCHIVE" "${ARCHIVE}.sha256"
-
-          echo "SHA256:"
-          cat "${ARCHIVE}.sha256"
 
       # -------------------------------------------------------
       # Publish GitHub Release
