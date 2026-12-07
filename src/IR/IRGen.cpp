@@ -50,36 +50,74 @@ std::unique_ptr<IRModule> IRGen::generate(ModuleDecl* mod) {
     return irMod;
 }
 
-void IRGen::collectExternSymbols(ModuleDecl* mod,
-                                 std::unordered_set<ModuleDecl*>& visited) {
-    if (!mod || !visited.insert(mod).second) return;
+
+void IRGen::collectExternSymbols(
+    ModuleDecl* mod,
+    std::unordered_set<ModuleDecl*>& visited)
+{
+    if (!mod || !visited.insert(mod).second)
+        return;
+
     for (auto* decl : mod->decls) {
-        if (auto* fn = decl && decl->isa<FnDecl>()
-                         ? decl->as<FnDecl>() : nullptr) {
-            if (fn->isExtern && !fn->linkName.empty())
-                externSymbols_[std::string(fn->name)] = std::string(fn->linkName);
+        auto* fn = decl && decl->isa<FnDecl>()
+            ? decl->as<FnDecl>()
+            : nullptr;
+
+        if (!fn || !fn->isExtern || fn->linkName.empty())
+            continue;
+
+        const std::string sourceName(fn->name);
+        const std::string linkName(fn->linkName);
+
+        // Preserve the source-level name -> ABI symbol mapping.
+        externSymbols_[sourceName] = linkName;
+
+        // Create a correctly typed external declaration in VEX IR.
+        // LLVMEmitter will use this signature when generating calls.
+        IRModule* irModule = ctx_.module();
+        if (!irModule)
+            continue;
+
+        IRFunction* irFn = irModule->findFunction(linkName);
+
+        if (!irFn) {
+            irFn = irModule->createFunction(linkName);
+            irFn->setReturnType(fn->returnType);
+
+            for (auto* param : fn->params) {
+                if (!param)
+                    continue;
+
+                irFn->addParam(param->name, param->type);
+            }
         }
     }
-    for (auto* import : mod->imports) {
-        if (!import || !import->resolvedModule) continue;
 
-        // Keep an alias-qualified binding as well as the source-name binding.
-        // This prevents two imported modules that both declare `fg` from
-        // accidentally sharing whichever bare name was visited last.
-        const std::string alias = std::string(import->alias);
+    for (auto* import : mod->imports) {
+        if (!import || !import->resolvedModule)
+            continue;
+
+        const std::string alias(import->alias);
+
         if (!alias.empty()) {
             for (auto* decl : import->resolvedModule->decls) {
                 auto* fn = decl && decl->isa<FnDecl>()
-                         ? decl->as<FnDecl>() : nullptr;
-                if (fn && fn->isExtern && !fn->linkName.empty()) {
-                    externSymbols_[alias + "__" + std::string(fn->name)] =
-                        std::string(fn->linkName);
-                }
+                    ? decl->as<FnDecl>()
+                    : nullptr;
+
+                if (!fn || !fn->isExtern || fn->linkName.empty())
+                    continue;
+
+                externSymbols_[
+                    alias + "__" + std::string(fn->name)
+                ] = std::string(fn->linkName);
             }
         }
+
         collectExternSymbols(import->resolvedModule, visited);
     }
 }
+
 
 void IRGen::lowerTopLevelDecl(DeclNode* decl) {
     switch (decl->kind()) {
