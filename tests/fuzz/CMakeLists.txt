@@ -105,6 +105,7 @@ target_compile_features(vexfuzzlinker PUBLIC cxx_std_20)
 
 target_compile_definitions(vexfuzzlinker PRIVATE
     VEX_HAS_LLD=1
+    ${VEX_LLD_DRIVER_DEFINITIONS}
 )
 
 target_compile_options(vexfuzzlinker PRIVATE
