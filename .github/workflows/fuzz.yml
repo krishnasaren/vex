@@ -1,6 +1,4 @@
-
 name: Fuzz
-
 on:
   schedule:
     - cron: "0 3 * * *"
@@ -10,52 +8,148 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: vex-parser-fuzz
+  cancel-in-progress: false
+
 jobs:
   fuzz:
     name: Parser Fuzzing
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
 
     steps:
+      # Checkout
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Install LLVM and Clang
+      # Install base dependencies
+      - name: Install system dependencies
+        shell: bash
         run: |
+          set -euo pipefail
+
           sudo apt-get update
 
           sudo apt-get install -y \
             build-essential \
             cmake \
             ninja-build \
+            wget \
+            ca-certificates \
+            gnupg \
+            lsb-release
+
+      # Add official LLVM 22 repository
+      - name: Add official LLVM 22 repository
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          CODENAME="$(lsb_release -sc)"
+
+          if [[ "$CODENAME" != "noble" ]]; then
+            echo "::error::Expected Ubuntu 24.04 (noble), got $CODENAME"
+            exit 1
+          fi
+
+          sudo install -d -m 0755 /etc/apt/keyrings
+
+          wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key \
+            | gpg --dearmor \
+            | sudo tee /etc/apt/keyrings/llvm.gpg >/dev/null
+
+          sudo chmod 0644 /etc/apt/keyrings/llvm.gpg
+
+          echo "deb [signed-by=/etc/apt/keyrings/llvm.gpg] https://apt.llvm.org/noble/ llvm-toolchain-noble-22 main" \
+            | sudo tee /etc/apt/sources.list.d/llvm22.list
+
+          sudo apt-get update
+
+      # Install LLVM 22
+      - name: Install LLVM and Clang
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          sudo apt-get install -y \
+            llvm-22 \
             llvm-22-dev \
             clang-22 \
             lld-22 \
             liblld-22-dev \
-            libclang-rt-22-dev
+            libclang-rt-22-dev \
+            libunwind-22-dev
 
+          llvm-config-22 --version
+          clang-22 --version
+          clang++-22 --version
+
+      # Discover LLVM dependencies
       - name: Configure LLVM toolchain
         shell: bash
         run: |
           set -euo pipefail
 
-          LLVM_CONFIG=$(find /usr/lib/llvm-22 \
-            -name LLVMConfig.cmake -print -quit)
+          LLVM_ROOT="/usr/lib/llvm-22"
 
-          LLD_CONFIG=$(find /usr/lib/llvm-22 \
-            -name LLDConfig.cmake -print -quit)
+          LLVM_CONFIG="$(find "$LLVM_ROOT" \
+            -type f -name LLVMConfig.cmake -print -quit)"
 
-          BUILTINS=$(find /usr/lib/llvm-22 \
-            -name libclang_rt.builtins-x86_64.a -print -quit)
+          LLD_CONFIG="$(find "$LLVM_ROOT" \
+            -type f -name LLDConfig.cmake -print -quit)"
 
-          test -n "$LLVM_CONFIG"
-          test -n "$LLD_CONFIG"
-          test -n "$BUILTINS"
+          BUILTINS="$(find "$LLVM_ROOT" \
+            -type f -name 'libclang_rt.builtins-x86_64.a' -print -quit)"
 
+          # Discover static LLVM libunwind
+          LIBUNWIND="$(dpkg-query -L libunwind-22-dev \
+            | awk '/\/libunwind[.]a$/ { print; exit }')"
+
+          if [[ -z "$LIBUNWIND" || ! -s "$LIBUNWIND" ]]; then
+            LIBUNWIND="$(find -L "$LLVM_ROOT" \
+              -name libunwind.a -print -quit)"
+          fi
+
+          if [[ -z "$LIBUNWIND" || ! -s "$LIBUNWIND" ]]; then
+            LIBUNWIND="$(find -L /usr/lib /usr/local/lib \
+              -name libunwind.a -print -quit 2>/dev/null || true)"
+          fi
+
+          # Validate dependencies
+          test -n "$LLVM_CONFIG" || {
+            echo "::error::LLVMConfig.cmake not found"
+            exit 1
+          }
+
+          test -n "$LLD_CONFIG" || {
+            echo "::error::LLDConfig.cmake not found"
+            exit 1
+          }
+
+          test -n "$BUILTINS" || {
+            echo "::error::Compiler-RT builtins not found"
+            exit 1
+          }
+
+          test -n "$LIBUNWIND" && test -s "$LIBUNWIND" || {
+            echo "::error::Static libunwind.a not found"
+            exit 1
+          }
+
+          # Export toolchain configuration
           echo "LLVM_DIR=$(dirname "$LLVM_CONFIG")" >> "$GITHUB_ENV"
           echo "LLD_DIR=$(dirname "$LLD_CONFIG")" >> "$GITHUB_ENV"
           echo "VEX_COMPILER_RT_BUILTINS=$BUILTINS" >> "$GITHUB_ENV"
+          echo "VEX_LIBUNWIND_ARCHIVE=$LIBUNWIND" >> "$GITHUB_ENV"
+          echo "VEX_LLVM_ROOT=$LLVM_ROOT" >> "$GITHUB_ENV"
 
+          echo "LLVM:        $LLVM_CONFIG"
+          echo "LLD:         $LLD_CONFIG"
+          echo "Compiler-RT: $BUILTINS"
+          echo "Libunwind:   $LIBUNWIND"
+
+      # Configure fuzz build
       - name: Configure fuzz build
         shell: bash
         run: |
@@ -68,17 +162,25 @@ jobs:
             -DLLVM_DIR="$LLVM_DIR" \
             -DLLD_DIR="$LLD_DIR" \
             -DVEX_COMPILER_RT_BUILTINS="$VEX_COMPILER_RT_BUILTINS" \
+            -DVEX_LIBUNWIND_ARCHIVE="$VEX_LIBUNWIND_ARCHIVE" \
+            -DVEX_LLVM_ROOT="$VEX_LLVM_ROOT" \
             -DVEX_ENABLE_POLLY=OFF \
             -DVEX_ENABLE_FUZZING=ON \
             -DVEX_BUILD_TESTS=ON
 
+      # Build parser fuzzer
       - name: Build parser fuzzer
+        shell: bash
         run: |
+          set -euo pipefail
+
           cmake --build build \
             --target VexParserFuzz \
             --parallel 2
 
+      # Run parser fuzzing
       - name: Run parser fuzzing
+        shell: bash
         run: |
           set -euo pipefail
 
@@ -90,6 +192,7 @@ jobs:
             -artifact_prefix=build/fuzz-artifacts/ \
             tests/fuzz/corpus/parser
 
+      # Upload crash artifacts
       - name: Upload crash artifacts
         if: failure()
         uses: actions/upload-artifact@v4
