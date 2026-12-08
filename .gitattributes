@@ -1,2 +1,2 @@
 # .gitattributes
-*.vex linguist-language=Vex
+*.vex linguist-language=Swift
