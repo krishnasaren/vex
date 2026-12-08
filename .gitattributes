@@ -1,1 +1,2 @@
 # .gitattributes
+*.vex linguist-language=Vex
