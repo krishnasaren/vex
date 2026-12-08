@@ -27,13 +27,29 @@ jobs:
         run: |
           set -euo pipefail
 
+          # Base tools required to configure the official LLVM repository.
           sudo apt-get update
           sudo apt-get install -y \
+            ca-certificates \
+            wget \
+            gnupg \
+            lsb-release \
             build-essential \
             cmake \
             ninja-build \
             git \
-            valgrind \
+            valgrind
+
+          # Add the official LLVM 22 repository for Ubuntu 24.04.
+          wget -qO /tmp/llvm.sh https://apt.llvm.org/llvm.sh
+          chmod +x /tmp/llvm.sh
+          sudo /tmp/llvm.sh 22
+
+          # Refresh package indexes after adding apt.llvm.org.
+          sudo apt-get update
+
+          # Install the complete VEX LLVM 22 build dependencies.
+          sudo apt-get install -y \
             llvm-22 \
             llvm-22-dev \
             clang-22 \
@@ -42,6 +58,11 @@ jobs:
             libpolly-22-dev \
             libclang-rt-22-dev \
             libunwind-22-dev
+
+          # Verify that the required toolchain is actually installed.
+          clang-22 --version
+          llvm-config-22 --version
+          ld.lld-22 --version
 
       - name: Configure LLVM toolchain
         shell: bash
