@@ -48,6 +48,7 @@ enum class ASTNodeKind : uint16_t {
     // ── Statements ───────────────────────────────────────────────────────────
     BlockStmt,
     VarDeclStmt,
+    DeclStmt,
     ExprStmt,
     IfStmt,
     WhileStmt,

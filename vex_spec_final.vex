@@ -489,7 +489,7 @@ fn operatorsDemo() {
 
     let a2 := [1, 2]
     let b2 := [3, 4]
-    let c2 := [...a2, ..b2, 5]
+    let c2 := [...a2, ...b2, 5]
 }
 
 
@@ -879,7 +879,7 @@ fn neverDemo() {
     // In a match, a never arm has no return type constraint (doesn't need to match)
     let x: int = match someCondition() {
         true  => 42
-        return false => abort("unreachable")   // never — still type-checks as int
+        false => abort("unreachable")   // never — still type-checks as int
     }
     io.println(x)
 }
@@ -940,7 +940,7 @@ trait Builder<T> {
 }
 
 trait Cloneable {
-    return fn clone() -> Self   // returns the CONCRETE type, not just the trait type
+    fn clone() -> Self   // returns the CONCRETE type, not just the trait type
 }
 
 @derive(Clone, Debug)
@@ -1113,7 +1113,7 @@ io.println(pt.x)                   // 6.0
 
 // ── Function types as parameters and return values ────────────────────────────
 fn applyTwice(f: fn(int) -> int, x: int) -> int { return f(f(x)) }
-fn adder(n: int) -> fn(int) -> int { return |x| -> x + n    // returns a closure }
+fn adder(n: int) -> fn(int) -> int { return |x| -> x + n }  // returns a closure
 
 io.println(applyTwice(square, 3))          // 81  (3² = 9, 9² = 81)
 io.println(applyTwice(adder(10), 5))       // 25  (5+10=15, 15+10=25)
@@ -1163,7 +1163,7 @@ fn factorial(n: int) -> int {
 fn fibonacci(n: int) -> int {
     return match n {
     0 | 1 => n
-    return _     => fibonacci(n - 1) + fibonacci(n - 2)
+    _     => fibonacci(n - 1) + fibonacci(n - 2)
 }
 }
 
@@ -1192,7 +1192,7 @@ fn* fibonacci() -> int64 {
     var a, b := 0L, 1L
     loop {
         yield a
-        return a, b = b, a + b
+        a, b = b, a + b
     }
 }
 
@@ -1382,7 +1382,7 @@ fn lambdaDemo() {
         |a, b| -> a * b,
         |a, b| -> if b != 0 { a / b } else { 0 },
     ]
-    for op in ops { io.print(f"{op(10, 3)} ") }
+    for fnOp in ops { io.print(f"{fnOp(10, 3)} ") }
 }
 
 // ──────────────────────────────────────────────────────────────────────────────
@@ -1821,7 +1821,7 @@ interface Drawable {
 
 interface Serializable {
     fn toJson() -> str
-    return fn toBinary() -> []byte
+    fn toBinary() -> []byte
 }
 
 trait Printable {
@@ -1848,15 +1848,15 @@ trait Iterator<T> {
 }
 
 trait Iterable<T> {
-    return fn iter() -> Iterator<T>
+    fn iter() -> Iterator<T>
 }
 
 trait Clone {
-    return fn clone() -> Self
+    fn clone() -> Self
 }
 
 trait Hash {
-    return fn hash() -> uint64
+    fn hash() -> uint64
 }
 
 class Circle : Drawable, Printable, Comparable<Circle>, Serializable {
@@ -1916,8 +1916,8 @@ fn drawAll(shapes: []Drawable) {
 // ── Case 1: Shared ancestor, no override in either branch — no conflict ───────
 
 trait Animal {
-    fn speak() -> str { return "..."    // default implementation }
-    fn breathe() -> str { return "O₂"  // another default }
+    fn speak() -> str { return "..." }  // default implementation
+    fn breathe() -> str { return "O₂" }  // another default
 }
 
 trait Swimmer : Animal {
@@ -1947,7 +1947,7 @@ fn diamondCase1Demo() {
 // ── Case 2: One branch overrides, the other doesn't — most-specific wins ──────
 
 trait BarkingAnimal : Animal {
-    fn speak() -> str { return "WOOF!"  // overrides Animal.speak }
+    fn speak() -> str { return "WOOF!" }  // overrides Animal.speak
 }
 
 trait QuietAnimal : Animal {
@@ -1976,11 +1976,11 @@ fn diamondCase2Demo() {
 // ── Case 3: Both branches override differently — conflict, must resolve ────────
 
 trait Cat : Animal {
-    fn speak() -> str { return "meow"   // override }
+    fn speak() -> str { return "meow" }  // override
 }
 
 trait Dog : Animal {
-    fn speak() -> str { return "woof"   // override (different from Cat's) }
+    fn speak() -> str { return "woof" }  // override (different from Cat's)
 }
 
 // class BadHybrid : Cat, Dog { }
@@ -2015,12 +2015,12 @@ interface Serializable {
 
 interface JsonSerializable : Serializable {
     fn serialize() -> str    // still abstract — no default body
-    return fn toJson() -> str
+    fn toJson() -> str
 }
 
 interface BinarySerializable : Serializable {
     fn serialize() -> str    // still abstract — no default body
-    return fn toBinary() -> []byte
+    fn toBinary() -> []byte
 }
 
 class DataRecord : JsonSerializable, BinarySerializable {
@@ -2074,7 +2074,7 @@ class Diplomat : FormalGreeter {
     // Workaround: extract logic into a helper free function that the trait default calls.
 
     fn greet() -> str { return f"Ambassador says: {self.formalGreeting()}" }
-    fn formalGreeting() -> str { return "Good day"  // extracted helper }
+    fn formalGreeting() -> str { return "Good day" }  // extracted helper
 }
 
 fn superTraitDemo() {
@@ -2240,7 +2240,7 @@ enum Expr {
             Add(l, r)     => l.eval(env) + r.eval(env)
             Mul(l, r)     => l.eval(env) * r.eval(env)
             Neg(e)        => -e.eval(env)
-            return Var(n)        => env[n] ?? 0.0
+            Var(n)        => env[n] ?? 0.0
         }
     }
 
@@ -2356,7 +2356,7 @@ fn parseInt(s: str) -> Result<int, AppError> {
 fn readConfig(path: str) -> Result<str, AppError> {
     match fs.readFile(path) {
         Ok(content) => Ok(content)
-        return Err(e)      => Err(AppError.IoError(path, e))
+        Err(e)      => Err(AppError.IoError(path, e))
     }
 }
 
@@ -3722,13 +3722,13 @@ extern "C" link("libssl") {
     fn SSL_new(ctx: *any) -> *any
     fn SSL_connect(ssl: *any) -> int32
     fn SSL_free(ssl: *any) -> void
-    return fn SSL_CTX_free(ctx: *any) -> void
+    fn SSL_CTX_free(ctx: *any) -> void
 }
 
 extern "C" link("libsqlite3") {
     fn sqlite3_open(filename: *byte, db: **any) -> int32
     fn sqlite3_exec(db: *any, sql: *byte, cb: *any, arg: *any, err: **byte) -> int32
-    return fn sqlite3_close(db: *any) -> int32
+    fn sqlite3_close(db: *any) -> int32
 }
 
 fn cInteropDemo() {
@@ -4661,7 +4661,7 @@ class Config {
 
 pub struct PublicPoint { pub x: float64, pub y: float64 }    // usable by any importer
 priv struct InternalCache { data: []int }                    // only this file
-internal fn sharedHelper() -> str { return "same dir only"          // same project directory }
+internal fn sharedHelper() -> str { return "same dir only" }  // same project directory
 
 // ── Re-export pattern (no pub import syntax — must wrap) ─────────────────────
 

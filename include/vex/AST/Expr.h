@@ -215,6 +215,7 @@ public:
     struct LambdaParam {
         std::string_view name;
         TypeNode*        type = nullptr; // optional
+        PatternNode*     pattern = nullptr; // |(a, b)| destructuring parameter
         SourceLocation   loc;
     };
 
@@ -225,6 +226,7 @@ public:
     bool                     isCopyCapture = false;  // copy |...| -> ...
     bool                     isMoveCapture = false;  // move |...| -> ...
     bool                     isAsync       = false;  // async lambda
+    bool                     isGenerator   = false;  // fn*() -> T { yield ... }
 };
 
 // ── Unary expression ──────────────────────────────────────────────────────────

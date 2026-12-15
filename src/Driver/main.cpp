@@ -373,7 +373,7 @@ static int compileFile(
         FileManager fileManager;
         ImportResolver resolver(context.diags(), fileManager);
         fs::path root = context.opts().projectRoot.empty()
-            ? fs::absolute(fs::path(inputFile)).parent_path()
+            ? ImportResolver::findProjectRoot(fs::absolute(fs::path(inputFile)).parent_path())
             : fs::path(context.opts().projectRoot);
         root = fs::weakly_canonical(root);
         resolver.addStdlibPath((root / "stdlib").string());

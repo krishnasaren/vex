@@ -23,7 +23,9 @@ ParseResult<DeclNode*> Parser::parseTopLevelDecl() {
             expectedError("'fn' after 'async'");
             return ParseResult<DeclNode*>::error();
         }
-        return parseFnDecl(/*isAsync=*/true, /*isGenerator=*/false, vis);
+        advance(); // fn
+        bool isGen = match(TokenKind::Star);
+        return parseFnDecl(/*isAsync=*/true, isGen, vis);
     }
 
     if (k == TokenKind::KW_fn) {
@@ -34,6 +36,7 @@ ParseResult<DeclNode*> Parser::parseTopLevelDecl() {
         return parseFnDecl(false, false, vis);
     }
 
+    if (k == TokenKind::KW_abstract || k == TokenKind::KW_sealed) return parseClassDecl(vis);
     if (k == TokenKind::KW_struct)    { advance(); return parseStructDecl(vis); }
     if (k == TokenKind::KW_class)     { advance(); return parseClassDecl(vis); }
     if (k == TokenKind::KW_enum)      { advance(); return parseEnumDecl(vis); }
@@ -42,8 +45,9 @@ ParseResult<DeclNode*> Parser::parseTopLevelDecl() {
     if (k == TokenKind::KW_impl)      { advance(); return parseImplDecl(); }
     if (k == TokenKind::KW_type)      { advance(); return parseTypeAliasDecl(vis); }
     if (k == TokenKind::KW_distinct)  { advance(); return parseDistinctDecl(vis); }
-    if (k == TokenKind::KW_var)       { advance(); return parseVarDecl(vis); }
-    if (k == TokenKind::KW_let)       { advance(); return parseVarDecl(vis); }
+    if (k == TokenKind::KW_var)       { advance(); return parseVarDecl(vis, /*isLet=*/false); }
+    if (k == TokenKind::KW_let)       { advance(); return parseVarDecl(vis, /*isLet=*/true); }
+    if (k == TokenKind::KW_const && peek(1).kind() == TokenKind::KW_enum) return parseEnumDecl(vis);
     if (k == TokenKind::KW_const)     { advance(); return parseConstDecl(vis); }
     if (k == TokenKind::KW_import)    { advance(); return parseImport(); }
     if (k == TokenKind::KW_from)     { advance(); parsingFromImport_ = true; return parseImport(); }
@@ -87,6 +91,7 @@ ParseResult<FnDecl*> Parser::parseFnDecl(bool isAsync, bool isGenerator, Visibil
         param->isSelf        = p.isSelf;
         param->isVariadic    = p.isVariadic;
         param->isMutableBorrow = p.isMut;
+        param->pattern         = p.pattern;
         fn->params.push_back(param);
     }
 
@@ -163,6 +168,7 @@ ParseResult<StructDecl*> Parser::parseStructDecl(Visibility vis) {
         auto member = parseMemberDecl(/*inClass=*/false, /*inTrait=*/false, /*inInterface=*/false);
         if (member.ok()) {
             decl->members.push_back(member.get());
+            match(TokenKind::Comma); // optional field separator
         } else {
             synchronize({TokenKind::RBrace});
         }
@@ -228,6 +234,7 @@ ParseResult<ClassDecl*> Parser::parseClassDecl(Visibility vis) {
         auto member = parseMemberDecl(/*inClass=*/true, false, false);
         if (member.ok()) {
             decl->members.push_back(member.get());
+            match(TokenKind::Comma); // optional field separator
         } else {
             synchronize({TokenKind::RBrace});
         }
@@ -570,6 +577,7 @@ ParseResult<FnDecl*> Parser::parseMemberFn(Visibility vis, bool isStatic,
         param->type         = p.type;
         param->defaultValue = p.defVal;
         param->isSelf       = p.isSelf;
+        param->pattern = p.pattern;
         param->isVariadic   = p.isVariadic;
         fn->params.push_back(param);
     }
@@ -616,6 +624,7 @@ ParseResult<InitDecl*> Parser::parseInitDecl(Visibility vis) {
         param->name = ctx_.intern(p.name);
         param->type = p.type;
         param->isSelf = p.isSelf;
+        param->pattern = p.pattern;
         decl->params.push_back(param);
     }
 
@@ -700,7 +709,7 @@ ParseResult<PropDecl*> Parser::parsePropDecl(Visibility vis, bool isStatic) {
     while (!check(TokenKind::RBrace) && !atEnd()) {
         if (check(TokenKind::Identifier) && current().text() == "get") {
             advance();
-            if (match(TokenKind::FatArrow)) {
+            if (match(TokenKind::FatArrow) && !check(TokenKind::LBrace)) {
                 auto expr = parseExpr();
                 if (expr.ok()) decl->getter = expr.get();
             } else if (check(TokenKind::LBrace)) {
@@ -716,7 +725,7 @@ ParseResult<PropDecl*> Parser::parsePropDecl(Visibility vis, bool isStatic) {
                 expectConsume(TokenKind::RParen);
                 decl->setterParam = p;
             }
-            if (match(TokenKind::FatArrow)) {
+            if (match(TokenKind::FatArrow) && !check(TokenKind::LBrace)) {
                 auto expr = parseExpr();
                 if (expr.ok()) decl->setter = expr.get();
             } else if (check(TokenKind::LBrace)) {
@@ -840,25 +849,26 @@ ParseResult<DistinctDecl*> Parser::parseDistinctDecl(Visibility vis) {
     return ParseResult<DistinctDecl*>(decl);
 }
 
-ParseResult<VarDecl*> Parser::parseVarDecl(Visibility vis) {
+ParseResult<VarDecl*> Parser::parseVarDecl(Visibility vis, bool isLet) {
     auto loc = currentLoc();
-    bool isMutable = true;
-    bool isLet     = false;
 
-    // Determine mutability from keyword context
-    // Called after 'var' or 'let' has been consumed in parseTopLevelDecl
-    // We use vis to distinguish (hacky but workable at this level)
+    auto* decl = ctx_.make<VarDecl>(loc);
+    decl->vis       = (vis == Visibility::Unspecified) ? Visibility::Priv : vis;
+    decl->isMutable = !isLet;
+    decl->isLet     = isLet;
 
-    if (!check(TokenKind::Identifier)) {
+    if (check(TokenKind::LParen) || check(TokenKind::LBrace)) {
+        // let (a, b) := expr  /  let { x, y } := expr   — destructuring
+        auto pat = parsePatternAtom();
+        if (!pat.ok()) return ParseResult<VarDecl*>::error();
+        decl->pattern = pat.get();
+    } else if (check(TokenKind::Identifier)) {
+        decl->name = ctx_.intern(current().text());
+        advance();
+    } else {
         expectedError("variable name");
         return ParseResult<VarDecl*>::error();
     }
-
-    auto* decl = ctx_.make<VarDecl>(loc);
-    decl->name      = ctx_.intern(current().text());
-    decl->vis       = (vis == Visibility::Unspecified) ? Visibility::Priv : vis;
-    decl->isMutable = isMutable;
-    advance();
 
     if (match(TokenKind::Colon)) {
         auto t = parseType();

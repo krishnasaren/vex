@@ -84,7 +84,7 @@ static void configureImportSearchPaths(VexContext& vctx,
                                        ImportResolver& resolver) {
     namespace fs = std::filesystem;
     fs::path root = vctx.opts().projectRoot.empty()
-        ? fs::absolute(fs::path(inputPath)).parent_path()
+        ? ImportResolver::findProjectRoot(fs::absolute(fs::path(inputPath)).parent_path())
         : fs::path(vctx.opts().projectRoot);
     root = fs::weakly_canonical(root);
 

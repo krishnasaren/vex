@@ -16,6 +16,17 @@ class TypeNode;
 class PatternNode;
 class DeclNode;
 
+// ── DeclStmt ──────────────────────────────────────────────────────────────────
+// A declaration in statement position: local fn, struct, enum, type alias, ...
+
+class DeclStmt final : public StmtNode {
+public:
+    DeclStmt(SourceLocation loc, DeclNode* decl)
+        : StmtNode(ASTNodeKind::DeclStmt, loc), decl(decl) {}
+
+    DeclNode* decl;
+};
+
 // ── BlockStmt ─────────────────────────────────────────────────────────────────
 // { stmt; stmt; expr }
 // The optional trailing expression is the block's value (RULE F4).
@@ -45,6 +56,7 @@ public:
         TypeNode*        type        = nullptr;
         ExprNode*        initializer = nullptr;
         bool             isDiscard   = false;  // _ discard
+        PatternNode*     pattern     = nullptr; // let (a, b) := e  (destructuring)
         SourceLocation   loc;
     };
 

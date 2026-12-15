@@ -10,6 +10,24 @@
 
 namespace vex {
 
+// '?' begins a conditional expression (cond ? a : b) only when an expression
+// follows on the same line; otherwise it is postfix error propagation (expr?).
+static bool isTernaryQuestion(const Token& q, const Token& next) {
+    TokenKind nk = next.kind();
+    if (nk == TokenKind::RParen   || nk == TokenKind::RBracket || nk == TokenKind::RBrace ||
+        nk == TokenKind::Comma    || nk == TokenKind::Semicolon|| nk == TokenKind::Dot    ||
+        nk == TokenKind::Colon    || nk == TokenKind::Question || nk == TokenKind::Eof)
+        return false;
+    const char* a = q.text().data() + q.text().size();
+    const char* b = next.text().data();
+    // T?(expr) -- safe conversion call: '?' directly adjacent to '('
+    if (nk == TokenKind::LParen && a && b && a == b) return false;
+    if (a && b && b >= a)
+        for (const char* p = a; p < b; ++p)
+            if (*p == '\n') return false;
+    return true;
+}
+
 // ── Main entry point ──────────────────────────────────────────────────────────
 
 ParseResult<ExprNode*> Parser::parseExpr(Prec minPrec) {
@@ -43,7 +61,22 @@ ParseResult<ExprNode*> Parser::parseInfix(ExprNode* left, Prec minPrec) {
         // Error propagation postfix ?
         if (k == TokenKind::Question) {
             auto loc = currentLoc();
+            bool isTernary = isTernaryQuestion(current(), peek(1));
             advance();
+            if (isTernary) {
+                auto* t = ctx_.make<IfExpr>(loc);
+                t->condition = left;
+                auto thenE = parseExpr(Prec::ErrorProp);
+                if (!thenE.ok()) return thenE;
+                t->thenBranch = thenE.get();
+                if (!expectConsume(TokenKind::Colon, "expected ':' in conditional expression"))
+                    return ParseResult<ExprNode*>::error();
+                auto elseE = parseExpr(Prec::ErrorProp);
+                if (!elseE.ok()) return elseE;
+                t->elseBranch = elseE.get();
+                left = t;
+                continue;
+            }
             left = ctx_.make<ErrorPropExpr>(loc, left);
             continue;
         }
@@ -243,6 +276,7 @@ ParseResult<ExprNode*> Parser::parsePostfix(ExprNode* base) {
 
         // Error propagation: expr?
         if (k == TokenKind::Question) {
+            if (isTernaryQuestion(current(), peek(1))) break; // handled by parseInfix
             auto loc = currentLoc();
             advance();
             base = ctx_.make<ErrorPropExpr>(loc, base);
@@ -393,7 +427,7 @@ ParseResult<ExprNode*> Parser::parsePrimary() {
     }
 
     // Lambda: |params| -> expr
-    if (k == TokenKind::Pipe || k == TokenKind::PipePipe ||
+    if (k == TokenKind::Pipe || k == TokenKind::PipePipe || k == TokenKind::KW_fn ||
         k == TokenKind::KW_copy || k == TokenKind::KW_move)
         return parseLambda();
 
@@ -404,6 +438,15 @@ ParseResult<ExprNode*> Parser::parsePrimary() {
     if (k == TokenKind::KW_match) { advance(); return parseMatchExpr(); }
 
     // async fn lambda / async block
+    if (k == TokenKind::KW_panic || k == TokenKind::KW_assert || k == TokenKind::KW_assertEq) {
+        auto name = ctx_.intern(current().text());
+        advance();
+        return ParseResult<ExprNode*>(ctx_.make<IdentExpr>(loc, name));
+    }
+    if (k == TokenKind::KW_async && peek().kind() == TokenKind::Dot) {
+        advance();
+        return ParseResult<ExprNode*>(ctx_.make<IdentExpr>(loc, ctx_.intern("async")));
+    }
     if (k == TokenKind::KW_async) {
         TokenKind next = peek().kind();
         if (next == TokenKind::Pipe || next == TokenKind::PipePipe ||
@@ -663,6 +706,24 @@ ParseResult<ExprNode*> Parser::parseLambda() {
     if (check(TokenKind::KW_move)) { lambda->isMoveCapture = true; advance(); }
     if (check(TokenKind::KW_async)) { lambda->isAsync = true; advance(); }
 
+    // Anonymous function expression: fn(params) -> T { body }   /   fn*() -> T { body }
+    if (check(TokenKind::KW_fn)) {
+        advance();
+        lambda->isGenerator = match(TokenKind::Star);
+        for (auto& pp : parseParamList()) {
+            LambdaExpr::LambdaParam p;
+            p.loc  = pp.loc;
+            p.name = ctx_.intern(pp.name);
+            p.type = pp.type;
+            lambda->params.push_back(p);
+        }
+        lambda->returnType = parseReturnType();
+        auto block = parseBlock();
+        if (!block.ok()) return ParseResult<ExprNode*>::error();
+        lambda->bodyBlock = block.get();
+        return ParseResult<ExprNode*>(lambda);
+    }
+
     if (!match(TokenKind::PipePipe)) {
         // Expect '|' to open params
         if (!expectConsume(TokenKind::Pipe, "expected '|' to open lambda parameters"))
@@ -672,9 +733,17 @@ ParseResult<ExprNode*> Parser::parseLambda() {
         while (!check(TokenKind::Pipe) && !atEnd()) {
             LambdaExpr::LambdaParam p;
             p.loc = currentLoc();
-            if (!check(TokenKind::Identifier)) break;
-            p.name = ctx_.intern(current().text());
-            advance();
+            if (check(TokenKind::LParen)) {
+                // parsePatternAtom: a top-level '|' would otherwise read as an or-pattern
+                auto pat = parsePatternAtom();
+                if (!pat.ok()) return ParseResult<ExprNode*>::error();
+                p.pattern = pat.get();
+            } else if (check(TokenKind::Identifier)) {
+                p.name = ctx_.intern(current().text());
+                advance();
+            } else {
+                break;
+            }
             if (match(TokenKind::Colon)) {
                 auto t = parseType();
                 if (t.ok()) p.type = t.get();
@@ -836,8 +905,19 @@ ParseResult<ExprNode*> Parser::parseIndexExpr(ExprNode* base) {
     expectConsume(TokenKind::LBracket);
     auto idx = parseExpr();
     if (!idx.ok()) return idx;
+    ExprNode* index = idx.get();
+    if (check(TokenKind::Comma)) {           // m[i, j]  ==  m[(i, j)]
+        auto* tup = ctx_.make<TupleExpr>(loc);
+        tup->elements.push_back(index);
+        while (match(TokenKind::Comma)) {
+            auto next = parseExpr();
+            if (!next.ok()) return next;
+            tup->elements.push_back(next.get());
+        }
+        index = tup;
+    }
     expectConsume(TokenKind::RBracket);
-    return ParseResult<ExprNode*>(ctx_.make<IndexExpr>(loc, base, idx.get()));
+    return ParseResult<ExprNode*>(ctx_.make<IndexExpr>(loc, base, index));
 }
 
 ParseResult<ExprNode*> Parser::parseMemberExpr(ExprNode* base) {

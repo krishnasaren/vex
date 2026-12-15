@@ -41,6 +41,7 @@ public:
     // ── Statements ───────────────────────────────────────────────────────────
     virtual void visitBlockStmt(BlockStmt* n);
     virtual void visitVarDeclStmt(VarDeclStmt* n);
+    virtual void visitDeclStmt(DeclStmt* n);
     virtual void visitExprStmt(ExprStmt* n);
     virtual void visitIfStmt(IfStmt* n);
     virtual void visitWhileStmt(WhileStmt* n);

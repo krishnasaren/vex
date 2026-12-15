@@ -28,7 +28,7 @@ ParseResult<TypeNode*> Parser::parseTypeAtom() {
         base = result.get();
     }
     // Owned pointer: ^T
-    else if (k == TokenKind::Hat) {
+    else if (k == TokenKind::Hat || k == TokenKind::Caret) {
         advance();
         auto inner = parseType();
         if (!inner.ok()) return inner;

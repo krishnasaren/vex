@@ -26,6 +26,18 @@ ParseResult<StmtNode*> Parser::parseStmt() {
     if (k == TokenKind::KW_var || k == TokenKind::KW_let || k == TokenKind::KW_const)
         return parseVarDeclStmt();
 
+    // Local declarations: fn / struct / class / enum / trait / interface / impl / type / distinct
+    if (k == TokenKind::KW_fn || k == TokenKind::KW_struct || k == TokenKind::KW_class ||
+        k == TokenKind::KW_enum || k == TokenKind::KW_trait || k == TokenKind::KW_interface ||
+        k == TokenKind::KW_impl || k == TokenKind::KW_type || k == TokenKind::KW_distinct ||
+        k == TokenKind::KW_bitfield || k == TokenKind::KW_import || k == TokenKind::KW_from ||
+        (k == TokenKind::KW_async && peek(1).kind() == TokenKind::KW_fn)) {
+        auto loc = currentLoc();
+        auto decl = parseTopLevelDecl();
+        if (!decl.ok()) return ParseResult<StmtNode*>::error();
+        return ParseResult<StmtNode*>(ctx_.make<DeclStmt>(loc, decl.get()));
+    }
+
     if (k == TokenKind::KW_if)     { advance(); return parseIfStmt(); }
     if (k == TokenKind::KW_while)  { advance(); return parseWhileStmt(); }
     if (k == TokenKind::KW_do)     { advance(); return parseDoWhileStmt(); }
@@ -111,7 +123,11 @@ ParseResult<VarDeclStmt*> Parser::parseVarDeclStmt() {
         VarDeclStmt::Binding b;
         b.loc = currentLoc();
 
-        if (check(TokenKind::KW_let) || check(TokenKind::Identifier)) {
+        if (check(TokenKind::LParen) || check(TokenKind::LBrace)) {
+            auto pat = parsePatternAtom();
+            if (!pat.ok()) break;
+            b.pattern = pat.get();
+        } else if (check(TokenKind::KW_let) || check(TokenKind::Identifier)) {
             if (current().text() == "_") {
                 b.isDiscard = true;
                 b.name = "_";
@@ -348,7 +364,8 @@ ParseResult<StmtNode*> Parser::parseForStmt() {
     if (iter.ok()) stmt->iterable = iter.get();
 
     // step expr
-    if (match(TokenKind::KW_step)) {
+    if (check(TokenKind::Identifier) && current().text() == "step") {
+        advance();
         auto step = parseExpr();
         if (step.ok()) stmt->stepExpr = step.get();
     }
@@ -458,31 +475,50 @@ ParseResult<UseLetStmt*> Parser::parseUseLetStmt() {
     auto loc = currentLoc();
     auto* stmt = ctx_.make<UseLetStmt>(loc);
 
-    if (!expectConsume(TokenKind::KW_let, "expected 'let' after 'use'"))
-        return ParseResult<UseLetStmt*>::error();
+    match(TokenKind::KW_let); // legacy form: use let x := r { }
 
-    if (!check(TokenKind::Identifier)) {
-        expectedError("resource name");
-        return ParseResult<UseLetStmt*>::error();
+    // One or more resources: use x = r1, y = r2 { body }
+    // Desugars to nested single-resource UseLetStmts (innermost owns the body).
+    std::vector<UseLetStmt*> chain;
+    chain.push_back(stmt);
+    while (true) {
+        UseLetStmt* cur = chain.back();
+        if (!check(TokenKind::Identifier)) {
+            expectedError("resource name");
+            return ParseResult<UseLetStmt*>::error();
+        }
+        cur->name = ctx_.intern(current().text());
+        advance();
+
+        if (match(TokenKind::Colon)) {
+            auto t = parseType();
+            if (t.ok()) cur->type = t.get();
+        }
+
+        if (!match(TokenKind::Assign) && !match(TokenKind::ColonAssign)) {
+            expectedError("'=' after resource name in 'use'");
+            return ParseResult<UseLetStmt*>::error();
+        }
+
+        auto resource = parseExpr(Prec::ErrorProp);
+        if (!resource.ok()) return ParseResult<UseLetStmt*>::error();
+        cur->resource = resource.get();
+
+        if (!match(TokenKind::Comma)) break;
+        chain.push_back(ctx_.make<UseLetStmt>(currentLoc()));
     }
-    stmt->name = ctx_.intern(current().text());
-    advance();
-
-    if (match(TokenKind::Colon)) {
-        auto t = parseType();
-        if (t.ok()) stmt->type = t.get();
-    }
-
-    if (!expectConsume(TokenKind::ColonAssign, "expected ':=' in use-let"))
-        return ParseResult<UseLetStmt*>::error();
-
-    auto resource = parseExpr();
-    if (!resource.ok()) return ParseResult<UseLetStmt*>::error();
-    stmt->resource = resource.get();
 
     auto body = parseBlock();
     if (!body.ok()) return ParseResult<UseLetStmt*>::error();
-    stmt->body = body.get();
+    // Wrap the body in the inner resources, innermost first.
+    BlockStmt* inner = body.get();
+    for (size_t i = chain.size(); i-- > 1;) {
+        chain[i]->body = inner;
+        auto* blk = ctx_.make<BlockStmt>(chain[i]->location());
+        blk->stmts.push_back(chain[i]);
+        inner = blk;
+    }
+    stmt->body = inner;
 
     return ParseResult<UseLetStmt*>(stmt);
 }
@@ -525,7 +561,7 @@ ParseResult<SelectStmt*> Parser::parseSelectStmt() {
         SelectArm arm;
         arm.loc = currentLoc();
 
-        if (check(TokenKind::KW_timeout)) {
+        if (check(TokenKind::Identifier) && current().text() == "timeout") {
             arm.kind = SelectArm::Kind::Timeout;
             advance();
             expectConsume(TokenKind::LParen);

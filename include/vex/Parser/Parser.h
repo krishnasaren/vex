@@ -107,7 +107,7 @@ private:
     ParseResult<ImplDecl*>      parseImplDecl();
     ParseResult<TypeAliasDecl*> parseTypeAliasDecl(Visibility vis = Visibility::Pub);
     ParseResult<DistinctDecl*>  parseDistinctDecl(Visibility vis = Visibility::Pub);
-    ParseResult<VarDecl*>       parseVarDecl(Visibility vis = Visibility::Priv);
+    ParseResult<VarDecl*>       parseVarDecl(Visibility vis = Visibility::Priv, bool isLet = false);
     ParseResult<ConstDecl*>     parseConstDecl(Visibility vis = Visibility::Pub);
     ParseResult<BitfieldDecl*>  parseBitfieldDecl(Visibility vis = Visibility::Pub);
 
@@ -147,6 +147,7 @@ private:
         bool         isSelf = false;    // self parameter
         bool         isMut  = false;    // &mut T
         bool         isVariadic = false; // ...T
+        PatternNode* pattern = nullptr;  // fn f({ x, y }: Point) / fn f((a, b): (int, int))
         SourceLocation loc;
     };
     std::vector<ParsedParam> parseParamList();

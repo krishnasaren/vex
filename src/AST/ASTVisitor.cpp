@@ -34,6 +34,7 @@ void ASTVisitor::visit(ASTNode* node) {
         case ASTNodeKind::BitfieldDecl:     visitBitfieldDecl(node->as<BitfieldDecl>()); break;
         case ASTNodeKind::BlockStmt:        visitBlockStmt(node->as<BlockStmt>()); break;
         case ASTNodeKind::VarDeclStmt:      visitVarDeclStmt(node->as<VarDeclStmt>()); break;
+        case ASTNodeKind::DeclStmt:         visitDeclStmt(node->as<DeclStmt>()); break;
         case ASTNodeKind::ExprStmt:         visitExprStmt(node->as<ExprStmt>()); break;
         case ASTNodeKind::IfStmt:           visitIfStmt(node->as<IfStmt>()); break;
         case ASTNodeKind::WhileStmt:        visitWhileStmt(node->as<WhileStmt>()); break;
@@ -142,6 +143,7 @@ void ASTVisitor::visitInterfaceDecl(InterfaceDecl* n) { for (auto* m : n->method
 void ASTVisitor::visitImplDecl(ImplDecl* n)       { for (auto* m : n->members) visit(m); }
 void ASTVisitor::visitOperatorDecl(OperatorDecl* n) { if (n->returnType) visit(n->returnType); if (n->body) visit(n->body); if (n->bodyExpr) visit(n->bodyExpr); }
 void ASTVisitor::visitBlockStmt(BlockStmt* n)     { for (auto* s : n->stmts) visit(s); if (n->trailingExpr) visit(n->trailingExpr); }
+void ASTVisitor::visitDeclStmt(DeclStmt* n) { if (n && n->decl) visit(n->decl); }
 void ASTVisitor::visitVarDeclStmt(VarDeclStmt* n) { for (auto& b : n->bindings) { if (b.type) visit(b.type); if (b.initializer) visit(b.initializer); } }
 void ASTVisitor::visitExprStmt(ExprStmt* n)       { if (n->expr) visit(n->expr); }
 void ASTVisitor::visitIfStmt(IfStmt* n)           { for (auto& br : n->branches) { if (br.condition) visit(br.condition); if (br.body) visit(br.body); } if (n->elseBranch) visit(n->elseBranch); }

@@ -3,6 +3,17 @@
 
 namespace vex {
 
+std::filesystem::path ImportResolver::findProjectRoot(const std::filesystem::path& startDir) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    for (fs::path dir = fs::weakly_canonical(startDir, ec); !dir.empty(); dir = dir.parent_path()) {
+        if (fs::exists(dir / "vex.toml", ec) || fs::exists(dir / "vexbuild.toml", ec))
+            return dir;
+        if (dir == dir.parent_path()) break;
+    }
+    return startDir;
+}
+
 void ImportResolver::addSearchPath(std::string_view path) {
     searchPaths_.emplace_back(path);
 }

@@ -83,6 +83,7 @@ public:
     bool             isMutSelf     = false;  // `&mut self` (not supported in VEX — self is always mut)
     bool             isVariadic    = false;  // ...T (must be last param)
     bool             isMutableBorrow = false; // &mut T parameter
+    PatternNode*     pattern       = nullptr; // destructuring parameter (name is empty)
 };
 
 // ── GenericParamList ──────────────────────────────────────────────────────────
@@ -391,6 +392,7 @@ public:
         : DeclNode(ASTNodeKind::VarDecl, loc) {}
 
     std::string_view    name;
+    PatternNode*        pattern    = nullptr; // let (a, b) := e  (destructuring; name empty)
     Visibility          vis        = Visibility::Priv; // RULE VIS1: global var = priv
     TypeNode*           type       = nullptr;
     ExprNode*           initializer = nullptr;

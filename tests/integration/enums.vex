@@ -5,10 +5,10 @@ enum Direction { North, South, East, West }
 
 fn dirName(d: Direction) -> str {
     match d {
-        Direction::North => { "north" }
-        Direction::South => { "south" }
-        Direction::East  => { "east" }
-        Direction::West  => { "west" }
+        Direction.North => { "north" }
+        Direction.South => { "south" }
+        Direction.East  => { "east" }
+        Direction.West  => { "west" }
     }
 }
 

@@ -308,7 +308,7 @@ parsing **
 // KEYWORDS (reserved — cannot be used as identifiers):
 //   var let const fn async await yield
 //   if elif else match
-//   for while do loop in step
+//   for while do loop in
 //   skip stop return
 //   struct class enum union trait interface impl
 //   bitfield sealed abstract
@@ -323,9 +323,13 @@ parsing **
 //   import type distinct
 //   comptime defer use mod
 //   try catch panic assert assertEq
-//   select timeout
+//   select
 //   asm inline
 //   where
+//
+// CONTEXTUAL WORDS (valid identifiers; special only in one syntactic position):
+//   step      after the range in a for-loop header:  for i in 0..10 step 2
+//   timeout   as a select arm:                       timeout(500ms) => ...
 //
 // INTEGER LITERAL TOKENS:
 //   [0-9][0-9_]*               decimal        42   1_000_000
