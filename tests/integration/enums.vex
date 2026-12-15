@@ -13,5 +13,5 @@ fn dirName(d: Direction) -> str {
 }
 
 fn main() {
-    io::println("enums ok")
+    io.println("enums ok")
 }

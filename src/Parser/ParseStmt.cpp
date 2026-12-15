@@ -156,6 +156,29 @@ ParseResult<ExprStmt*> Parser::parseExprStmt() {
     auto expr = parseExpr();
     if (!expr.ok()) return ParseResult<ExprStmt*>::error();
 
+    // Tuple assignment (RULE V6): a, b = b, a
+    if (check(TokenKind::Comma)) {
+        auto* targets = ctx_.make<TupleExpr>(loc);
+        targets->elements.push_back(expr.get());
+        while (match(TokenKind::Comma)) {
+            auto t = parseExpr(Prec::Pipe);
+            if (!t.ok()) return ParseResult<ExprStmt*>::error();
+            targets->elements.push_back(t.get());
+        }
+        auto opLoc = currentLoc();
+        if (!expectConsume(TokenKind::Assign, "expected '=' in tuple assignment"))
+            return ParseResult<ExprStmt*>::error();
+        auto* values = ctx_.make<TupleExpr>(opLoc);
+        do {
+            auto v = parseExpr(Prec::Pipe);
+            if (!v.ok()) return ParseResult<ExprStmt*>::error();
+            values->elements.push_back(v.get());
+        } while (match(TokenKind::Comma));
+        match(TokenKind::Semicolon);
+        auto* assign = ctx_.make<AssignExpr>(opLoc, TokenKind::Assign, targets, values);
+        return ParseResult<ExprStmt*>(ctx_.make<ExprStmt>(loc, assign));
+    }
+
     match(TokenKind::Semicolon); // optional
     return ParseResult<ExprStmt*>(ctx_.make<ExprStmt>(loc, expr.get()));
 }

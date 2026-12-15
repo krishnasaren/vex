@@ -377,22 +377,25 @@ ParseResult<ExprNode*> Parser::parsePrimary() {
     // List literal: [1, 2, 3]
     if (k == TokenKind::LBracket) return parseListLiteral();
 
-    // Map/set literal: { } or [k:v]
+    // Set literal: {} or {a, b, c}
     if (k == TokenKind::LBrace) {
-        // Block expression or struct literal
-        if (check(TokenKind::LBrace)) {
-            advance(); // lookahead needed
-            // If empty or has identifier: expr pairs → could be struct lit or block
-            // For simplicity: treat { } as block expression here
-            // Struct literals are handled in parseIdentifierExpr
-            auto block = parseBlock();
-            if (!block.ok()) return ParseResult<ExprNode*>::error();
-            return ParseResult<ExprNode*>(ctx_.make<BlockExpr>(loc, block.get()));
+        advance();
+        auto* set = ctx_.make<SetExpr>(loc);
+        while (!check(TokenKind::RBrace) && !atEnd()) {
+            auto elem = parseExpr();
+            if (!elem.ok()) return ParseResult<ExprNode*>::error();
+            set->elements.push_back(elem.get());
+            if (!match(TokenKind::Comma)) break;
         }
+        if (!expectConsume(TokenKind::RBrace, "expected '}' to close set literal"))
+            return ParseResult<ExprNode*>::error();
+        return ParseResult<ExprNode*>(set);
     }
 
     // Lambda: |params| -> expr
-    if (k == TokenKind::Pipe) return parseLambda();
+    if (k == TokenKind::Pipe || k == TokenKind::PipePipe ||
+        k == TokenKind::KW_copy || k == TokenKind::KW_move)
+        return parseLambda();
 
     // if expression
     if (k == TokenKind::KW_if) { advance(); return parseIfExpr(); }
@@ -402,6 +405,10 @@ ParseResult<ExprNode*> Parser::parsePrimary() {
 
     // async fn lambda / async block
     if (k == TokenKind::KW_async) {
+        TokenKind next = peek().kind();
+        if (next == TokenKind::Pipe || next == TokenKind::PipePipe ||
+            next == TokenKind::KW_copy || next == TokenKind::KW_move)
+            return parseLambda();
         advance();
         if (check(TokenKind::KW_fn)) return parseLambda();
         // async block expression
@@ -593,6 +600,13 @@ ParseResult<ExprNode*> Parser::parseListLiteral() {
 
     auto* list = ctx_.make<ListExpr>(loc);
 
+    // Empty map literal: [:]
+    if (check(TokenKind::Colon) && peek().kind() == TokenKind::RBracket) {
+        advance();
+        advance();
+        return ParseResult<ExprNode*>(ctx_.make<MapExpr>(loc));
+    }
+
     while (!check(TokenKind::RBracket) && !atEnd()) {
         // Spread: ...expr
         if (match(TokenKind::DotDotDot)) {
@@ -649,57 +663,41 @@ ParseResult<ExprNode*> Parser::parseLambda() {
     if (check(TokenKind::KW_move)) { lambda->isMoveCapture = true; advance(); }
     if (check(TokenKind::KW_async)) { lambda->isAsync = true; advance(); }
 
-    // Expect '|' to open params
-    if (!expectConsume(TokenKind::Pipe, "expected '|' to open lambda parameters"))
-        return ParseResult<ExprNode*>::error();
+    if (!match(TokenKind::PipePipe)) {
+        // Expect '|' to open params
+        if (!expectConsume(TokenKind::Pipe, "expected '|' to open lambda parameters"))
+            return ParseResult<ExprNode*>::error();
 
-    // Parse parameters until closing '|'
-    while (!check(TokenKind::Pipe) && !atEnd()) {
-        LambdaExpr::LambdaParam p;
-        p.loc = currentLoc();
-        if (!check(TokenKind::Identifier)) break;
-        p.name = ctx_.intern(current().text());
-        advance();
-        if (match(TokenKind::Colon)) {
-            auto t = parseType();
-            if (t.ok()) p.type = t.get();
+        // Parse parameters until closing '|'
+        while (!check(TokenKind::Pipe) && !atEnd()) {
+            LambdaExpr::LambdaParam p;
+            p.loc = currentLoc();
+            if (!check(TokenKind::Identifier)) break;
+            p.name = ctx_.intern(current().text());
+            advance();
+            if (match(TokenKind::Colon)) {
+                auto t = parseType();
+                if (t.ok()) p.type = t.get();
+            }
+            lambda->params.push_back(p);
+            if (!match(TokenKind::Comma)) break;
         }
-        lambda->params.push_back(p);
-        if (!match(TokenKind::Comma)) break;
+
+        if (!expectConsume(TokenKind::Pipe, "expected '|' to close lambda parameters"))
+            return ParseResult<ExprNode*>::error();
     }
 
-    expectConsume(TokenKind::Pipe, "expected '|' to close lambda parameters");
+    if (!expectConsume(TokenKind::Arrow, "expected '->' before lambda body"))
+        return ParseResult<ExprNode*>::error();
 
-    // Return type annotation: -> Type
-    if (match(TokenKind::Arrow)) {
-        // Check if it's a type or an expression
-        if (check(TokenKind::LBrace)) {
-            // Block body
-            auto block = parseBlock();
-            if (block.ok()) lambda->bodyBlock = block.get();
-        } else {
-            auto t = parseType();
-            if (t.ok()) {
-                lambda->returnType = t.get();
-                // Now parse body
-                if (check(TokenKind::LBrace)) {
-                    auto block = parseBlock();
-                    if (block.ok()) lambda->bodyBlock = block.get();
-                } else {
-                    auto expr = parseExpr();
-                    if (expr.ok()) lambda->bodyExpr = expr.get();
-                }
-            }
-        }
+    if (check(TokenKind::LBrace)) {
+        auto block = parseBlock();
+        if (!block.ok()) return ParseResult<ExprNode*>::error();
+        lambda->bodyBlock = block.get();
     } else {
-        // No arrow — body is just an expression or block
-        if (check(TokenKind::LBrace)) {
-            auto block = parseBlock();
-            if (block.ok()) lambda->bodyBlock = block.get();
-        } else {
-            auto expr = parseExpr();
-            if (expr.ok()) lambda->bodyExpr = expr.get();
-        }
+        auto expr = parseExpr();
+        if (!expr.ok()) return ParseResult<ExprNode*>::error();
+        lambda->bodyExpr = expr.get();
     }
 
     return ParseResult<ExprNode*>(lambda);

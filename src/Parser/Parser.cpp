@@ -427,7 +427,7 @@ TypeNode* Parser::parseReturnType() {
 std::vector<std::string> Parser::parseImportPath() {
     std::vector<std::string> segments;
 
-    if (!check(TokenKind::Identifier)) {
+    if (!check(TokenKind::Identifier) && !current().isKeyword()) {
         expectedError("module name in import path");
         return segments;
     }
@@ -439,7 +439,7 @@ std::vector<std::string> Parser::parseImportPath() {
     while (check(TokenKind::ColonColon)) {
         advance(); // consume ::
 
-        if (!check(TokenKind::Identifier)) {
+        if (!check(TokenKind::Identifier) && !current().isKeyword()) {
             expectedError("module name segment after '::'");
             break;
         }

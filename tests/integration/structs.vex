@@ -13,6 +13,6 @@ impl Point {
 }
 
 fn main() {
-    let p = Point::new(3.0, 4.0)
-    io::println("structs ok")
+    let p = Point.new(3.0, 4.0)
+    io.println("structs ok")
 }

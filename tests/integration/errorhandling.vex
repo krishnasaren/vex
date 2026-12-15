@@ -9,5 +9,5 @@ fn divide(a: i64, b: i64) -> Result<i64, str> {
 }
 
 fn main() {
-    io::println("error handling ok")
+    io.println("error handling ok")
 }

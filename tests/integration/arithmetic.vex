@@ -10,5 +10,5 @@ fn fib(n: i64) -> i64 {
 fn main() {
     let x = add(3, 4)
     let y = mul(x, 2)
-    io::println("arithmetic ok")
+    io.println("arithmetic ok")
 }
