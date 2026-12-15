@@ -523,6 +523,7 @@ if(VEX_BUILD_LINKER)
   )
   target_link_libraries(vexlinker
     PUBLIC vexcore ${VEX_LLVM_LIBS} ${VEX_LLD_LIBS}
+    PRIVATE ZLIB::ZLIB
   )
   target_compile_definitions(vexlinker PRIVATE VEX_HAS_LLD=1 ${VEX_LLD_DRIVER_DEFINITIONS})
   target_compile_features(vexlinker PUBLIC cxx_std_20)
