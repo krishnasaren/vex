@@ -314,10 +314,29 @@ ParseResult<ExprNode*> Parser::parseUnary() {
 
     if (canStartUnary(k)) {
         advance();
+        bool mutBorrow = false;
+        if (k == TokenKind::Amp && check(TokenKind::Identifier) && current().text() == "mut") {
+            TokenKind after = peek(1).kind();
+            if (after == TokenKind::Identifier || after == TokenKind::KW_self ||
+                after == TokenKind::LParen || after == TokenKind::Star ||
+                after == TokenKind::LBracket) {
+                advance();
+                mutBorrow = true;
+            }
+        }
         auto operand = parseUnary();
         if (!operand.ok()) return operand;
         auto* u = ctx_.make<UnaryExpr>(loc, k, operand.get());
+        u->isMutBorrow = mutBorrow;
         return ParseResult<ExprNode*>(u);
+    }
+
+    if (k == TokenKind::KW_return || k == TokenKind::KW_skip || k == TokenKind::KW_stop) {
+        auto st = parseStmt();   // type 'never'; usable as the right side of ?? / in arms
+        if (!st.ok()) return ParseResult<ExprNode*>::error();
+        auto* blk = ctx_.make<BlockStmt>(loc);
+        blk->stmts.push_back(st.get());
+        return ParseResult<ExprNode*>(ctx_.make<BlockExpr>(loc, blk));
     }
 
     if (k == TokenKind::KW_await) {
@@ -369,6 +388,18 @@ ParseResult<ExprNode*> Parser::parseUnary() {
 ParseResult<ExprNode*> Parser::parsePrimary() {
     auto loc = currentLoc();
     TokenKind k = current().kind();
+
+    if (k == TokenKind::Identifier && peek().kind() == TokenKind::LParen &&
+        (current().text() == "sizeof" || current().text() == "alignof" || current().text() == "typeid")) {
+        auto query = ctx_.intern(current().text());
+        advance();
+        advance(); // (
+        auto ty = parseType();
+        if (!ty.ok()) return ParseResult<ExprNode*>::error();
+        if (!expectConsume(TokenKind::RParen, "expected ')' after type"))
+            return ParseResult<ExprNode*>::error();
+        return ParseResult<ExprNode*>(ctx_.make<TypeQueryExpr>(loc, query, ty.get()));
+    }
 
     // Literals
     if (isLiteral(k)) return parseLiteral();
@@ -438,6 +469,12 @@ ParseResult<ExprNode*> Parser::parsePrimary() {
     if (k == TokenKind::KW_match) { advance(); return parseMatchExpr(); }
 
     // async fn lambda / async block
+    if (k == TokenKind::Dot && peek().kind() == TokenKind::Identifier) {
+        advance();
+        auto name = ctx_.intern(current().text());
+        advance();
+        return ParseResult<ExprNode*>(ctx_.make<ImplicitMemberExpr>(loc, name));
+    }
     if (k == TokenKind::KW_try) {
         advance();
         auto stmt = parseTryCatchStmt();
@@ -611,6 +648,7 @@ ParseResult<ExprNode*> Parser::parseIdentifierExpr() {
 // ── Grouped expr / tuple ──────────────────────────────────────────────────────
 
 ParseResult<ExprNode*> Parser::parseGroupedExprOrTuple() {
+    FlagScope liftStructLit(noStructLit_, false);
     auto loc = currentLoc();
     expectConsume(TokenKind::LParen);
 
@@ -644,6 +682,7 @@ ParseResult<ExprNode*> Parser::parseGroupedExprOrTuple() {
 // ── List literal ──────────────────────────────────────────────────────────────
 
 ParseResult<ExprNode*> Parser::parseListLiteral() {
+    FlagScope liftStructLit(noStructLit_, false);
     auto loc = currentLoc();
     expectConsume(TokenKind::LBracket);
 
@@ -791,7 +830,7 @@ ParseResult<ExprNode*> Parser::parseIfExpr() {
         expectConsume(TokenKind::Assign);
     }
 
-    auto cond = parseExpr();
+    auto cond = parseHeaderExpr();
     if (!cond.ok()) return ParseResult<ExprNode*>::error();
     expr->condition = cond.get();
 
@@ -878,6 +917,7 @@ ParseResult<ExprNode*> Parser::parseCallExpr(ExprNode* callee) {
 }
 
 std::vector<CallArg> Parser::parseArgList() {
+    FlagScope liftStructLit(noStructLit_, false);
     std::vector<CallArg> args;
     expectConsume(TokenKind::LParen);
 
@@ -907,6 +947,7 @@ std::vector<CallArg> Parser::parseArgList() {
 }
 
 ParseResult<ExprNode*> Parser::parseIndexExpr(ExprNode* base) {
+    FlagScope liftStructLit(noStructLit_, false);
     auto loc = currentLoc();
     expectConsume(TokenKind::LBracket);
     auto idx = parseExpr();
@@ -929,6 +970,26 @@ ParseResult<ExprNode*> Parser::parseIndexExpr(ExprNode* base) {
 ParseResult<ExprNode*> Parser::parseMemberExpr(ExprNode* base) {
     auto loc = currentLoc();
     expectConsume(TokenKind::Dot);
+
+    // Tuple field access: pair.0  (and pair.0.1, which the lexer reads as one float '0.1')
+    if (check(TokenKind::IntLiteral) || check(TokenKind::FloatLiteral)) {
+        std::string_view text = current().text();
+        bool ok = !text.empty();
+        for (char c : text) if (!(c >= '0' && c <= '9') && c != '.') ok = false;
+        if (ok && text.front() != '.' && text.back() != '.') {
+            advance();
+            ExprNode* cur = base;
+            size_t start = 0;
+            while (start <= text.size()) {
+                size_t dot = text.find('.', start);
+                std::string_view part = text.substr(start, dot == std::string_view::npos ? dot : dot - start);
+                cur = ctx_.make<MemberExpr>(loc, cur, ctx_.intern(part));
+                if (dot == std::string_view::npos) break;
+                start = dot + 1;
+            }
+            return ParseResult<ExprNode*>(cur);
+        }
+    }
 
     if (!check(TokenKind::Identifier) && !isKeyword(current().kind())) {
         expectedError("member name");
@@ -971,6 +1032,8 @@ ParseResult<ExprNode*> Parser::parseStructLiteral(ExprNode* typeName) {
     // Otherwise treat as block
     auto lookahead1 = peek(1).kind();
     auto lookahead2 = peek(2).kind();
+
+    if (noStructLit_) return ParseResult<ExprNode*>(typeName);
 
     bool isStructLit = false;
     if (lookahead1 == TokenKind::DotDotDot) isStructLit = true;

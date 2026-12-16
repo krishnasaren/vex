@@ -5689,5 +5689,11 @@ fn runtimeBoundaryDemo() {
 // All prior versions (v2.0, v3.0) are superseded by this document.
 // ═══════════════════════════════════════════════════════════════════════════════
 
-
-
+// ──────────────────────────────────────────────────────────────────────────────
+// RULE EN-SHORT: implicit member expression
+//   A leading '.' followed by a name selects a member of the expected type:
+//       data.store(42, .Release)        // parameter type is MemoryOrder
+//       let c: Color = .Red             // declared type is Color
+//   The type must be known from context (parameter, declared type, match subject);
+//   otherwise it is an error: "cannot infer type for '.Name'".
+// ──────────────────────────────────────────────────────────────────────────────

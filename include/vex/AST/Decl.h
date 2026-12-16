@@ -167,7 +167,9 @@ public:
     bool isHot       = false;  // @hot
     bool isNoReturn  = false;  // @noreturn
     bool isUnsafe    = false;  // @unsafe
+    bool isComptime  = false;  // comptime fn: evaluated at compile time
     std::string_view linkName; // @link("native_name")
+    std::string_view externAbi; // extern "C" { } block form: "C", "stdcall", ...
 };
 
 // ── InitDecl (constructor) ────────────────────────────────────────────────────
@@ -259,6 +261,7 @@ public:
     std::vector<DeclNode*>     members; // fields, methods, props, ops, init, deinit
     std::vector<Decorator*>    decorators;
     bool                       isRef    = false; // ref struct
+    bool                       isUnion  = false; // union { } — fields share storage
     bool                       isPacked = false; // @packed
     uint32_t                   alignN   = 0;     // @align(N), 0 = default
 };
@@ -397,6 +400,7 @@ public:
     TypeNode*           type       = nullptr;
     ExprNode*           initializer = nullptr;
     bool                isMutable  = true;   // var = mutable
+    bool                isThreadLocal = false; // thread_local var
     bool                isLet      = false;  // let = immutable
     bool                isConst    = false;  // const = comptime
 };
@@ -413,6 +417,17 @@ public:
     TypeNode*           type        = nullptr;
     ExprNode*           value       = nullptr;
     bool                isComptime  = true;
+};
+
+// ── StaticAssertDecl ──────────────────────────────────────────────────────────
+// comptime assert(cond, "message") at module level: evaluated at compile time.
+
+class StaticAssertDecl final : public DeclNode {
+public:
+    StaticAssertDecl(SourceLocation loc, ExprNode* expr)
+        : DeclNode(ASTNodeKind::StaticAssertDecl, loc), expr(expr) {}
+
+    ExprNode* expr;   // the assert(...) call expression
 };
 
 // ── BitfieldDecl ──────────────────────────────────────────────────────────────
@@ -449,6 +464,7 @@ public:
     FnDecl*                    initFn  = nullptr;    // fn init() if present
     FnDecl*                    deinitFn = nullptr;   // fn deinit() if present
     FnDecl*                    mainFn  = nullptr;    // fn main() if present
+    std::vector<std::string_view> linkLibs;           // extern "C" link("ssl") { } -> -lssl
 };
 
 } // namespace vex

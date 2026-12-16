@@ -39,6 +39,7 @@ enum class ASTNodeKind : uint16_t {
     DistinctDecl,
     VarDecl,
     ConstDecl,
+    StaticAssertDecl,
     BitfieldDecl,
     GenericParamList,
     WhereClause,
@@ -110,6 +111,8 @@ enum class ASTNodeKind : uint16_t {
     RangeExpr,        // a..b  a..=b
     BlockExpr,        // { stmts; expr }
     TryCatchExpr,     // try { } catch e { } as a value
+    ImplicitMemberExpr, // .Variant — member resolved from the expected type
+    TypeQueryExpr,      // sizeof(T) alignof(T) typeid(T)
     ComptimeExpr,
     UnsafeExpr,
     GenericInstExpr,  // Box<int>(42)

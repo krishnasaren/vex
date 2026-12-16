@@ -58,6 +58,7 @@ struct DriverOptions {
     bool msan  = false;
 
     bool warningsAsErrors = false;
+    uint32_t errorLimit = 20;          // -ferror-limit=N (0 = unlimited)
     bool staticLink = true;
     bool useRuntime = true;
     bool linkOnly = false;

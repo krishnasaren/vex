@@ -36,6 +36,7 @@ public:
     virtual void visitDistinctDecl(DistinctDecl* n)   { (void)n; }
     virtual void visitVarDecl(VarDecl* n)             { (void)n; }
     virtual void visitConstDecl(ConstDecl* n)         { (void)n; }
+    virtual void visitStaticAssertDecl(StaticAssertDecl* n) { (void)n; }
     virtual void visitBitfieldDecl(BitfieldDecl* n)   { (void)n; }
 
     // ── Statements ───────────────────────────────────────────────────────────
@@ -101,6 +102,8 @@ public:
     virtual void visitRangeExpr(RangeExpr* n);
     virtual void visitBlockExpr(BlockExpr* n);
     virtual void visitTryCatchExpr(TryCatchExpr* n);
+    virtual void visitImplicitMemberExpr(ImplicitMemberExpr*) {}
+    virtual void visitTypeQueryExpr(TypeQueryExpr*) {}
     virtual void visitComptimeExpr(ComptimeExpr* n);
     virtual void visitUnsafeExpr(UnsafeExpr* n);
     virtual void visitGenericInstExpr(GenericInstExpr* n);

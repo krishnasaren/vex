@@ -31,6 +31,7 @@ void ASTVisitor::visit(ASTNode* node) {
         case ASTNodeKind::DistinctDecl:     visitDistinctDecl(node->as<DistinctDecl>()); break;
         case ASTNodeKind::VarDecl:          visitVarDecl(node->as<VarDecl>()); break;
         case ASTNodeKind::ConstDecl:        visitConstDecl(node->as<ConstDecl>()); break;
+        case ASTNodeKind::StaticAssertDecl: visitStaticAssertDecl(node->as<StaticAssertDecl>()); break;
         case ASTNodeKind::BitfieldDecl:     visitBitfieldDecl(node->as<BitfieldDecl>()); break;
         case ASTNodeKind::BlockStmt:        visitBlockStmt(node->as<BlockStmt>()); break;
         case ASTNodeKind::VarDeclStmt:      visitVarDeclStmt(node->as<VarDeclStmt>()); break;
@@ -93,6 +94,8 @@ void ASTVisitor::visit(ASTNode* node) {
         case ASTNodeKind::RangeExpr:        visitRangeExpr(node->as<RangeExpr>()); break;
         case ASTNodeKind::BlockExpr:        visitBlockExpr(node->as<BlockExpr>()); break;
         case ASTNodeKind::TryCatchExpr:     visitTryCatchExpr(node->as<TryCatchExpr>()); break;
+        case ASTNodeKind::ImplicitMemberExpr: visitImplicitMemberExpr(node->as<ImplicitMemberExpr>()); break;
+        case ASTNodeKind::TypeQueryExpr:    visitTypeQueryExpr(node->as<TypeQueryExpr>()); break;
         case ASTNodeKind::ComptimeExpr:     visitComptimeExpr(node->as<ComptimeExpr>()); break;
         case ASTNodeKind::UnsafeExpr:       visitUnsafeExpr(node->as<UnsafeExpr>()); break;
         case ASTNodeKind::GenericInstExpr:  visitGenericInstExpr(node->as<GenericInstExpr>()); break;

@@ -3697,7 +3697,7 @@ async fn structuredConcurrencyDemo() {
 
 // Tool 1 — Block form (VEX name = C name):
 extern "C" {
-    fn printf(fmt: *byte, ..any) -> int32    // linker sym: "printf",  ABI: C
+    fn printf(fmt: *byte, ...any) -> int32    // linker sym: "printf",  ABI: C
     fn malloc(size: uint) -> *any             // linker sym: "malloc",  ABI: C
     fn free(ptr: *any) -> void                // linker sym: "free",    ABI: C
     fn strlen(s: *byte) -> uint               // linker sym: "strlen",  ABI: C
@@ -3710,7 +3710,7 @@ extern "C" {
 extern "C" { fn strlen2(s: *byte) -> uint }         // VEX "strlen2" → C "strlen2"
 extern "stdcall" {
     fn MessageBoxA(hwnd: *any, text: *byte,
-                   return caption: *byte, ty: uint32) -> int32
+                   caption: *byte, ty: uint32) -> int32
 }
 
 // // Tool 2 — Rename form:
@@ -3786,7 +3786,7 @@ fn rdtsc() -> uint64 {
         "rdtsc"
         "shl rdx, 32"
         "or rax, rdx"
-        return out("rax") result
+        out("rax") result
     }
 }
 

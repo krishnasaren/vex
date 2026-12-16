@@ -241,6 +241,7 @@ public:
     TokenKind op;        // !, ~, -, *, &, ++, --
     ExprNode* operand;
     bool      isPostfix = false; // x++ vs ++x
+    bool      isMutBorrow = false; // &mut x
 };
 
 // ── Binary expression ─────────────────────────────────────────────────────────
@@ -457,6 +458,26 @@ public:
         : ExprNode(ASTNodeKind::TryCatchExpr, loc), stmt(stmt) {}
 
     TryCatchStmt* stmt;
+};
+
+// .Variant — enum variant (or static member) named without its type; the type is
+// taken from context (parameter type, declared type, match subject).
+class ImplicitMemberExpr final : public ExprNode {
+public:
+    ImplicitMemberExpr(SourceLocation loc, std::string_view member)
+        : ExprNode(ASTNodeKind::ImplicitMemberExpr, loc), member(member) {}
+
+    std::string_view member;
+};
+
+// sizeof(T) / alignof(T) / typeid(T): compile-time queries about a type.
+class TypeQueryExpr final : public ExprNode {
+public:
+    TypeQueryExpr(SourceLocation loc, std::string_view query, TypeNode* type)
+        : ExprNode(ASTNodeKind::TypeQueryExpr, loc), query(query), type(type) {}
+
+    std::string_view query;   // "sizeof" | "alignof" | "typeid"
+    TypeNode*        type;
 };
 
 class ComptimeExpr final : public ExprNode {

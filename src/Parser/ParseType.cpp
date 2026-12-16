@@ -22,7 +22,14 @@ ParseResult<TypeNode*> Parser::parseTypeAtom() {
     TypeNode* base = nullptr;
 
     // Function type: fn(A, B) -> R
-    if (k == TokenKind::KW_fn) {
+    if (k == TokenKind::KW_fn && peek().kind() != TokenKind::LParen &&
+        peek().kind() != TokenKind::KW_async) {
+        advance();                       // bare `fn`: any function value
+        auto* nt = ctx_.make<NamedType>(loc);
+        nt->name = "fn";
+        base = nt;
+    }
+    else if (k == TokenKind::KW_fn) {
         auto result = parseFnType();
         if (!result.ok()) return result;
         base = result.get();
@@ -41,12 +48,13 @@ ParseResult<TypeNode*> Parser::parseTypeAtom() {
         if (!inner.ok()) return inner;
         base = ctx_.make<SharedPtrType>(loc, inner.get());
     }
-    // Raw pointer: *T
-    else if (k == TokenKind::Star) {
+    // Raw pointer: *T   (the lexer reads '**T' as one power operator: pointer to pointer)
+    else if (k == TokenKind::Star || k == TokenKind::StarStar) {
         advance();
         auto inner = parseType();
         if (!inner.ok()) return inner;
         base = ctx_.make<RawPtrType>(loc, inner.get());
+        if (k == TokenKind::StarStar) base = ctx_.make<RawPtrType>(loc, base);
     }
     // Borrow: &T or &mut T
     else if (k == TokenKind::Amp) {
@@ -138,15 +146,14 @@ ParseResult<TypeNode*> Parser::parseTypeAtom() {
         std::string_view name = ctx_.intern(current().text());
         advance();
 
-        // Qualified type: module::Type
-        if (check(TokenKind::ColonColon)) {
+        // Qualified type: module.Type
+        if (check(TokenKind::Dot) && peek(1).kind() == TokenKind::Identifier) {
             auto* qt = ctx_.make<QualifiedType>(loc);
             qt->segments.push_back(name);
-            while (match(TokenKind::ColonColon)) {
-                if (check(TokenKind::Identifier)) {
-                    qt->segments.push_back(ctx_.intern(current().text()));
-                    advance();
-                }
+            while (check(TokenKind::Dot) && peek(1).kind() == TokenKind::Identifier) {
+                advance();
+                qt->segments.push_back(ctx_.intern(current().text()));
+                advance();
             }
             base = qt;
         } else {

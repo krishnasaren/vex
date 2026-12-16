@@ -107,11 +107,27 @@ private:
     ParseResult<ImplDecl*>      parseImplDecl();
     ParseResult<TypeAliasDecl*> parseTypeAliasDecl(Visibility vis = Visibility::Pub);
     ParseResult<DistinctDecl*>  parseDistinctDecl(Visibility vis = Visibility::Pub);
+    // While parsing the head of if/while/for/match, `Name {` starts the body, never a
+    // struct literal (parenthesise to write one). Nested delimiters lift the restriction.
+    struct FlagScope {
+        bool& flag; bool saved;
+        FlagScope(bool& f, bool v) : flag(f), saved(f) { flag = v; }
+        ~FlagScope() { flag = saved; }
+    };
+    bool noStructLit_ = false;
+    ParseResult<ExprNode*> parseHeaderExpr() {
+        FlagScope g(noStructLit_, true);
+        return parseExpr();
+    }
+
     // `from` is contextual: an import only when followed by a module path.
     bool isFromImportStart() {
         return current().kind() == TokenKind::Identifier && current().text() == "from" &&
                (peek(1).kind() == TokenKind::Identifier || peek(1).isKeyword());
     }
+    ParseResult<DeclNode*>      parseExternBlock(Visibility vis);
+    void                        attachDecorators(DeclNode* decl, const std::vector<Decorator*>& decorators);
+    ParseResult<AsmStmt*>       parseAsmStmt();
     ParseResult<VarDecl*>       parseVarDecl(Visibility vis = Visibility::Priv, bool isLet = false);
     ParseResult<ConstDecl*>     parseConstDecl(Visibility vis = Visibility::Pub);
     ParseResult<BitfieldDecl*>  parseBitfieldDecl(Visibility vis = Visibility::Pub);
@@ -280,6 +296,8 @@ private:
     // Used to determine if :: is valid (only valid inside import)
     bool inImportContext_ = false;
     bool parsingFromImport_ = false;
+    std::vector<DeclNode*>          pendingDecls_;     // extra decls produced by one declaration (extern blocks)
+    std::vector<std::string_view>   pendingLinkLibs_;  // link("lib") names seen in extern blocks
 
     // True if we are currently inside an async fn context
     bool inAsyncContext_  = false;

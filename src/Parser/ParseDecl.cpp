@@ -37,6 +37,19 @@ ParseResult<DeclNode*> Parser::parseTopLevelDecl() {
     }
 
     if (k == TokenKind::KW_abstract || k == TokenKind::KW_sealed) return parseClassDecl(vis);
+    if (k == TokenKind::KW_union) {
+        advance();
+        auto u = parseStructDecl(vis);
+        if (u.ok()) u.get()->isUnion = true;
+        return u;
+    }
+    if (k == TokenKind::KW_comptime && peek(1).kind() == TokenKind::KW_fn) {
+        advance(); advance();
+        bool isGen = match(TokenKind::Star);
+        auto f = parseFnDecl(false, isGen, vis);
+        if (f.ok()) f.get()->isComptime = true;
+        return f;
+    }
     if (k == TokenKind::KW_struct)    { advance(); return parseStructDecl(vis); }
     if (k == TokenKind::KW_class)     { advance(); return parseClassDecl(vis); }
     if (k == TokenKind::KW_enum)      { advance(); return parseEnumDecl(vis); }
@@ -45,6 +58,28 @@ ParseResult<DeclNode*> Parser::parseTopLevelDecl() {
     if (k == TokenKind::KW_impl)      { advance(); return parseImplDecl(); }
     if (k == TokenKind::KW_type)      { advance(); return parseTypeAliasDecl(vis); }
     if (k == TokenKind::KW_distinct)  { advance(); return parseDistinctDecl(vis); }
+    if (k == TokenKind::KW_extern)    return parseExternBlock(vis);
+    if (k == TokenKind::KW_thread_local) {
+        advance();
+        if (!check(TokenKind::KW_var)) { expectedError("'var' after 'thread_local'"); return ParseResult<DeclNode*>::error(); }
+        advance();
+        auto v = parseVarDecl(vis, /*isLet=*/false);
+        if (v.ok()) v.get()->isThreadLocal = true;
+        return v;
+    }
+    if (k == TokenKind::KW_comptime && peek(1).kind() == TokenKind::KW_assert) {
+        auto loc = currentLoc();
+        advance();
+        auto e = parseExpr();
+        if (!e.ok()) return ParseResult<DeclNode*>::error();
+        match(TokenKind::Semicolon);
+        return ParseResult<DeclNode*>(ctx_.make<StaticAssertDecl>(loc, e.get()));
+    }
+    if (k == TokenKind::KW_comptime && peek(1).kind() == TokenKind::KW_const) {
+        advance();   // constants are evaluated at compile time already
+        advance();
+        return parseConstDecl(vis);
+    }
     if (k == TokenKind::KW_var)       { advance(); return parseVarDecl(vis, /*isLet=*/false); }
     if (k == TokenKind::KW_let)       { advance(); return parseVarDecl(vis, /*isLet=*/true); }
     if (k == TokenKind::KW_const && peek(1).kind() == TokenKind::KW_enum) return parseEnumDecl(vis);
@@ -58,12 +93,69 @@ ParseResult<DeclNode*> Parser::parseTopLevelDecl() {
     return ParseResult<DeclNode*>::error();
 }
 
+// ── extern "ABI" [link("lib")] { fn ...  } ───────────────────────────────────
+// Each declaration becomes an extern FnDecl whose link name equals its VEX name
+// (RULE FFI1). The first is returned; the rest are queued in pendingDecls_.
+
+ParseResult<DeclNode*> Parser::parseExternBlock(Visibility vis) {
+    auto loc = currentLoc();
+    advance(); // extern
+
+    std::string_view abi = "C";
+    if (check(TokenKind::StringLiteral)) {
+        auto lit = parsePrimary();
+        if (lit.ok() && lit.get()->isa<StringLitExpr>())
+            abi = lit.get()->as<StringLitExpr>()->value;
+    }
+
+    if (check(TokenKind::Identifier) && current().text() == "link") {
+        advance();
+        expectConsume(TokenKind::LParen, "expected '(' after 'link'");
+        if (check(TokenKind::StringLiteral)) {
+            auto lib = parsePrimary();
+            if (lib.ok() && lib.get()->isa<StringLitExpr>())
+                pendingLinkLibs_.push_back(lib.get()->as<StringLitExpr>()->value);
+        }
+        expectConsume(TokenKind::RParen, "expected ')' after library name");
+    }
+
+    if (!expectConsume(TokenKind::LBrace, "expected '{' to open extern block"))
+        return ParseResult<DeclNode*>::error();
+
+    std::vector<DeclNode*> fns;
+    while (!check(TokenKind::RBrace) && !atEnd()) {
+        auto decorators = parseDecorators();
+        if (!check(TokenKind::KW_fn)) {
+            expectedError("'fn' declaration in extern block");
+            synchronize();
+            continue;
+        }
+        advance(); // fn
+        auto fn = parseFnDecl(false, false, vis == Visibility::Unspecified ? Visibility::Pub : vis);
+        if (!fn.ok()) { synchronize(); continue; }
+        auto* f = fn.get();
+        f->isExtern  = true;
+        f->externAbi = abi;
+        f->linkName  = f->name;
+        for (auto* d : decorators) f->decorators.push_back(d);
+        fns.push_back(f);
+    }
+    expectConsume(TokenKind::RBrace, "expected '}' to close extern block");
+
+    if (fns.empty()) {
+        diags_.report(DiagID::SEMA_UndefinedName, loc, "extern block declares no functions");
+        return ParseResult<DeclNode*>::error();
+    }
+    for (size_t i = 1; i < fns.size(); ++i) pendingDecls_.push_back(fns[i]);
+    return ParseResult<DeclNode*>(fns.front());
+}
+
 // ── Function declaration ──────────────────────────────────────────────────────
 
 ParseResult<FnDecl*> Parser::parseFnDecl(bool isAsync, bool isGenerator, Visibility vis) {
     auto loc = currentLoc();
 
-    if (!check(TokenKind::Identifier)) {
+    if (!check(TokenKind::Identifier) && !check(TokenKind::KW_init) && !check(TokenKind::KW_deinit)) {
         expectedError("function name");
         return ParseResult<FnDecl*>::error();
     }

@@ -617,6 +617,7 @@ int main(int argc, char** argv) {
     // Pass driver warning configuration to compiler context.
     job.compilerOptions.warningsAsErrors =
         options.warningsAsErrors;
+    job.compilerOptions.errorLimit = options.errorLimit;
 
 
     // --------------------------------------------------------

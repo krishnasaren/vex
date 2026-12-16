@@ -22,6 +22,23 @@ Parser::Parser(std::vector<Token>  tokens,
     , diags_(diags)
 {}
 
+// Decorators written before a declaration belong to that declaration.
+void Parser::attachDecorators(DeclNode* decl, const std::vector<Decorator*>& decorators) {
+    if (!decl || decorators.empty()) return;
+    std::vector<Decorator*>* target = nullptr;
+    switch (decl->kind()) {
+    case ASTNodeKind::FnDecl: case ASTNodeKind::AsyncFnDecl: case ASTNodeKind::GeneratorFnDecl:
+        target = &decl->as<FnDecl>()->decorators; break;
+    case ASTNodeKind::StructDecl:    target = &decl->as<StructDecl>()->decorators; break;
+    case ASTNodeKind::ClassDecl:     target = &decl->as<ClassDecl>()->decorators; break;
+    case ASTNodeKind::EnumDecl:      target = &decl->as<EnumDecl>()->decorators; break;
+    case ASTNodeKind::TraitDecl:     target = &decl->as<TraitDecl>()->decorators; break;
+    case ASTNodeKind::InterfaceDecl: target = &decl->as<InterfaceDecl>()->decorators; break;
+    default: break;
+    }
+    if (target) target->insert(target->end(), decorators.begin(), decorators.end());
+}
+
 // ── parseModule ───────────────────────────────────────────────────────────────
 
 ModuleDecl* Parser::parseModule(std::string_view moduleName) {
@@ -39,13 +56,7 @@ ModuleDecl* Parser::parseModule(std::string_view moduleName) {
         auto result = parseTopLevelDecl();
         if (result.ok()) {
             auto* decl = result.get();
-            // Attach decorators
-            if (decl->is(ASTNodeKind::FnDecl) ||
-                decl->is(ASTNodeKind::AsyncFnDecl) ||
-                decl->is(ASTNodeKind::GeneratorFnDecl)) {
-                auto* fn = decl->as<FnDecl>();
-                for (auto* d : decorators) fn->decorators.push_back(d);
-            }
+            attachDecorators(decl, decorators);
             // Record special module functions
             if (decl->is(ASTNodeKind::FnDecl)) {
                 auto* fn = decl->as<FnDecl>();
@@ -57,6 +68,10 @@ ModuleDecl* Parser::parseModule(std::string_view moduleName) {
                 mod->imports.push_back(decl->as<ImportDecl>());
             else
                 mod->decls.push_back(decl);
+            for (auto* extra : pendingDecls_) mod->decls.push_back(extra);
+            for (auto lib : pendingLinkLibs_) mod->linkLibs.push_back(lib);
+            pendingDecls_.clear();
+            pendingLinkLibs_.clear();
         } else {
             synchronize();
         }

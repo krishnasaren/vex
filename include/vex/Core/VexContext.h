@@ -54,6 +54,7 @@ struct CompilerOptions {
     bool enablePolly      = false;  // --polly
     bool noRuntime        = false;  // --no-rt
     bool warningsAsErrors = false;  // -Werror
+    uint32_t errorLimit   = 20;     // -ferror-limit=N (0 = unlimited)
 
     // Build mode derived flags
     bool isDebugBuild()   const { return optLevel == OptLevel::O0; }
