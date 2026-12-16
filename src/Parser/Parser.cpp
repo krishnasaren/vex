@@ -66,9 +66,12 @@ ModuleDecl* Parser::parseModule(std::string_view moduleName) {
             }
             if (decl->is(ASTNodeKind::ImportDecl))
                 mod->imports.push_back(decl->as<ImportDecl>());
-            else
+            else if (!decl->is(ASTNodeKind::EmptyDecl))
                 mod->decls.push_back(decl);
-            for (auto* extra : pendingDecls_) mod->decls.push_back(extra);
+            for (auto* extra : pendingDecls_) {
+                if (extra->is(ASTNodeKind::ImportDecl)) mod->imports.push_back(extra->as<ImportDecl>());
+                else if (!extra->is(ASTNodeKind::EmptyDecl)) mod->decls.push_back(extra);
+            }
             for (auto lib : pendingLinkLibs_) mod->linkLibs.push_back(lib);
             pendingDecls_.clear();
             pendingLinkLibs_.clear();

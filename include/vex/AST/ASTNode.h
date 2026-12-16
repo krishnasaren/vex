@@ -40,6 +40,7 @@ enum class ASTNodeKind : uint16_t {
     VarDecl,
     ConstDecl,
     StaticAssertDecl,
+    EmptyDecl,        // placeholder left by a #if block whose selected branch is empty
     BitfieldDecl,
     GenericParamList,
     WhereClause,

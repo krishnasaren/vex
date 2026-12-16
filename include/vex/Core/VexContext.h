@@ -55,6 +55,7 @@ struct CompilerOptions {
     bool noRuntime        = false;  // --no-rt
     bool warningsAsErrors = false;  // -Werror
     uint32_t errorLimit   = 20;     // -ferror-limit=N (0 = unlimited)
+    std::vector<std::string> defines; // -D NAME[=value] compile-time variables
 
     // Build mode derived flags
     bool isDebugBuild()   const { return optLevel == OptLevel::O0; }

@@ -59,6 +59,7 @@ ParseResult<DeclNode*> Parser::parseTopLevelDecl() {
     if (k == TokenKind::KW_type)      { advance(); return parseTypeAliasDecl(vis); }
     if (k == TokenKind::KW_distinct)  { advance(); return parseDistinctDecl(vis); }
     if (k == TokenKind::KW_extern)    return parseExternBlock(vis);
+    if (k == TokenKind::Hash && peek(1).kind() == TokenKind::KW_if) return parseCondCompile(vis);
     if (k == TokenKind::KW_thread_local) {
         advance();
         if (!check(TokenKind::KW_var)) { expectedError("'var' after 'thread_local'"); return ParseResult<DeclNode*>::error(); }
@@ -143,11 +144,135 @@ ParseResult<DeclNode*> Parser::parseExternBlock(Visibility vis) {
     expectConsume(TokenKind::RBrace, "expected '}' to close extern block");
 
     if (fns.empty()) {
-        diags_.report(DiagID::SEMA_UndefinedName, loc, "extern block declares no functions");
+        diags_.report(DiagID::PARSE_UnexpectedToken, loc, "extern block declares no functions");
         return ParseResult<DeclNode*>::error();
     }
     for (size_t i = 1; i < fns.size(); ++i) pendingDecls_.push_back(fns[i]);
     return ParseResult<DeclNode*>(fns.front());
+}
+
+// ── Conditional compilation (RULE CT9, CT10) ──────────────────────────────────
+//   #if <cond> { decls } [elif|#elif <cond> { decls }]* [else|#else { decls }]
+// Every branch is parsed (so syntax errors are always reported) but only the branch
+// whose condition holds survives; the others never reach type checking.
+
+std::optional<ComptimeEnv::Value> Parser::evalComptime(ExprNode* e) {
+    using V = ComptimeEnv::Value;
+    auto fail = [&]() -> std::optional<V> { return std::nullopt; };
+    if (!e) return fail();
+
+    switch (e->kind()) {
+    case ASTNodeKind::BoolLitExpr:   return V(e->as<BoolLitExpr>()->value);
+    case ASTNodeKind::IntLitExpr:    return V(static_cast<int64_t>(e->as<IntLitExpr>()->value));
+    case ASTNodeKind::StringLitExpr: return V(std::string(e->as<StringLitExpr>()->value));
+    case ASTNodeKind::IdentExpr: {
+        const auto* v = ComptimeEnv::global().find(e->as<IdentExpr>()->name);
+        if (!v) return fail();
+        return *v;
+    }
+    case ASTNodeKind::UnaryExpr: {
+        auto* u = e->as<UnaryExpr>();
+        if (u->op != TokenKind::Bang) return fail();
+        auto inner = evalComptime(u->operand);
+        if (!inner || !std::holds_alternative<bool>(*inner)) return fail();
+        return V(!std::get<bool>(*inner));
+    }
+    case ASTNodeKind::BinaryExpr: {
+        auto* b = e->as<BinaryExpr>();
+        auto l = evalComptime(b->left);
+        if (!l) return fail();
+        if (b->op == TokenKind::AmpAmp || b->op == TokenKind::PipePipe) {
+            if (!std::holds_alternative<bool>(*l)) return fail();
+            const bool lv = std::get<bool>(*l);
+            if (b->op == TokenKind::AmpAmp && !lv) return V(false);   // short-circuit
+            if (b->op == TokenKind::PipePipe && lv) return V(true);
+            auto r = evalComptime(b->right);
+            if (!r || !std::holds_alternative<bool>(*r)) return fail();
+            return V(std::get<bool>(*r));
+        }
+        auto r = evalComptime(b->right);
+        if (!r || l->index() != r->index()) return fail();
+        if (b->op == TokenKind::Eq)    return V(*l == *r);
+        if (b->op == TokenKind::NotEq) return V(*l != *r);
+        if (std::holds_alternative<int64_t>(*l)) {
+            const int64_t x = std::get<int64_t>(*l), y = std::get<int64_t>(*r);
+            switch (b->op) {
+            case TokenKind::Less:      return V(x <  y);
+            case TokenKind::LessEq:    return V(x <= y);
+            case TokenKind::Greater:   return V(x >  y);
+            case TokenKind::GreaterEq: return V(x >= y);
+            default: break;
+            }
+        }
+        return fail();
+    }
+    default: return fail();
+    }
+}
+
+ParseResult<DeclNode*> Parser::parseCondCompile(Visibility vis) {
+    auto loc = currentLoc();
+    std::vector<DeclNode*> selected;
+    bool taken = false;
+    bool first = true;
+
+    while (true) {
+        bool isElse = false;
+        bool cond   = false;
+
+        if (check(TokenKind::Hash)) advance();           // '#' of #if / #elif / #else
+        if (first) {
+            if (!match(TokenKind::KW_if)) { expectedError("'if' after '#'"); return ParseResult<DeclNode*>::error(); }
+        } else if (match(TokenKind::KW_elif)) {
+            // elif <cond>
+        } else if (match(TokenKind::KW_else)) {
+            if (match(TokenKind::KW_if)) { /* else if <cond> */ } else isElse = true;
+        } else {
+            break;
+        }
+
+        if (!isElse) {
+            auto condLoc = currentLoc();
+            auto expr = parseHeaderExpr();
+            if (!expr.ok()) return ParseResult<DeclNode*>::error();
+            auto value = evalComptime(expr.get());
+            if (!value || !std::holds_alternative<bool>(*value)) {
+                diags_.report(DiagID::PARSE_UnexpectedToken, condLoc,
+                              "cannot evaluate '#if' condition at compile time "
+                              "(it must use #OS, #ARCH, #DEBUG, #RELEASE, #TARGET, -D names and literals)");
+                return ParseResult<DeclNode*>::error();
+            }
+            cond = std::get<bool>(*value);
+        }
+
+        if (!expectConsume(TokenKind::LBrace, "expected '{' after #if condition"))
+            return ParseResult<DeclNode*>::error();
+        const bool keep = !taken && (isElse || cond);
+        while (!check(TokenKind::RBrace) && !atEnd()) {
+            auto decorators = parseDecorators();
+            auto d = parseTopLevelDecl();
+            if (!d.ok()) { synchronize(); continue; }
+            attachDecorators(d.get(), decorators);
+            if (keep) selected.push_back(d.get());
+        }
+        if (!expectConsume(TokenKind::RBrace, "expected '}' to close #if branch"))
+            return ParseResult<DeclNode*>::error();
+        if (keep) taken = true;
+        first = false;
+        if (isElse) break;
+
+        // Another branch only if the next tokens continue the chain.
+        const bool chained =
+            check(TokenKind::KW_elif) || check(TokenKind::KW_else) ||
+            (check(TokenKind::Hash) &&
+             (peek(1).kind() == TokenKind::KW_elif || peek(1).kind() == TokenKind::KW_else));
+        if (!chained) break;
+    }
+    (void)vis;
+
+    if (selected.empty()) return ParseResult<DeclNode*>(ctx_.make<EmptyDecl>(loc));
+    for (size_t i = 1; i < selected.size(); ++i) pendingDecls_.push_back(selected[i]);
+    return ParseResult<DeclNode*>(selected.front());
 }
 
 // ── Function declaration ──────────────────────────────────────────────────────

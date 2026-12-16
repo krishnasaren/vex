@@ -419,6 +419,11 @@ public:
     bool                isComptime  = true;
 };
 
+class EmptyDecl final : public DeclNode {
+public:
+    explicit EmptyDecl(SourceLocation loc) : DeclNode(ASTNodeKind::EmptyDecl, loc) {}
+};
+
 // ── StaticAssertDecl ──────────────────────────────────────────────────────────
 // comptime assert(cond, "message") at module level: evaluated at compile time.
 

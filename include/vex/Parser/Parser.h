@@ -1,4 +1,6 @@
 #pragma once
+#include <optional>
+#include "vex/Core/ComptimeEnv.h"
 // ============================================================================
 // vex/Parser/Parser.h
 // The VEX language parser.
@@ -126,6 +128,8 @@ private:
                (peek(1).kind() == TokenKind::Identifier || peek(1).isKeyword());
     }
     ParseResult<DeclNode*>      parseExternBlock(Visibility vis);
+    ParseResult<DeclNode*>      parseCondCompile(Visibility vis);
+    std::optional<ComptimeEnv::Value> evalComptime(ExprNode* e);
     void                        attachDecorators(DeclNode* decl, const std::vector<Decorator*>& decorators);
     ParseResult<AsmStmt*>       parseAsmStmt();
     ParseResult<VarDecl*>       parseVarDecl(Visibility vis = Visibility::Priv, bool isLet = false);

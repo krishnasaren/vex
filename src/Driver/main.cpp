@@ -106,6 +106,7 @@ static ModuleDecl* parseImportedModule(VexContext& context,
     Lexer lexer(*source, fileID, context.srcMgr(), context.diags());
     auto tokens = lexer.lexAll();
     if (context.diags().hasErrors()) return nullptr;
+    ComptimeEnv::global().configure(context.opts());
     Parser parser(std::move(tokens), astContext, context.srcMgr(), context.diags());
     auto* module = parser.parseModule(fs::path(path).stem().string());
     if (!module || context.diags().hasErrors()) return nullptr;
@@ -358,6 +359,7 @@ static int compileFile(
         Lexer lexer(*source, fileID, context.srcMgr(), context.diags());
         auto tokens = lexer.lexAll();
         if (context.diags().hasErrors()) return 1;
+        ComptimeEnv::global().configure(context.opts());
         Parser parser(std::move(tokens), session.astContext,
                       context.srcMgr(), context.diags());
         module = parser.parseModule(fs::path(inputFile).stem().string());
@@ -618,6 +620,7 @@ int main(int argc, char** argv) {
     job.compilerOptions.warningsAsErrors =
         options.warningsAsErrors;
     job.compilerOptions.errorLimit = options.errorLimit;
+    job.compilerOptions.defines    = options.defines;
 
 
     // --------------------------------------------------------

@@ -469,6 +469,24 @@ ParseResult<ExprNode*> Parser::parsePrimary() {
     if (k == TokenKind::KW_match) { advance(); return parseMatchExpr(); }
 
     // async fn lambda / async block
+    if (k == TokenKind::Hash && peek().kind() == TokenKind::Identifier) {
+        advance();
+        auto name = current().text();
+        const auto* v = ComptimeEnv::global().find(name);
+        if (!v) {
+            diags_.report(DiagID::PARSE_UnexpectedToken, loc,
+                          "unknown compile-time variable '#" + std::string(name) + "'");
+            advance();
+            return ParseResult<ExprNode*>::error();
+        }
+        advance();
+        if (std::holds_alternative<bool>(*v))
+            return ParseResult<ExprNode*>(ctx_.make<BoolLitExpr>(loc, std::get<bool>(*v)));
+        if (std::holds_alternative<int64_t>(*v))
+            return ParseResult<ExprNode*>(ctx_.make<IntLitExpr>(
+                loc, static_cast<uint64_t>(std::get<int64_t>(*v)), IntSuffix::None, 10));
+        return ParseResult<ExprNode*>(ctx_.make<StringLitExpr>(loc, ctx_.intern(std::get<std::string>(*v))));
+    }
     if (k == TokenKind::Dot && peek().kind() == TokenKind::Identifier) {
         advance();
         auto name = ctx_.intern(current().text());
