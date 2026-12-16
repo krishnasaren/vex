@@ -30,7 +30,7 @@ ParseResult<StmtNode*> Parser::parseStmt() {
     if (k == TokenKind::KW_fn || k == TokenKind::KW_struct || k == TokenKind::KW_class ||
         k == TokenKind::KW_enum || k == TokenKind::KW_trait || k == TokenKind::KW_interface ||
         k == TokenKind::KW_impl || k == TokenKind::KW_type || k == TokenKind::KW_distinct ||
-        k == TokenKind::KW_bitfield || k == TokenKind::KW_import || k == TokenKind::KW_from ||
+        k == TokenKind::KW_bitfield || k == TokenKind::KW_import || isFromImportStart() ||
         (k == TokenKind::KW_async && peek(1).kind() == TokenKind::KW_fn)) {
         auto loc = currentLoc();
         auto decl = parseTopLevelDecl();

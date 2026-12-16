@@ -32,6 +32,7 @@ ParseResult<PatternNode*> Parser::parseOrPattern() {
 }
 
 ParseResult<PatternNode*> Parser::parsePatternAtom() {
+    match(TokenKind::KW_let); // optional 'let' before a binding pattern: `let v => ...`
     auto loc = currentLoc();
     TokenKind k = current().kind();
 

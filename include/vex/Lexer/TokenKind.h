@@ -105,7 +105,6 @@ enum class TokenKind : uint16_t {
 
     // Module system
     KW_import,
-    KW_from,
     KW_type,
     KW_distinct,
 

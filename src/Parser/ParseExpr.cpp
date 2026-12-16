@@ -438,6 +438,12 @@ ParseResult<ExprNode*> Parser::parsePrimary() {
     if (k == TokenKind::KW_match) { advance(); return parseMatchExpr(); }
 
     // async fn lambda / async block
+    if (k == TokenKind::KW_try) {
+        advance();
+        auto stmt = parseTryCatchStmt();
+        if (!stmt.ok()) return ParseResult<ExprNode*>::error();
+        return ParseResult<ExprNode*>(ctx_.make<TryCatchExpr>(loc, stmt.get()));
+    }
     if (k == TokenKind::KW_panic || k == TokenKind::KW_assert || k == TokenKind::KW_assertEq) {
         auto name = ctx_.intern(current().text());
         advance();

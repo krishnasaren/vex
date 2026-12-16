@@ -92,6 +92,7 @@ void ASTVisitor::visit(ASTNode* node) {
         case ASTNodeKind::PipeExpr:         visitPipeExpr(node->as<PipeExpr>()); break;
         case ASTNodeKind::RangeExpr:        visitRangeExpr(node->as<RangeExpr>()); break;
         case ASTNodeKind::BlockExpr:        visitBlockExpr(node->as<BlockExpr>()); break;
+        case ASTNodeKind::TryCatchExpr:     visitTryCatchExpr(node->as<TryCatchExpr>()); break;
         case ASTNodeKind::ComptimeExpr:     visitComptimeExpr(node->as<ComptimeExpr>()); break;
         case ASTNodeKind::UnsafeExpr:       visitUnsafeExpr(node->as<UnsafeExpr>()); break;
         case ASTNodeKind::GenericInstExpr:  visitGenericInstExpr(node->as<GenericInstExpr>()); break;
@@ -185,6 +186,7 @@ void ASTVisitor::visitErrorPropExpr(ErrorPropExpr* n) { if (n->inner) visit(n->i
 void ASTVisitor::visitPipeExpr(PipeExpr* n)       { visit(n->left); visit(n->right); }
 void ASTVisitor::visitRangeExpr(RangeExpr* n)     { visit(n->start); visit(n->end); }
 void ASTVisitor::visitBlockExpr(BlockExpr* n)     { if (n->block) visit(n->block); }
+void ASTVisitor::visitTryCatchExpr(TryCatchExpr* n) { if (n && n->stmt) visit(n->stmt); }
 void ASTVisitor::visitComptimeExpr(ComptimeExpr* n) { if (n->inner) visit(n->inner); }
 void ASTVisitor::visitUnsafeExpr(UnsafeExpr* n)   { if (n->inner) visit(n->inner); }
 void ASTVisitor::visitGenericInstExpr(GenericInstExpr* n) { if (n->base) visit(n->base); for (auto* t : n->typeArgs) visit(t); for (auto& a : n->args) visit(a.value); }

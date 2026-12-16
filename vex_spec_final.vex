@@ -2624,14 +2624,14 @@ fn collectionsDemo() {
     list.pop()
     list.clear()
     let sub  := list[1..3]
-    let copy := list.clone()
+    let copied := list.clone()
     let len  := list.len()
     list.reserve(100)
 
     // Spread merge
     let a2 := [1, 2, 3]
     let b2 := [4, 5, 6]
-    let c2 := [...a2, ..b2]
+    let c2 := [...a2, ...b2]
 
     // Functional methods
     let evens   := list.filter(|x| -> x % 2 == 0)

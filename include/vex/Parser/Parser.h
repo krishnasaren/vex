@@ -107,6 +107,11 @@ private:
     ParseResult<ImplDecl*>      parseImplDecl();
     ParseResult<TypeAliasDecl*> parseTypeAliasDecl(Visibility vis = Visibility::Pub);
     ParseResult<DistinctDecl*>  parseDistinctDecl(Visibility vis = Visibility::Pub);
+    // `from` is contextual: an import only when followed by a module path.
+    bool isFromImportStart() {
+        return current().kind() == TokenKind::Identifier && current().text() == "from" &&
+               (peek(1).kind() == TokenKind::Identifier || peek(1).isKeyword());
+    }
     ParseResult<VarDecl*>       parseVarDecl(Visibility vis = Visibility::Priv, bool isLet = false);
     ParseResult<ConstDecl*>     parseConstDecl(Visibility vis = Visibility::Pub);
     ParseResult<BitfieldDecl*>  parseBitfieldDecl(Visibility vis = Visibility::Pub);

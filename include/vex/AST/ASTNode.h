@@ -109,6 +109,7 @@ enum class ASTNodeKind : uint16_t {
     PipeExpr,         // x |> f
     RangeExpr,        // a..b  a..=b
     BlockExpr,        // { stmts; expr }
+    TryCatchExpr,     // try { } catch e { } as a value
     ComptimeExpr,
     UnsafeExpr,
     GenericInstExpr,  // Box<int>(42)

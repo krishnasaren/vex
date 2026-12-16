@@ -100,6 +100,7 @@ public:
     virtual void visitPipeExpr(PipeExpr* n);
     virtual void visitRangeExpr(RangeExpr* n);
     virtual void visitBlockExpr(BlockExpr* n);
+    virtual void visitTryCatchExpr(TryCatchExpr* n);
     virtual void visitComptimeExpr(ComptimeExpr* n);
     virtual void visitUnsafeExpr(UnsafeExpr* n);
     virtual void visitGenericInstExpr(GenericInstExpr* n);

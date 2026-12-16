@@ -17,6 +17,7 @@ class TypeNode;
 class PatternNode;
 class StmtNode;
 class BlockStmt;
+class TryCatchStmt;
 
 // ── Literal expressions ───────────────────────────────────────────────────────
 
@@ -447,6 +448,15 @@ public:
         : ExprNode(ASTNodeKind::BlockExpr, loc), block(block) {}
 
     BlockStmt* block;
+};
+
+// try { ... } catch e { ... } used as a value: the value of the block that completes.
+class TryCatchExpr final : public ExprNode {
+public:
+    TryCatchExpr(SourceLocation loc, TryCatchStmt* stmt)
+        : ExprNode(ASTNodeKind::TryCatchExpr, loc), stmt(stmt) {}
+
+    TryCatchStmt* stmt;
 };
 
 class ComptimeExpr final : public ExprNode {
