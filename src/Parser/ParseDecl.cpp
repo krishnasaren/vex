@@ -306,6 +306,8 @@ ParseResult<FnDecl*> Parser::parseFnDecl(bool isAsync, bool isGenerator, Visibil
         param->type          = p.type;
         param->defaultValue  = p.defVal;
         param->isSelf        = p.isSelf;
+        param->isRefSelf     = p.isBorrow;
+        param->isMutableBorrow = p.isMut;
         param->isVariadic    = p.isVariadic;
         param->isMutableBorrow = p.isMut;
         param->pattern         = p.pattern;
@@ -530,21 +532,19 @@ ParseResult<EnumVariantDecl*> Parser::parseEnumVariant() {
     v->name = ctx_.intern(current().text());
     advance();
 
-    // Data variant: Variant(field1: T, field2: T)
+    // Data variant: Variant(T1, T2)  or  Variant(name1: T1, name2: T2)
     if (match(TokenKind::LParen)) {
         while (!check(TokenKind::RParen) && !atEnd()) {
-            auto params = parseParamList(); // reuse param parsing logic
-            // Actually parse field by field
             auto ploc = currentLoc();
             auto* p = ctx_.make<Param>(ploc);
-            if (check(TokenKind::Identifier)) {
+            if (check(TokenKind::Identifier) && peek().kind() == TokenKind::Colon) {
                 p->name = ctx_.intern(current().text());
                 advance();
-                if (match(TokenKind::Colon)) {
-                    auto t = parseType();
-                    if (t.ok()) p->type = t.get();
-                }
+                advance(); // :
             }
+            auto t = parseType();
+            if (!t.ok()) { synchronize({TokenKind::RParen, TokenKind::Comma}); break; }
+            p->type = t.get();
             v->dataFields.push_back(p);
             if (!match(TokenKind::Comma)) break;
         }
@@ -794,6 +794,8 @@ ParseResult<FnDecl*> Parser::parseMemberFn(Visibility vis, bool isStatic,
         param->type         = p.type;
         param->defaultValue = p.defVal;
         param->isSelf       = p.isSelf;
+        param->isRefSelf    = p.isBorrow;
+        param->isMutableBorrow = p.isMut;
         param->pattern = p.pattern;
         param->isVariadic   = p.isVariadic;
         fn->params.push_back(param);
@@ -841,6 +843,8 @@ ParseResult<InitDecl*> Parser::parseInitDecl(Visibility vis) {
         param->name = ctx_.intern(p.name);
         param->type = p.type;
         param->isSelf = p.isSelf;
+        param->isRefSelf = p.isBorrow;
+        param->isMutableBorrow = p.isMut;
         param->pattern = p.pattern;
         decl->params.push_back(param);
     }

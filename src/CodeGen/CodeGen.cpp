@@ -1,5 +1,6 @@
 
 #include "vex/CodeGen/CodeGen.h"
+#include "vex/CodeGen/Gen.h"
 #include "vex/CodeGen/LLVMEmitter.h"
 #include "vex/Optimizer/PassPipeline.h"
 #include "vex/Optimizer/OptLevel.h"
@@ -63,6 +64,39 @@ std::unique_ptr<llvm::Module> CodeGen::lower(IRModule& vexMod) {
     if (llvm::verifyModule(*module, &llvm::errs()))
         return nullptr;
 
+    return module;
+}
+
+static std::unique_ptr<llvm::TargetMachine> createTargetMachine(const std::string& targetTriple, int optimizationLevel);
+
+std::unique_ptr<llvm::Module> CodeGen::lowerProgram(sema::Program& program, const SourceManager& sources,
+                                                    std::string_view moduleName) {
+    llvmCtx_ = std::make_unique<llvm::LLVMContext>();
+    auto module = std::make_unique<llvm::Module>(std::string(moduleName), *llvmCtx_);
+
+    const std::string targetTriple =
+        opts_.target.empty() ? llvm::sys::getDefaultTargetTriple() : opts_.target;
+    module->setTargetTriple(llvm::Triple(targetTriple));
+
+    // The generator needs sizes and alignments, so the data layout must be known up front.
+    auto machine = createTargetMachine(targetTriple, opts_.optLevel);
+    if (!machine) return nullptr;
+    module->setDataLayout(machine->createDataLayout());
+
+    if (!gen::generateProgram(*module, program, diags_, sources, opts_))
+        return nullptr;
+
+    if (opts_.enablePolly && opts_.optLevel == 0) {
+        llvm::errs() << "vexc: Polly requires optimization level O1 or higher\n";
+        return nullptr;
+    }
+    if (opts_.dumpIR) module->print(llvm::errs(), nullptr);   // shown even when verification fails
+    if (llvm::verifyModule(*module, &llvm::errs()))
+        return nullptr;
+    if ((opts_.optLevel > 0 || opts_.enablePGO) && !runOptPipeline(*module, opts_.optLevel))
+        return nullptr;
+    if (llvm::verifyModule(*module, &llvm::errs()))
+        return nullptr;
     return module;
 }
 

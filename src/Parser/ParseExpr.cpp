@@ -5,6 +5,8 @@
 // ============================================================================
 
 #include "vex/Parser/Parser.h"
+#include "vex/Lexer/Lexer.h"
+#include "vex/Core/MemoryBuffer.h"
 #include "vex/Core/Assert.h"
 #include <sstream>
 
@@ -1100,81 +1102,137 @@ ParseResult<ExprNode*> Parser::parseStructLiteral(ExprNode* typeName) {
 
 // ── Format string ─────────────────────────────────────────────────────────────
 
+// Decodes the escape sequences of a string-literal fragment.
+static std::string unescapeFragment(std::string_view in) {
+    std::string out;
+    for (size_t i = 0; i < in.size(); ++i) {
+        char c = in[i];
+        if (c != '\\' || i + 1 >= in.size()) { out += c; continue; }
+        char n = in[++i];
+        switch (n) {
+        case 'n': out += '\n'; break;
+        case 't': out += '\t'; break;
+        case 'r': out += '\r'; break;
+        case '0': out += '\0'; break;
+        case 'a': out += '\a'; break;
+        case 'b': out += '\b'; break;
+        case 'f': out += '\f'; break;
+        case 'v': out += '\v'; break;
+        case 'x':
+            if (i + 2 < in.size() + 0 && std::isxdigit((unsigned char)in[i+1]) && std::isxdigit((unsigned char)in[i+2])) {
+                out += (char)std::stoi(std::string(in.substr(i + 1, 2)), nullptr, 16);
+                i += 2;
+            }
+            break;
+        case 'u':
+            if (i + 1 < in.size() && in[i+1] == '{') {
+                size_t close = in.find('}', i);
+                if (close != std::string_view::npos) {
+                    uint32_t cp = (uint32_t)std::stoul(std::string(in.substr(i + 2, close - i - 2)), nullptr, 16);
+                    if (cp < 0x80) out += (char)cp;
+                    else if (cp < 0x800) { out += (char)(0xC0 | (cp >> 6)); out += (char)(0x80 | (cp & 0x3F)); }
+                    else if (cp < 0x10000) { out += (char)(0xE0 | (cp >> 12)); out += (char)(0x80 | ((cp >> 6) & 0x3F)); out += (char)(0x80 | (cp & 0x3F)); }
+                    else { out += (char)(0xF0 | (cp >> 18)); out += (char)(0x80 | ((cp >> 12) & 0x3F)); out += (char)(0x80 | ((cp >> 6) & 0x3F)); out += (char)(0x80 | (cp & 0x3F)); }
+                    i = close;
+                }
+            }
+            break;
+        default: out += n; break;   // \\ \" \' \{ \}
+        }
+    }
+    return out;
+}
+
+// Splits "expr:spec" at the last ':' that is not nested in brackets/strings and not part of '::'.
+static void splitFormatSpec(std::string_view s, std::string_view& expr, std::string_view& spec) {
+    int depth = 0;
+    char quote = 0;
+    size_t colon = std::string_view::npos;
+    for (size_t i = 0; i < s.size(); ++i) {
+        char c = s[i];
+        if (quote) { if (c == '\\') ++i; else if (c == quote) quote = 0; continue; }
+        if (c == '"' || c == '\'') { quote = c; continue; }
+        if (c == '(' || c == '[' || c == '{') ++depth;
+        else if (c == ')' || c == ']' || c == '}') --depth;
+        else if (c == ':' && depth == 0) {
+            if (i + 1 < s.size() && s[i+1] == ':') { ++i; continue; }
+            colon = i;
+        }
+    }
+    if (colon == std::string_view::npos) { expr = s; spec = {}; return; }
+    expr = s.substr(0, colon);
+    spec = s.substr(colon + 1);
+}
+
 ParseResult<FmtStringExpr*> Parser::parseFmtString(Token fmtTok) {
     auto loc = fmtTok.location();
     auto* fse = ctx_.make<FmtStringExpr>(loc);
     fse->raw = ctx_.intern(fmtTok.text());
 
-    // Parse f"...{expr}..." segments
-    // The token already contains the full source text; we re-parse the interpolations
     std::string_view src = fmtTok.text();
-    if (src.size() < 2) return ParseResult<FmtStringExpr*>(fse);
+    if (src.size() < 3) return ParseResult<FmtStringExpr*>(fse);
 
-    // Strip f" and "
-    size_t start = 2; // skip f"
-    size_t end   = src.size() - 1; // skip trailing "
+    const size_t start = 2;               // f"
+    const size_t end   = src.size() - 1;  // closing "
 
     std::string textBuf;
-    size_t i = start;
-    while (i < end) {
-        if (src[i] == '{' && i+1 < end && src[i+1] == '{') {
-            textBuf += '{';
-            i += 2;
-            continue;
-        }
-        if (src[i] == '}' && i+1 < end && src[i+1] == '}') {
-            textBuf += '}';
-            i += 2;
-            continue;
-        }
-        if (src[i] == '{') {
-            // Flush text segment
-            if (!textBuf.empty()) {
-                FmtSegment seg;
-                seg.kind = FmtSegment::Kind::Text;
-                seg.text = ctx_.intern(textBuf);
-                fse->segments.push_back(seg);
-                textBuf.clear();
-            }
-            // Find closing '}'
-            size_t j = i + 1;
-            int depth = 1;
-            while (j < end && depth > 0) {
-                if (src[j] == '{') ++depth;
-                if (src[j] == '}') --depth;
-                ++j;
-            }
-            // src[i+1..j-2] is the expression source
-            std::string_view exprSrc = src.substr(i+1, j-i-2);
-            // Check for format spec after ':'
-            std::string_view fmtSpec;
-            auto colonPos = exprSrc.find(':');
-            if (colonPos != std::string_view::npos) {
-                fmtSpec  = exprSrc.substr(colonPos + 1);
-                exprSrc  = exprSrc.substr(0, colonPos);
-            }
-
-            FmtSegment seg;
-            seg.kind    = FmtSegment::Kind::Expr;
-            seg.fmtSpec = ctx_.intern(fmtSpec);
-            // We create a placeholder ident for now; real parsing needs sub-lexer
-            // The semantic layer can re-lex/parse the expression string
-            seg.expr    = ctx_.make<IdentExpr>(loc, ctx_.intern(exprSrc));
-            fse->segments.push_back(seg);
-
-            i = j;
-            continue;
-        }
-        textBuf += src[i];
-        ++i;
-    }
-    if (!textBuf.empty()) {
+    auto flushText = [&]() {
+        if (textBuf.empty()) return;
         FmtSegment seg;
         seg.kind = FmtSegment::Kind::Text;
-        seg.text = ctx_.intern(textBuf);
+        seg.text = ctx_.intern(unescapeFragment(textBuf));
         fse->segments.push_back(seg);
-    }
+        textBuf.clear();
+    };
 
+    size_t i = start;
+    while (i < end) {
+        if (src[i] == '\\' && i + 1 < end) { textBuf += src[i]; textBuf += src[i+1]; i += 2; continue; }
+        if (src[i] == '{' && i + 1 < end && src[i+1] == '{') { textBuf += '{'; i += 2; continue; }
+        if (src[i] == '}' && i + 1 < end && src[i+1] == '}') { textBuf += '}'; i += 2; continue; }
+        if (src[i] != '{') { textBuf += src[i]; ++i; continue; }
+
+        flushText();
+        // find the matching '}' (interpolations may contain braces and strings)
+        size_t j = i + 1;
+        int depth = 1;
+        char quote = 0;
+        while (j < end && depth > 0) {
+            char c = src[j];
+            if (quote) { if (c == '\\') ++j; else if (c == quote) quote = 0; }
+            else if (c == '"' || c == '\'') quote = c;
+            else if (c == '{') ++depth;
+            else if (c == '}') --depth;
+            ++j;
+        }
+        if (depth != 0) {
+            diags_.report(DiagID::PARSE_UnexpectedToken, loc, "unterminated '{' in formatted string");
+            return ParseResult<FmtStringExpr*>::error();
+        }
+        std::string_view inner = src.substr(i + 1, j - i - 2);
+        std::string_view exprSrc, spec;
+        splitFormatSpec(inner, exprSrc, spec);
+
+        // Parse the interpolation with a nested lexer + parser sharing this AST context.
+        auto buf = MemoryBuffer::fromString(std::string(exprSrc), "<interpolation>");
+        FileID fid = srcMgr_.addBuffer(std::move(buf), "<interpolation>");
+        const MemoryBuffer* mb = srcMgr_.getBuffer(fid);
+        Lexer lexer(*mb, fid, srcMgr_, diags_);
+        Parser sub(lexer.lexAll(), ctx_, srcMgr_, diags_);
+        auto e = sub.parseExpr();
+        if (!e.ok() || !sub.check(TokenKind::Eof)) {
+            if (e.ok()) diags_.report(DiagID::PARSE_UnexpectedToken, loc, "unexpected tokens in '{...}' of formatted string");
+            return ParseResult<FmtStringExpr*>::error();
+        }
+
+        FmtSegment seg;
+        seg.kind    = FmtSegment::Kind::Expr;
+        seg.fmtSpec = ctx_.intern(spec);
+        seg.expr    = e.get();
+        fse->segments.push_back(seg);
+        i = j;
+    }
+    flushText();
     return ParseResult<FmtStringExpr*>(fse);
 }
 

@@ -15,6 +15,7 @@ set(VEX_RUNTIME_SOURCES
     src/vex_panic.c
     src/vex_io.c
     src/vex_string.c
+    src/vex_strrc.c
     src/vex_array.c
     src/vex_map.c
     src/vex_result.c

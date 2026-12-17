@@ -386,6 +386,7 @@ std::vector<Parser::ParsedParam> Parser::parseParamList() {
                 for (uint32_t i = 0; i <= n; ++i) advance();
                 p.isSelf = true;
                 p.isMut  = mutBorrow;
+                p.isBorrow = borrow;
                 p.name   = "self";
                 if (!borrow && match(TokenKind::Colon)) {
                     auto t = parseType();

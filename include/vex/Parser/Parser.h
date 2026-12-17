@@ -171,6 +171,7 @@ private:
         ExprNode*    defVal = nullptr;  // default value
         bool         isSelf = false;    // self parameter
         bool         isMut  = false;    // &mut T
+        bool         isBorrow = false;  // &self / &mut self receiver
         bool         isVariadic = false; // ...T
         PatternNode* pattern = nullptr;  // fn f({ x, y }: Point) / fn f((a, b): (int, int))
         SourceLocation loc;

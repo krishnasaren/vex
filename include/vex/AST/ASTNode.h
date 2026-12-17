@@ -114,6 +114,7 @@ enum class ASTNodeKind : uint16_t {
     TryCatchExpr,     // try { } catch e { } as a value
     ImplicitMemberExpr, // .Variant — member resolved from the expected type
     TypeQueryExpr,      // sizeof(T) alignof(T) typeid(T)
+    CoerceExpr,         // implicit conversion inserted by the checker
     ComptimeExpr,
     UnsafeExpr,
     GenericInstExpr,  // Box<int>(42)
@@ -197,11 +198,20 @@ public:
     using ASTNode::ASTNode;
 };
 
+namespace sema { class Type; struct Entity; }
+
+// Results of semantic analysis stored on every expression (filled by sema::Checker).
+struct SemInfo {
+    const sema::Type* type   = nullptr;   // the expression's static type (RULE T1)
+    sema::Entity*     entity = nullptr;   // what a name / call / member resolved to
+    uint32_t          index  = 0;         // field / variant / tuple index
+    uint8_t           kind   = 0;         // sema::Res — how the expression was resolved
+};
+
 class ExprNode    : public ASTNode {
 public:
     using ASTNode::ASTNode;
-    // Type annotation set by the type checker
-    // TypeRef* type_ = nullptr;  (added when type system is built)
+    SemInfo sem;
 };
 
 class TypeNode    : public ASTNode {
@@ -212,6 +222,7 @@ public:
 class PatternNode : public ASTNode {
 public:
     using ASTNode::ASTNode;
+    SemInfo sem;     // sem.type = matched type; sem.index = variant / field index; sem.entity = binding
 };
 
 } // namespace vex

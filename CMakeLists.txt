@@ -350,6 +350,11 @@ set(VEX_SEMA_SOURCES
   src/Sema/NameResolver.cpp
   src/Sema/NameLookup.cpp
   src/Sema/TypeChecker.cpp
+  src/Sema/Types.cpp
+  src/Sema/Check/Checker.cpp
+  src/Sema/Check/CheckExpr.cpp
+  src/Sema/Check/CheckCall.cpp
+  src/Sema/Check/CheckStmt.cpp
   src/Sema/TypeInference.cpp
   src/Sema/BorrowChecker.cpp
   src/Sema/MoveChecker.cpp
@@ -399,6 +404,7 @@ set(VEX_IR_SOURCES
 
 set(VEX_CODEGEN_SOURCES
   src/CodeGen/CodeGen.cpp
+  src/CodeGen/Gen/Gen.cpp
   src/CodeGen/LLVMEmitter.cpp
   src/CodeGen/LLVMContext.cpp
   src/CodeGen/LLVMTypeMapper.cpp

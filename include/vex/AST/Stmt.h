@@ -57,6 +57,7 @@ public:
         ExprNode*        initializer = nullptr;
         bool             isDiscard   = false;  // _ discard
         PatternNode*     pattern     = nullptr; // let (a, b) := e  (destructuring)
+        sema::Entity*    entity      = nullptr; // filled by the checker
         SourceLocation   loc;
     };
 

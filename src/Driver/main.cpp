@@ -432,64 +432,25 @@ static int compileFile(
 
 
     // --------------------------------------------------------
-    // Phase 5: VEX IR generation
-    // --------------------------------------------------------
-
-    if (options.verbose)
-        std::fprintf(stderr, "vexc: generating VEX IR\n");
-
-    IRGen irgen(context.diags());
-
-    auto irModule = irgen.generate(module);
-    const std::string moduleName(module->name);
-
-    if (!irModule) {
-        std::fprintf(stderr,
-            "vexc: error: IR generation failed for '%s'\n",
-            inputFile.c_str());
-        return 1;
-    }
-
-    if (options.dumpIR) {
-        std::fprintf(stderr,
-            "\n; ===== VEX IR: %s =====\n",
-            moduleName.c_str());
-
-        irModule->dump(std::cerr);
-    }
-
-    if (options.stopAfter == PipelineStage::IRGen)
-        return 0;
-
-
-    // --------------------------------------------------------
-    // VEX IR output
-    // --------------------------------------------------------
-
-    if (options.outputKind == OutputKind::VexIR) {
-        irModule->dump(std::cout);
-        std::cout.flush();
-        return 0;
-    }
-
-
-    // --------------------------------------------------------
-    // Phase 6: LLVM code generation
+    // Phase 5: LLVM code generation (typed AST -> LLVM IR)
     // --------------------------------------------------------
 
     if (options.verbose)
         std::fprintf(stderr, "vexc: generating LLVM IR\n");
 
+    const std::string moduleName(module->name);
     CodeGen codegen(context.diags(), options);
 
-    auto llvmModule = codegen.lower(*irModule);
+    auto llvmModule = codegen.lowerProgram(sema.program(), context.srcMgr(), moduleName);
 
     if (!llvmModule) {
-        std::fprintf(stderr,
-            "vexc: error: LLVM code generation failed for '%s'\n",
-            inputFile.c_str());
+        if (!context.diags().hasErrors())
+            std::fprintf(stderr, "vexc: error: code generation failed for '%s'\n", inputFile.c_str());
         return 1;
     }
+
+    if (options.stopAfter == PipelineStage::IRGen)
+        return 0;
 
     // --------------------------------------------------------
     // Verify LLVM IR

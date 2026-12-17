@@ -80,7 +80,8 @@ public:
     TypeNode*        type          = nullptr;
     ExprNode*        defaultValue  = nullptr;
     bool             isSelf        = false;  // the `self` parameter
-    bool             isMutSelf     = false;  // `&mut self` (not supported in VEX — self is always mut)
+    bool             isMutSelf     = false;  // legacy, unused
+    bool             isRefSelf     = false;  // `&self` / `&mut self` (a borrowed receiver)
     bool             isVariadic    = false;  // ...T (must be last param)
     bool             isMutableBorrow = false; // &mut T parameter
     PatternNode*     pattern       = nullptr; // destructuring parameter (name is empty)

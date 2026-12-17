@@ -480,6 +480,16 @@ public:
     TypeNode*        type;
 };
 
+// An implicit conversion made explicit by the type checker (numeric widening, T -> T?,
+// null -> T?, &mut T -> &T, never -> T). `sem.type` is the destination type.
+class CoerceExpr final : public ExprNode {
+public:
+    CoerceExpr(SourceLocation loc, ExprNode* inner)
+        : ExprNode(ASTNodeKind::CoerceExpr, loc), inner(inner) {}
+
+    ExprNode* inner;
+};
+
 class ComptimeExpr final : public ExprNode {
 public:
     ComptimeExpr(SourceLocation loc, ExprNode* inner)

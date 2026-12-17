@@ -104,6 +104,7 @@ public:
     virtual void visitTryCatchExpr(TryCatchExpr* n);
     virtual void visitImplicitMemberExpr(ImplicitMemberExpr*) {}
     virtual void visitTypeQueryExpr(TypeQueryExpr*) {}
+    virtual void visitCoerceExpr(CoerceExpr* n);
     virtual void visitComptimeExpr(ComptimeExpr* n);
     virtual void visitUnsafeExpr(UnsafeExpr* n);
     virtual void visitGenericInstExpr(GenericInstExpr* n);
