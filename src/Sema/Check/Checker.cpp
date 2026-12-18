@@ -621,6 +621,9 @@ void Checker::resolveAgg(AggInfo* a) {
     curSelf_ = a->type;
     ModuleDecl* savedMod = curModule_;
     curModule_ = a->module;
+    Scope* savedScope = scope_;
+    scope_ = &modInfo_[a->module].scope;      // names resolve in the type's own module
+    struct Restore { Checker* c; Scope* sc; ~Restore() { c->scope_ = sc; } } restore{this, savedScope};
 
     if (a->decl->is(ASTNodeKind::StructDecl)) {
         auto* sd = a->decl->as<StructDecl>();
@@ -641,6 +644,13 @@ void Checker::resolveAgg(AggInfo* a) {
             a->type->memberTypes.push_back(fi.type);
         }
         for (auto* m : sd->members) addMember(a, m);
+        // default field values are checked once, against the field type
+        FnContext ctx;
+        FnContext* savedFn = fn_;
+        fn_ = &ctx;
+        for (auto& f : a->fields)
+            if (f.defaultValue) checkCoerce(f.defaultValue, f.type, "default value of field '" + std::string(f.name) + "'");
+        fn_ = savedFn;
     } else if (a->decl->is(ASTNodeKind::EnumDecl)) {
         auto* ed = a->decl->as<EnumDecl>();
         if (ed->generics && !ed->generics->empty()) { curSelf_ = savedSelf; curModule_ = savedMod; return; }

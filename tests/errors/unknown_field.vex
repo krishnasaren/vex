@@ -1,0 +1,7 @@
+// error[6]: struct 'P' has no field 'z'
+struct P { x: int }
+fn main() {
+    let p := P { x: 1 }
+    let q := p.x
+    let z := P { x: 1, z: 2 }
+}

@@ -1,0 +1,2 @@
+// error[2]: does not fit in int8
+fn main() { let x: int8 = 300 }

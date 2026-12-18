@@ -1,0 +1,83 @@
+import std::io
+
+const LIMIT: int = 3
+var counter: int = 10
+
+struct Account {
+    name: str
+    balance: int = 100
+
+    init(name) { }
+
+    fn describe(&self) -> str {
+        return f"{self.name}: {self.balance}"
+    }
+}
+
+fn greet(who: str) -> str {
+    return "hello, " + who + "!"
+}
+
+fn divmod(a: int, b: int) -> (int, int) {
+    return (a / b, a % b)
+}
+
+fn find(limit: int, target: int) -> int? {
+    for i in 0..limit {
+        if i == target {
+            return i * 10
+        }
+    }
+    return null
+}
+
+fn main() {
+    let s := greet("world")
+    io.println(s)
+    io.println(s)
+    var t := "a"
+    t += "b"
+    t += s
+    io.println(t)
+
+    let a := Account("ann")
+    io.println(a.describe())
+
+    let (q, r) := divmod(17, 5)
+    io.println(f"q={q} r={r}")
+    let pair := divmod(9, 4)
+    io.println(f"pair={pair.0},{pair.1}")
+
+    let nums: [4]int = [1, 2, 3, 4]
+    var sum := 0
+    for x in nums {
+        sum += x
+    }
+    io.println(f"sum={sum} len4={nums[3]}")
+
+    let hit := find(10, 4)
+    let miss := find(3, 7)
+    io.println(f"hit={hit != null} miss={miss == null}")
+
+    defer io.println("deferred 1")
+    defer io.println("deferred 2")
+
+    counter += LIMIT
+    io.println(f"counter={counter}")
+
+    outer: for i in 0..3 {
+        for j in 0..3 {
+            if j == 2 {
+                skip outer
+            }
+            if i == 2 {
+                stop outer
+            }
+            io.println(f"i={i} j={j}")
+        }
+    }
+    let big: int8 = 100
+    let more: int8 = 27
+    io.println(f"{big + more}")
+    io.println("end")
+}

@@ -447,35 +447,25 @@ ParseResult<ReturnStmt*> Parser::parseReturnStmt() {
 // ── SkipStmt / StopStmt ───────────────────────────────────────────────────────
 
 ParseResult<SkipStmt*> Parser::parseSkipStmt() {
-    auto loc = currentLoc();
+    auto loc = prevLoc();
     std::string_view label;
-    if (check(TokenKind::Identifier)) {
+    if (check(TokenKind::Identifier) && onSameLineAsPrevious()) {
         label = ctx_.intern(current().text());
         advance();
-    }
-    if (loopDepth_ == 0) {
-        diags_.report(DiagID::FLOW_ContinueOutsideLoop, loc,
-                      "'skip' (continue) used outside a loop");
     }
     return ParseResult<SkipStmt*>(ctx_.make<SkipStmt>(loc, label));
 }
 
 ParseResult<StopStmt*> Parser::parseStopStmt() {
-    auto loc = currentLoc();
+    auto loc = prevLoc();
     auto* stmt = ctx_.make<StopStmt>(loc);
-
-    if (check(TokenKind::Identifier)) {
+    if (check(TokenKind::Identifier) && onSameLineAsPrevious() && peek().kind() != TokenKind::Dot &&
+        peek().kind() != TokenKind::LParen) {
         stmt->label = ctx_.intern(current().text());
         advance();
-    } else if (!check(TokenKind::RBrace) && !check(TokenKind::Semicolon) && !atEnd()) {
-        // stop expr (break with value)
-        auto expr = parseExpr();
+    } else if (onSameLineAsPrevious() && !check(TokenKind::RBrace) && !check(TokenKind::Semicolon) && !atEnd()) {
+        auto expr = parseExpr();                       // stop <value>
         if (expr.ok()) stmt->value = expr.get();
-    }
-
-    if (loopDepth_ == 0) {
-        diags_.report(DiagID::FLOW_BreakOutsideLoop, loc,
-                      "'stop' (break) used outside a loop");
     }
     return ParseResult<StopStmt*>(stmt);
 }

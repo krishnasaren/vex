@@ -122,6 +122,20 @@ private:
         return parseExpr();
     }
 
+    SourceLocation prevLoc() { return pos_ == 0 ? currentLoc() : tokens_[pos_ - 1].location(); }
+
+    // True when the current token starts on the same source line as the token before it.
+    bool onSameLineAsPrevious() {
+        if (pos_ == 0) return false;
+        const Token& prev = tokens_[pos_ - 1];
+        const Token& cur = tokens_[pos_];
+        const char* a = prev.text().data() + prev.text().size();
+        const char* b = cur.text().data();
+        if (!a || !b || b < a) return true;
+        for (const char* p = a; p < b; ++p) if (*p == '\n') return false;
+        return true;
+    }
+
     // `from` is contextual: an import only when followed by a module path.
     bool isFromImportStart() {
         return current().kind() == TokenKind::Identifier && current().text() == "from" &&

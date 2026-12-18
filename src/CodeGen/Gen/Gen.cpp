@@ -750,9 +750,8 @@ private:
         fs_->slots[e] = slot;
         if (registerDrop && needsDropT(e->type) && !e->isBorrowedBinding) {
             llvm::AllocaInst* flag = entryAlloca(i1(), "live");
-            llvm::BasicBlock& entry = fs_->fn->getEntryBlock();
-            llvm::IRBuilder<> init(&entry, entry.getFirstInsertionPt());
-            init.CreateStore(cbool(false), flag);
+            llvm::IRBuilder<> init(flag->getParent(), std::next(flag->getIterator()));
+            init.CreateStore(cbool(false), flag);       // not live until the variable is initialised
             fs_->flags[e] = flag;
             Cleanup c; c.kind = Cleanup::Drop; c.ty = e->type; c.slot = slot; c.flag = flag;
             fs_->scopes.back().cleanups.push_back(c);

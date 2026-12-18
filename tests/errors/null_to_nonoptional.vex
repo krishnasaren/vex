@@ -1,0 +1,2 @@
+// error[2]: mismatched types: expected int, found null
+fn main() { let x: int = null }

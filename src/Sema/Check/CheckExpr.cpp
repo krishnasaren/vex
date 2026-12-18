@@ -576,6 +576,12 @@ const Type* Checker::checkBinary(ExprNode*& e, BinaryExpr* b, const Type* expect
     }
     if (lt->isError() || rt->isError()) return isCmp ? T_.boolTy() : T_.errorTy();
 
+    // `x == null`: the literal stays of type null instead of adopting x's optional type.
+    if (isCmp) {
+        if (b->right->is(ASTNodeKind::NullLitExpr)) { rt = T_.nullTy(); b->right->sem.type = rt; }
+        if (b->left->is(ASTNodeKind::NullLitExpr))  { lt = T_.nullTy(); b->left->sem.type = lt; }
+    }
+
     const char* name = opSpelling(op);
 
     if (isCmp) {
