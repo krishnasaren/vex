@@ -85,6 +85,7 @@ bool Checker::run(ModuleDecl* entry) {
         if (f != it->second.scope.names.end() && f->second->kind == EntityKind::Fn)
             prog_.mainFn = f->second;
     }
+    if (!failed_ && !diags_.hasErrors()) checkMoves();
     return !failed_ && !diags_.hasErrors();
 }
 

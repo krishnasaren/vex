@@ -391,9 +391,7 @@ const Type* Checker::checkCall(ExprNode*& e, CallExpr* c, const Type* expected) 
             for (auto& arg : c->args) check(arg.value, nullptr);
             return T_.errorTy();
         }
-        unsupported(callee->location(), "method '" + std::string(m->member) + "' on a value of type " + inner->toString());
-        for (auto& arg : c->args) check(arg.value, nullptr);
-        return T_.errorTy();
+        return checkBuiltinMethod(e, c, m, bt, inner);
     }
 
     // ── (expr)(...) ───────────────────────────────────────────────────────────

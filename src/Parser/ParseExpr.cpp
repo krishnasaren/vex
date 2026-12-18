@@ -1218,7 +1218,25 @@ ParseResult<FmtStringExpr*> Parser::parseFmtString(Token fmtTok) {
         FileID fid = srcMgr_.addBuffer(std::move(buf), "<interpolation>");
         const MemoryBuffer* mb = srcMgr_.getBuffer(fid);
         Lexer lexer(*mb, fid, srcMgr_, diags_);
-        Parser sub(lexer.lexAll(), ctx_, srcMgr_, diags_);
+        std::vector<Token> subTokens = lexer.lexAll();
+        {
+            // Re-base the nested tokens onto the real source position of the interpolation so
+            // diagnostics point at the f-string, not at a synthetic buffer.
+            const size_t offset = static_cast<size_t>(exprSrc.data() - src.data());
+            uint32_t line = loc.line();
+            uint32_t col = loc.col() + static_cast<uint32_t>(offset);
+            size_t lastNl = std::string_view::npos;
+            for (size_t k = 0; k < offset; ++k)
+                if (src[k] == '\n') { ++line; lastNl = k; }
+            if (lastNl != std::string_view::npos) col = static_cast<uint32_t>(offset - lastNl);
+            for (auto& tk : subTokens) {
+                SourceLocation tl = tk.location();
+                const uint32_t tline = line + (tl.line() - 1);
+                const uint32_t tcol = tl.line() == 1 ? col + (tl.col() - 1) : tl.col();
+                tk.setLocation(SourceLocation(loc.fileID(), tline, tcol));
+            }
+        }
+        Parser sub(std::move(subTokens), ctx_, srcMgr_, diags_);
         auto e = sub.parseExpr();
         if (!e.ok() || !sub.check(TokenKind::Eof)) {
             if (e.ok()) diags_.report(DiagID::PARSE_UnexpectedToken, loc, "unexpected tokens in '{...}' of formatted string");

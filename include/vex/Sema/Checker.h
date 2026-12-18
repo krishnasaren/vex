@@ -84,6 +84,23 @@ enum class Res : uint8_t {
     CallBuiltin,      // compiler-known function (panic, assert ...)
 };
 
+// Methods the compiler implements itself on built-in types (string, list, array, ...).
+enum class Bi : uint16_t {
+    None = 0,
+    StrLen, StrIsEmpty, StrContains, StrStartsWith, StrEndsWith, StrIndexOf, StrTrim, StrTrimStart,
+    StrTrimEnd, StrUpper, StrLower, StrRepeat, StrReplace, StrSplit, StrCharCount, StrClone,
+    ListLen, ListIsEmpty, ListPush, ListPop, ListClear, ListClone, ListInsert, ListRemove, ListReserve,
+    ListGet, ListFirst, ListLast, ListContains,
+    ArrayLen,
+};
+
+struct BuiltinSig {
+    Bi                       id = Bi::None;
+    std::vector<const Type*> params;
+    const Type*              ret = nullptr;
+    bool                     mutating = false;     // needs a mutable receiver
+};
+
 struct FieldInfo {
     std::string_view name;
     const Type*      type = nullptr;
@@ -154,6 +171,7 @@ public:
 
     // Checks `entry` and, first, every module it imports. Returns false on errors.
     bool run(ModuleDecl* entry);
+    bool checkMoves();               // use-after-move analysis over every checked function
 
 private:
     struct Scope {
@@ -258,6 +276,8 @@ private:
     const Type* checkVariantCall(ExprNode*& e, CallExpr* c, AggInfo* a, const VariantInfo* v, SourceLocation loc);
     const Type* checkIndirectCall(ExprNode*& e, CallExpr* c, const Type* ft, SourceLocation loc);
     const Type* checkConversionCall(ExprNode*& e, CallExpr* c, const Type* target);
+    bool        builtinSig(const Type* recv, std::string_view name, BuiltinSig& out);
+    const Type* checkBuiltinMethod(ExprNode*& e, CallExpr* c, MemberExpr* m, const Type* bt, const Type* inner);
     bool        isLvalue(ExprNode* e, bool requireMutable, SourceLocation loc);
     bool        exprIsMutablePlace(ExprNode* e);
 

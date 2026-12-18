@@ -206,6 +206,26 @@ bool needsDrop(const Type* t) {
     }
 }
 
+bool isMoveOnly(const Type* t) {
+    static thread_local std::unordered_map<const Type*, bool> cache;
+    auto it = cache.find(t);
+    if (it != cache.end()) return it->second;
+    cache[t] = false;                       // cycle guard for recursive types
+    bool r = false;
+    switch (t->kind) {
+    case TypeKind::List: case TypeKind::Map: case TypeKind::Set: case TypeKind::Owned: case TypeKind::Any:
+        r = true; break;
+    case TypeKind::Optional: case TypeKind::Array: r = isMoveOnly(t->elem); break;
+    case TypeKind::Tuple: for (auto* e : t->elems) r = r || isMoveOnly(e); break;
+    case TypeKind::Struct: case TypeKind::Enum:
+        r = t->hasDeinit;
+        for (auto* m : t->memberTypes) r = r || isMoveOnly(m);
+        break;
+    default: break;
+    }
+    return cache[t] = r;
+}
+
 bool isImplicitlyConvertible(const Type* from, const Type* to) {
     if (from == to) return true;
     if (from->isError() || to->isError()) return true;      // already reported

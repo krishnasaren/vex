@@ -159,6 +159,9 @@ private:
 bool isCopyType(const Type* t);
 // Does destroying a value of this type require running code (freeing memory, deinit)?
 bool needsDrop(const Type* t);
+// Move-only values (lists, maps, sets, owning pointers and anything containing them) cannot be
+// copied implicitly: reading one by value moves it out of its variable.
+bool isMoveOnly(const Type* t);
 // Can an expression of type `from` be used where `to` is expected without a cast?
 // Implements RULE T7 (safe numeric widening), T6 (T -> T?), and never -> anything.
 bool isImplicitlyConvertible(const Type* from, const Type* to);

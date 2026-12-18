@@ -215,25 +215,7 @@ private:
 
     bool needsDropT(const Type* t) { return needsDrop(t); }
 
-    bool moveOnly(const Type* t) {
-        auto it = moveCache_.find(t);
-        if (it != moveCache_.end()) return it->second;
-        moveCache_[t] = 0;        // cycle guard
-        bool r = false;
-        switch (t->kind) {
-        case TypeKind::List: case TypeKind::Map: case TypeKind::Set: case TypeKind::Owned: case TypeKind::Any:
-            r = true; break;
-        case TypeKind::Optional: case TypeKind::Array: r = moveOnly(t->elem); break;
-        case TypeKind::Tuple: for (auto* e : t->elems) r = r || moveOnly(e); break;
-        case TypeKind::Struct: case TypeKind::Enum:
-            r = t->hasDeinit;
-            for (auto* m : t->memberTypes) r = r || moveOnly(m);
-            break;
-        default: break;
-        }
-        moveCache_[t] = r;
-        return r;
-    }
+    bool moveOnly(const Type* t) { return isMoveOnly(t); }
 
     bool needsRetain(const Type* t) {
         auto it = retainCache_.find(t);
@@ -1218,7 +1200,7 @@ private:
         const Type* t = s->sem.type;
         AggInfo* a = aggOf(t);
         llvm::Value* slot = entryAlloca(lty(t), "lit");
-        B.CreateStore(llvm::Constant::getNullValue(lty(t)), slot);
+        B.CreateStore(zeroOf(t), slot);
         llvm::Value* spread = nullptr;
         if (s->spreadFrom) spread = spill(expr(s->spreadFrom, false).v, "spread");
         std::vector<bool> given(a->fields.size(), false);
@@ -1256,11 +1238,11 @@ private:
             return {agg, true};
         }
         if (t->kind != TypeKind::List) { fail(l->location(), "list literal of type " + t->toString()); return {}; }
-        // dynamic list: allocate a vector and push each element
+        // dynamic list: initialise in place, reserve, push each element
         llvm::Value* slot = entryAlloca(listTy_, "list");
-        uint64_t esz = sizeOf(t->elem);
-        llvm::Value* v = B.CreateCall(rt("vex_vec_with_capacity", listTy_, {i64(), i64()}), {ci64(esz), ci64(l->elements.size())});
-        B.CreateStore(v, slot);
+        B.CreateStore(zeroOf(t), slot);
+        if (!l->elements.empty())
+            B.CreateCall(rt("vex_list_reserve", llvm::Type::getVoidTy(C), {ptrTy(), i64()}), {slot, ci64(l->elements.size())});
         for (auto* el : l->elements) {
             llvm::Value* ev = expr(el, true).v;
             B.CreateCall(rt("vex_vec_push", llvm::Type::getVoidTy(C), {ptrTy(), ptrTy()}), {slot, spill(ev, "elem")});
@@ -1363,6 +1345,16 @@ private:
             case TokenKind::LessEq: return B.CreateFCmpOLE(l, r);
             case TokenKind::Greater: return B.CreateFCmpOGT(l, r);
             default: return B.CreateFCmpOGE(l, r);
+            }
+        }
+        if (t->isStr() && op != TokenKind::Eq && op != TokenKind::NotEq) {
+            llvm::Value* cmp = callStr("vex_str_cmp", i32(), {}, l, {B.CreateExtractValue(r, 0), B.CreateExtractValue(r, 1)});
+            llvm::Value* zero = ci32(0);
+            switch (op) {
+            case TokenKind::Less: return B.CreateICmpSLT(cmp, zero);
+            case TokenKind::LessEq: return B.CreateICmpSLE(cmp, zero);
+            case TokenKind::Greater: return B.CreateICmpSGT(cmp, zero);
+            default: return B.CreateICmpSGE(cmp, zero);
             }
         }
         if (t->isStr()) {
@@ -1663,6 +1655,240 @@ private:
         return v;
     }
 
+
+    // ═══════════════════════════════════════════════════════════════════════════
+    // Zero values and compiler-known methods
+    // ═══════════════════════════════════════════════════════════════════════════
+
+    // The value of a type before initialisation (RULE SI2). Lists carry their element size
+    // from the start so `push` works on a freshly declared list.
+    llvm::Constant* zeroOf(const Type* t) {
+        llvm::Type* lt = lty(t);
+        switch (t->kind) {
+        case TypeKind::List:
+            return llvm::ConstantStruct::get(listTy_, {llvm::ConstantPointerNull::get(ptrTy()), ci64(0), ci64(0), ci64(sizeOf(t->elem))});
+        case TypeKind::Struct: {
+            AggInfo* a = aggOf(t);
+            if (!a || a->isUnion || a->fields.empty()) return llvm::Constant::getNullValue(lt);
+            std::vector<llvm::Constant*> el;
+            for (auto& f : a->fields) el.push_back(zeroOf(f.type));
+            return llvm::ConstantStruct::get(llvm::cast<llvm::StructType>(lt), el);
+        }
+        case TypeKind::Tuple: {
+            std::vector<llvm::Constant*> el;
+            for (auto* e : t->elems) el.push_back(zeroOf(e));
+            return llvm::ConstantStruct::get(llvm::cast<llvm::StructType>(lt), el);
+        }
+        case TypeKind::Array: {
+            std::vector<llvm::Constant*> el(t->count, zeroOf(t->elem));
+            return llvm::ConstantArray::get(llvm::cast<llvm::ArrayType>(lt), el);
+        }
+        default:
+            return llvm::Constant::getNullValue(lt);
+        }
+    }
+
+    llvm::Value* listLen(llvm::Value* lp) { return B.CreateLoad(i64(), B.CreateStructGEP(listTy_, lp, 1)); }
+    llvm::Value* listData(llvm::Value* lp) { return B.CreateLoad(ptrTy(), B.CreateStructGEP(listTy_, lp, 0)); }
+
+    llvm::Value* splitStrArg(llvm::Value* s, std::vector<llvm::Value*>& out) {
+        out.push_back(B.CreateExtractValue(s, 0));
+        out.push_back(B.CreateExtractValue(s, 1));
+        return s;
+    }
+
+    // Calls a runtime function taking only `str` arguments (each split into two scalars).
+    llvm::Value* callStrN(const char* name, llvm::Type* ret, std::vector<llvm::Value*> strs, std::vector<llvm::Value*> extra = {}) {
+        std::vector<llvm::Type*> pts;
+        std::vector<llvm::Value*> args;
+        for (auto* s : strs) { splitStrArg(s, args); pts.push_back(ptrTy()); pts.push_back(i64()); }
+        for (auto* x : extra) { args.push_back(x); pts.push_back(x->getType()); }
+        return B.CreateCall(rt(name, ret, pts), args);
+    }
+
+    // A list element copied out of the list: retained when it is reference counted.
+    llvm::Value* copyElem(llvm::Value* ep, const Type* el, SourceLocation loc) {
+        llvm::Value* v = loadFrom(ep, el);
+        if (needsDropT(el)) {
+            if (moveOnly(el)) fail(loc, "cannot copy a non-Copy list element; use 'remove'/'pop' to take it out");
+            else retainVal(v, el);
+        }
+        return v;
+    }
+
+    Val genBuiltin(ExprNode* e, CallExpr* c) {
+        auto* m = c->callee->as<MemberExpr>();
+        const Bi id = (Bi)e->sem.index;
+        const Type* rt_ = e->sem.type;
+        const Type* recvTy = derefOf(m->base->sem.type);
+        auto borrow = [&](size_t i) { return expr(c->args[i].value, false).v; };
+        auto owned = [&](size_t i) { return expr(c->args[i].value, true).v; };
+        auto recvStr = [&]() -> llvm::Value* {
+            if (isPtrToAgg(m->base->sem.type)) return loadFrom(aggregateAddr(m->base), recvTy);
+            return expr(m->base, false).v;
+        };
+        const SourceLocation loc = e->location();
+
+        switch (id) {
+        // ── str ──────────────────────────────────────────────────────────────
+        case Bi::StrLen: return {B.CreateExtractValue(recvStr(), 1), false};
+        case Bi::StrIsEmpty: return {B.CreateICmpEQ(B.CreateExtractValue(recvStr(), 1), ci64(0)), false};
+        case Bi::StrContains:   { auto s = recvStr(); return {callStrN("vex_str_contains", i1(), {s, borrow(0)}), false}; }
+        case Bi::StrStartsWith: { auto s = recvStr(); return {callStrN("vex_str_starts_with", i1(), {s, borrow(0)}), false}; }
+        case Bi::StrEndsWith:   { auto s = recvStr(); return {callStrN("vex_str_ends_with", i1(), {s, borrow(0)}), false}; }
+        case Bi::StrIndexOf: {
+            auto s = recvStr();
+            llvm::Value* r = callStrN("vex_str_index_of", i64(), {s, borrow(0)});
+            llvm::Value* some = B.CreateICmpSGE(r, ci64(0));
+            llvm::Value* o = llvm::Constant::getNullValue(lty(rt_));
+            o = B.CreateInsertValue(o, some, 0);
+            return {B.CreateInsertValue(o, r, 1), false};
+        }
+        case Bi::StrTrim:      return {callStrN("vex_str_trim", strTy_, {recvStr()}), true};
+        case Bi::StrTrimStart: return {callStrN("vex_str_trim_start", strTy_, {recvStr()}), true};
+        case Bi::StrTrimEnd:   return {callStrN("vex_str_trim_end", strTy_, {recvStr()}), true};
+        case Bi::StrUpper:     return {callStrN("vex_str_upper", strTy_, {recvStr()}), true};
+        case Bi::StrLower:     return {callStrN("vex_str_lower", strTy_, {recvStr()}), true};
+        case Bi::StrRepeat:    { auto s = recvStr(); return {callStrN("vex_str_repeat", strTy_, {s}, {borrow(0)}), true}; }
+        case Bi::StrReplace:   { auto s = recvStr(); auto a = borrow(0); auto b = borrow(1); return {callStrN("vex_str_replace", strTy_, {s, a, b}), true}; }
+        case Bi::StrCharCount: return {callStrN("vex_str_char_count", i64(), {recvStr()}), false};
+        case Bi::StrClone: { auto s = recvStr(); retainVal(s, recvTy); return {s, true}; }
+        case Bi::StrSplit: {
+            auto s = recvStr();
+            auto sep = borrow(0);
+            llvm::Value* out = entryAlloca(listTy_, "split");
+            std::vector<llvm::Value*> args{out};
+            splitStrArg(s, args); splitStrArg(sep, args);
+            B.CreateCall(rt("vex_str_split", llvm::Type::getVoidTy(C), {ptrTy(), ptrTy(), i64(), ptrTy(), i64()}), args);
+            return {B.CreateLoad(listTy_, out), true};
+        }
+
+        // ── arrays ───────────────────────────────────────────────────────────
+        case Bi::ArrayLen: return {ci64(recvTy->count), false};
+
+        // ── lists ────────────────────────────────────────────────────────────
+        default: break;
+        }
+
+        llvm::Value* lp = aggregateAddr(m->base);
+        const Type* el = recvTy->elem;
+        const uint64_t esz = el ? sizeOf(el) : 0;
+        auto elemPtr = [&](llvm::Value* idx) { return B.CreateGEP(i8(), listData(lp), B.CreateMul(idx, ci64(esz))); };
+        auto outOfRange = [&](llvm::Value* bad, const char* msg) {
+            auto* ok = newBB("list.ok"); auto* oob = newBB("list.oob");
+            B.CreateCondBr(bad, oob, ok);
+            B.SetInsertPoint(oob);
+            panicAt(loc, msg);
+            B.SetInsertPoint(ok);
+        };
+
+        switch (id) {
+        case Bi::ListLen: return {listLen(lp), false};
+        case Bi::ListIsEmpty: return {B.CreateICmpEQ(listLen(lp), ci64(0)), false};
+        case Bi::ListPush: {
+            llvm::Value* v = owned(0);
+            B.CreateCall(rt("vex_vec_push", llvm::Type::getVoidTy(C), {ptrTy(), ptrTy()}), {lp, spill(v, "elem")});
+            return {};
+        }
+        case Bi::ListPop: {
+            llvm::Value* len = listLen(lp);
+            llvm::Value* slot = entryAlloca(lty(rt_), "pop");
+            B.CreateStore(optNone(rt_), slot);
+            auto* some = newBB("pop.some"); auto* done = newBB("pop.done");
+            B.CreateCondBr(B.CreateICmpNE(len, ci64(0)), some, done);
+            B.SetInsertPoint(some);
+            llvm::Value* last = B.CreateSub(len, ci64(1));
+            llvm::Value* v = loadFrom(elemPtr(last), el);
+            B.CreateStore(last, B.CreateStructGEP(listTy_, lp, 1));
+            B.CreateStore(optSome(v, rt_), slot);
+            B.CreateBr(done);
+            B.SetInsertPoint(done);
+            return {B.CreateLoad(lty(rt_), slot), needsDropT(rt_)};
+        }
+        case Bi::ListClear: {
+            if (needsDropT(el)) {
+                llvm::Value* len = listLen(lp);
+                loop(len, [&](llvm::Value* i) { dropAt(elemPtr(i), el); });
+            }
+            B.CreateStore(ci64(0), B.CreateStructGEP(listTy_, lp, 1));
+            return {};
+        }
+        case Bi::ListClone: {
+            llvm::Value* out = entryAlloca(listTy_, "clone");
+            B.CreateStore(zeroOf(recvTy), out);
+            llvm::Value* len = listLen(lp);
+            B.CreateCall(rt("vex_list_reserve", llvm::Type::getVoidTy(C), {ptrTy(), i64()}), {out, len});
+            llvm::Value* src = listData(lp);
+            llvm::Value* dst = B.CreateLoad(ptrTy(), B.CreateStructGEP(listTy_, out, 0));
+            loop(len, [&](llvm::Value* i) {
+                llvm::Value* off = B.CreateMul(i, ci64(esz));
+                llvm::Value* d = B.CreateGEP(i8(), dst, off);
+                B.CreateStore(loadFrom(B.CreateGEP(i8(), src, off), el), d);
+                retainAt(d, el);
+            });
+            B.CreateStore(len, B.CreateStructGEP(listTy_, out, 1));
+            return {B.CreateLoad(listTy_, out), true};
+        }
+        case Bi::ListInsert: {
+            llvm::Value* idx = borrow(0);
+            llvm::Value* v = owned(1);
+            outOfRange(B.CreateICmpUGT(idx, listLen(lp)), "insert index out of range");
+            B.CreateCall(rt("vex_vec_insert", llvm::Type::getVoidTy(C), {ptrTy(), i64(), ptrTy()}), {lp, idx, spill(v, "elem")});
+            return {};
+        }
+        case Bi::ListRemove: {
+            llvm::Value* idx = borrow(0);
+            outOfRange(B.CreateICmpUGE(idx, listLen(lp)), "remove index out of range");
+            llvm::Value* v = loadFrom(elemPtr(idx), el);
+            B.CreateCall(rt("vex_vec_remove", llvm::Type::getVoidTy(C), {ptrTy(), i64()}), {lp, idx});
+            return {v, needsDropT(el)};
+        }
+        case Bi::ListReserve:
+            B.CreateCall(rt("vex_list_reserve", llvm::Type::getVoidTy(C), {ptrTy(), i64()}), {lp, borrow(0)});
+            return {};
+        case Bi::ListGet: case Bi::ListFirst: case Bi::ListLast: {
+            llvm::Value* len = listLen(lp);
+            llvm::Value* idx = id == Bi::ListGet ? borrow(0)
+                             : id == Bi::ListFirst ? (llvm::Value*)ci64(0) : B.CreateSub(len, ci64(1));
+            llvm::Value* slot = entryAlloca(lty(rt_), "elem.opt");
+            B.CreateStore(optNone(rt_), slot);
+            auto* some = newBB("get.some"); auto* done = newBB("get.done");
+            B.CreateCondBr(B.CreateICmpULT(idx, len), some, done);   // len == 0 wraps `last` to a huge index
+            B.SetInsertPoint(some);
+            B.CreateStore(optSome(copyElem(elemPtr(idx), el, loc), rt_), slot);
+            B.CreateBr(done);
+            B.SetInsertPoint(done);
+            return {B.CreateLoad(lty(rt_), slot), needsDropT(rt_)};
+        }
+        case Bi::ListContains: {
+            llvm::Value* needle = borrow(0);
+            llvm::Value* len = listLen(lp);
+            llvm::Value* found = entryAlloca(i1(), "found");
+            B.CreateStore(cbool(false), found);
+            auto* head = newBB("has.head"); auto* body = newBB("has.body");
+            auto* step = newBB("has.step"); auto* done = newBB("has.done");
+            llvm::Value* idx = entryAlloca(i64(), "has.i");
+            B.CreateStore(ci64(0), idx);
+            B.CreateBr(head);
+            B.SetInsertPoint(head);
+            llvm::Value* i = B.CreateLoad(i64(), idx);
+            B.CreateCondBr(B.CreateICmpULT(i, len), body, done);
+            B.SetInsertPoint(body);
+            llvm::Value* hit = compare(TokenKind::Eq, loadFrom(elemPtr(i), el), needle, el);
+            B.CreateStore(hit, found);
+            B.CreateCondBr(hit, done, step);
+            B.SetInsertPoint(step);
+            B.CreateStore(B.CreateAdd(i, ci64(1)), idx);
+            B.CreateBr(head);
+            B.SetInsertPoint(done);
+            return {B.CreateLoad(i1(), found), false};
+        }
+        default:
+            fail(loc, "this built-in method");
+            return {};
+        }
+    }
+
     // ═══════════════════════════════════════════════════════════════════════════
     // Calls
     // ═══════════════════════════════════════════════════════════════════════════
@@ -1753,7 +1979,7 @@ private:
         case Res::CallInit: {
             AggInfo* a = aggOf(rt);
             llvm::Value* obj = entryAlloca(lty(rt), "obj");
-            B.CreateStore(llvm::Constant::getNullValue(lty(rt)), obj);
+            B.CreateStore(zeroOf(rt), obj);
             for (auto& f : a->fields)
                 if (f.defaultValue) B.CreateStore(expr(f.defaultValue, true).v, fieldPtr(obj, rt, f.index));
             std::vector<llvm::Value*> args{obj};
@@ -1764,7 +1990,7 @@ private:
         case Res::CallMemberwise: {
             AggInfo* a = aggOf(rt);
             llvm::Value* obj = entryAlloca(lty(rt), "obj");
-            B.CreateStore(llvm::Constant::getNullValue(lty(rt)), obj);
+            B.CreateStore(zeroOf(rt), obj);
             for (size_t i = 0; i < c->args.size() && i < a->fields.size(); ++i)
                 B.CreateStore(expr(c->args[i].value, true).v, fieldPtr(obj, rt, a->fields[i].index));
             return {loadFrom(obj, rt), needsDropT(rt)};
@@ -1795,6 +2021,7 @@ private:
             for (auto& a : c->args) args.push_back(expr(a.value, true).v);
             return finish(B.CreateCall(fty, B.CreateExtractValue(fv, 0), args));
         }
+        case Res::CallBuiltin: return genBuiltin(e, c);
         default:
             fail(e->location(), "this call form");
             return {};
@@ -1919,7 +2146,7 @@ private:
                 if (iv.v) B.CreateStore(iv.v, slot);
                 markLive(en);
             } else {
-                B.CreateStore(llvm::Constant::getNullValue(lty(en->type)), slot);
+                B.CreateStore(zeroOf(en->type), slot);
             }
             flushTemps(mark);
         }
