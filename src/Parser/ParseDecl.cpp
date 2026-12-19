@@ -11,7 +11,32 @@ namespace vex {
 
 // ── Top-level dispatch ────────────────────────────────────────────────────────
 
+static bool isGenericDecl(DeclNode* d) {
+    auto has = [](GenericParamList* g) { return g && !g->empty(); };
+    switch (d->kind()) {
+    case ASTNodeKind::FnDecl: case ASTNodeKind::AsyncFnDecl: case ASTNodeKind::GeneratorFnDecl:
+        return has(d->as<FnDecl>()->generics);
+    case ASTNodeKind::StructDecl: return has(d->as<StructDecl>()->generics);
+    case ASTNodeKind::EnumDecl:   return has(d->as<EnumDecl>()->generics);
+    case ASTNodeKind::ClassDecl:  return has(d->as<ClassDecl>()->generics);
+    case ASTNodeKind::ImplDecl:   return has(d->as<ImplDecl>()->generics);
+    case ASTNodeKind::TraitDecl:  return has(d->as<TraitDecl>()->generics);
+    default: return false;
+    }
+}
+
 ParseResult<DeclNode*> Parser::parseTopLevelDecl() {
+    const size_t startPos = pos_;
+    auto result = parseTopLevelDeclImpl();
+    if (result.ok() && isGenericDecl(result.get())) {
+        std::vector<Token> slice(tokens_.begin() + startPos, tokens_.begin() + pos_);
+        slice.push_back(Token::makeEof(pos_ < tokens_.size() ? tokens_[pos_].location() : currentLoc()));
+        result.get()->srcTokens = ctx_.keepTokens(std::move(slice));
+    }
+    return result;
+}
+
+ParseResult<DeclNode*> Parser::parseTopLevelDeclImpl() {
     Visibility vis = parseVisibility();
 
     TokenKind k = current().kind();

@@ -97,6 +97,11 @@ private:
     // ── Top-level declarations ────────────────────────────────────────────────
 
     ParseResult<DeclNode*>      parseTopLevelDecl();
+public:
+    // Re-parses a declaration from a recorded token slice (generic instantiation).
+    DeclNode* reparseDeclaration() { auto r = parseTopLevelDecl(); return r.ok() ? r.get() : nullptr; }
+private:
+    ParseResult<DeclNode*>      parseTopLevelDeclImpl();
     ParseResult<ImportDecl*>    parseImport();
     ParseResult<FnDecl*>        parseFnDecl(bool isAsync = false,
                                              bool isGenerator = false,

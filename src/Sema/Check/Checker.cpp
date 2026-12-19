@@ -112,6 +112,7 @@ void Checker::checkModule(ModuleDecl* mod) {
     collectModule(mod);
     resolveSignatures(mod);
     checkBodies(mod);
+    drainPending();
 
     modInfo_[mod].checked = true;
     modInfo_[mod].inProgress = false;
@@ -444,9 +445,29 @@ const Type* Checker::resolveType(TypeNode* tn) {
         for (auto* p : f->params) ps.push_back(resolveType(p));
         return T_.fnType(std::move(ps), f->returnType ? resolveType(f->returnType) : T_.voidTy());
     }
-    case ASTNodeKind::GenericType:
-        unsupported(tn->location(), "generic type instantiation");
-        return T_.errorTy();
+    case ASTNodeKind::GenericType: {
+        auto* gt = tn->as<GenericType>();
+        Entity* en = nullptr;
+        if (gt->base && gt->base->is(ASTNodeKind::NamedType)) en = lookup(gt->base->as<NamedType>()->name);
+        else if (gt->base && gt->base->is(ASTNodeKind::QualifiedType)) {
+            auto& seg = gt->base->as<QualifiedType>()->segments;
+            en = lookup(seg.empty() ? std::string_view{} : seg[0]);
+            for (size_t i = 1; en && i < seg.size(); ++i) {
+                if (en->kind != EntityKind::Module) { en = nullptr; break; }
+                auto& ns = modInfo_[en->module].scope.names;
+                auto it = ns.find(seg[i]);
+                en = it == ns.end() ? nullptr : it->second;
+            }
+        }
+        if (!en || en->kind != EntityKind::Type || !en->isGeneric) {
+            err(DiagID::TYPE_Mismatch, tn->location(), "type arguments given to a type that is not generic");
+            return T_.errorTy();
+        }
+        std::vector<const Type*> args;
+        for (auto* a : gt->args) args.push_back(resolveType(a));
+        for (auto* a : args) if (a->isError()) return T_.errorTy();
+        return instantiateAgg(en, args, tn->location());
+    }
     default:
         err(DiagID::PARSE_InvalidType, tn->location(), "unsupported type expression");
         return T_.errorTy();
@@ -469,8 +490,10 @@ void Checker::resolveSignatures(ModuleDecl* mod) {
             if (!e->isResolved) typeOfEntity(e);
         }
     }
-    for (auto* a : prog_.types_)
+    for (size_t i = 0; i < prog_.types_.size(); ++i) {
+        AggInfo* a = prog_.types_[i];
         if (a->module == mod && !a->resolved) resolveAgg(a);
+    }
 
     // 2. free functions
     for (auto& [name, e] : modInfo_[mod].scope.names) {
@@ -562,11 +585,12 @@ void Checker::addMember(AggInfo* a, DeclNode* m) {
         const Type* ret = fn->returnType ? resolveType(fn->returnType) : T_.voidTy();
         e->type = T_.fnType(std::move(ps), ret);
         e->linkName = fn->isExtern ? std::string(fn->linkName.empty() ? fn->name : fn->linkName)
-                                   : mangle(a->name, fn->name);
+                                   : mangle(a->type->toString(), fn->name);
         if (a->methods.count(fn->name))
             err(DiagID::SEMA_AmbiguousName, fn->location(), "method '" + std::string(fn->name) + "' is defined twice");
         a->methods[fn->name] = e;
         prog_.functions.push_back(e);
+        if (a->isInstance) { e->scope = a->scope; if (fn->body) pending_.push_back({e, a}); }
         break;
     }
     case ASTNodeKind::InitDecl: {
@@ -586,9 +610,10 @@ void Checker::addMember(AggInfo* a, DeclNode* m) {
             ps.push_back(pt);
         }
         e->type = T_.fnType(std::move(ps), a->type);
-        e->linkName = mangle(a->name, "init" + std::to_string(a->inits.size()));
+        e->linkName = mangle(a->type->toString(), "init" + std::to_string(a->inits.size()));
         a->inits.push_back(e);
         prog_.functions.push_back(e);
+        if (a->isInstance) { e->scope = a->scope; pending_.push_back({e, a}); }
         break;
     }
     case ASTNodeKind::DeinitDecl: {
@@ -596,10 +621,11 @@ void Checker::addMember(AggInfo* a, DeclNode* m) {
         Entity* e = prog_.newEntity(EntityKind::Fn, "deinit");
         e->decl = de; e->module = curModule_; e->owner = a; e->selfMode = 3;
         e->type = T_.fnType({T_.refTo(a->type, true)}, T_.voidTy());
-        e->linkName = mangle(a->name, "deinit");
+        e->linkName = mangle(a->type->toString(), "deinit");
         a->deinit = e;
         a->type->hasDeinit = true;
         prog_.functions.push_back(e);
+        if (a->isInstance) { e->scope = a->scope; pending_.push_back({e, a}); }
         break;
     }
     case ASTNodeKind::FieldDecl:
@@ -623,12 +649,12 @@ void Checker::resolveAgg(AggInfo* a) {
     ModuleDecl* savedMod = curModule_;
     curModule_ = a->module;
     Scope* savedScope = scope_;
-    scope_ = &modInfo_[a->module].scope;      // names resolve in the type's own module
+    scope_ = a->scope ? static_cast<Scope*>(a->scope) : &modInfo_[a->module].scope;   // the type's own module (or its type-parameter scope)
     struct Restore { Checker* c; Scope* sc; ~Restore() { c->scope_ = sc; } } restore{this, savedScope};
 
     if (a->decl->is(ASTNodeKind::StructDecl)) {
         auto* sd = a->decl->as<StructDecl>();
-        if (sd->generics && !sd->generics->empty()) { curSelf_ = savedSelf; curModule_ = savedMod; return; }
+        if (sd->generics && !sd->generics->empty() && !a->isInstance) { curSelf_ = savedSelf; curModule_ = savedMod; return; }
         for (auto* m : sd->members) {
             if (!m->is(ASTNodeKind::FieldDecl)) continue;
             auto* f = m->as<FieldDecl>();
@@ -654,7 +680,7 @@ void Checker::resolveAgg(AggInfo* a) {
         fn_ = savedFn;
     } else if (a->decl->is(ASTNodeKind::EnumDecl)) {
         auto* ed = a->decl->as<EnumDecl>();
-        if (ed->generics && !ed->generics->empty()) { curSelf_ = savedSelf; curModule_ = savedMod; return; }
+        if (ed->generics && !ed->generics->empty() && !a->isInstance) { curSelf_ = savedSelf; curModule_ = savedMod; return; }
         a->enumBase = ed->baseType ? resolveType(ed->baseType) : T_.intTy(32, true);
         int64_t next = 0;
         bool anyPayload = false;
@@ -705,9 +731,10 @@ void Checker::checkBodies(ModuleDecl* mod) {
         if (e->kind == EntityKind::Fn && e->module == mod && !e->isGeneric && e->fn && e->fn->body)
             checkFnBody(e, nullptr);
     }
-    // methods, inits and deinit of every type of this module
-    for (auto* a : prog_.types_) {
-        if (a->module != mod) continue;
+    // methods, inits and deinit of every type of this module (instances are queued separately)
+    for (size_t ti = 0; ti < prog_.types_.size(); ++ti) {
+        AggInfo* a = prog_.types_[ti];
+        if (a->module != mod || a->isInstance) continue;
         const Type* savedSelf = curSelf_;
         curSelf_ = a->type;
         for (auto& [n, m] : a->methods)

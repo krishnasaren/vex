@@ -204,7 +204,7 @@ bool Sema::run(ModuleDecl* mod) {
 
     // Phase 2: name resolution, type checking, implicit conversions, exhaustiveness
     {
-        sema::Checker checker(ctx_.diags(), ctx_.astCtx(), *program_);
+        sema::Checker checker(ctx_.diags(), ctx_.astCtx(), *program_, ctx_.vexCtx().srcMgr());
         if (!checker.run(mod)) return false;
     }
 

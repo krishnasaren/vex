@@ -35,6 +35,7 @@ const Type* Checker::checkCoerce(ExprNode*& e, const Type* target, std::string_v
 }
 
 const Type* Checker::check(ExprNode*& e, const Type* expected) {
+    if (e->sem.prechecked && e->sem.type) return e->sem.type;   // typed earlier (generic argument inference)
     const Type* t = checkInner(e, expected);
     if (!t) t = T_.errorTy();
     e->sem.type = t;
@@ -387,8 +388,20 @@ const Type* Checker::checkStructLit(ExprNode*& e, StructLitExpr* s, const Type* 
         auto name = tn->as<IdentExpr>()->name;
         if (name == "Self" && curSelf_) t = curSelf_;
         else if (Entity* en = lookup(name); en && en->kind == EntityKind::Type) {
-            if (en->isGeneric) { unsupported(s->location(), "generic struct literal"); return T_.errorTy(); }
-            t = typeOfEntity(en);
+            if (en->isGeneric) {
+                if (!s->typeArgs.empty()) {
+                    std::vector<const Type*> targs;
+                    for (auto* ta : s->typeArgs) targs.push_back(resolveType(ta));
+                    t = instantiateAgg(en, targs, s->location());
+                } else if (expected && expected->isNominal() && expected->templateDecl == en->decl) {
+                    t = expected;                       // Stack { ... } where a Stack<T> is expected
+                } else {
+                    err(DiagID::TYPE_CannotInfer, s->location(), "cannot infer the type arguments of '" + std::string(name) + "'; write " + std::string(name) + "<...> { ... }");
+                    return T_.errorTy();
+                }
+            } else {
+                t = typeOfEntity(en);
+            }
         }
         else { err(DiagID::SEMA_UndefinedName, tn->location(), "unknown type '" + std::string(name) + "'"); return T_.errorTy(); }
     } else if (tn && tn->is(ASTNodeKind::MemberExpr)) {

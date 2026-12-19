@@ -201,6 +201,7 @@ public:
 
     ExprNode*                  typeName  = nullptr; // the struct type
     std::vector<StructLitField> fields;
+    std::vector<TypeNode*> typeArgs;   // Name<A, B> { ... }
     ExprNode*                  spreadFrom = nullptr; // { ...other, field: val }
 };
 

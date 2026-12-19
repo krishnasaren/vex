@@ -171,6 +171,25 @@ ParseResult<ExprNode*> Parser::parsePostfix(ExprNode* base) {
                 }
                 ++offset;
             }
+            if (closed && peek(offset + 1).kind() == TokenKind::LBrace && !noStructLit_ &&
+                base->is(ASTNodeKind::IdentExpr)) {
+                // generic struct literal:  Pair<int, str> { first: 1, second: "x" }
+                advance(); // '<'
+                std::vector<TypeNode*> targs;
+                while (!check(TokenKind::Greater) && !atEnd()) {
+                    auto type = parseType();
+                    if (!type.ok()) return ParseResult<ExprNode*>::error();
+                    targs.push_back(type.get());
+                    if (!match(TokenKind::Comma)) break;
+                }
+                if (!expectConsume(TokenKind::Greater, "expected '>' after type arguments"))
+                    return ParseResult<ExprNode*>::error();
+                auto lit = parseStructLiteral(base);
+                if (!lit.ok()) return lit;
+                if (lit.get()->is(ASTNodeKind::StructLitExpr)) lit.get()->as<StructLitExpr>()->typeArgs = targs;
+                base = lit.get();
+                continue;
+            }
             if (closed && peek(offset + 1).kind() == TokenKind::LParen) {
                 auto loc = currentLoc();
                 advance(); // '<'

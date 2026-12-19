@@ -16,6 +16,7 @@
 #include "vex/Sema/Types.h"
 
 #include <deque>
+#include <map>
 #include <functional>
 #include <memory>
 #include <string>
@@ -66,6 +67,10 @@ struct Entity {
     // Receiver convention for instance methods: 0 = static, 1 = self (move/copy),
     // 2 = &self, 3 = &mut self
     uint8_t          selfMode = 0;
+    // generics
+    void*            scope = nullptr;                    // instantiated entities resolve names in this scope
+    std::map<std::vector<const Type*>, Entity*>      instances;       // generic fn -> instantiations
+    std::map<std::vector<const Type*>, const Type*>  typeInstances;   // generic type -> instantiations
 };
 
 // How an expression was resolved (SemInfo::kind).
@@ -133,6 +138,8 @@ struct AggInfo {
     bool             isConstEnum = false;   // no payloads: plain integer
     bool             isUnion = false;
     bool             resolved = false;
+    bool             isInstance = false;     // instantiated from a generic declaration
+    void*            scope = nullptr;        // scope binding the type parameters
     Entity*          typeEntity = nullptr;   // the Type entity naming this aggregate
 
     bool isConstEnumLike() const {
@@ -166,8 +173,8 @@ struct Program {
 
 class Checker {
 public:
-    Checker(DiagnosticEngine& diags, ASTContext& astCtx, Program& program)
-        : diags_(diags), ast_(astCtx), prog_(program), T_(program.types) {}
+    Checker(DiagnosticEngine& diags, ASTContext& astCtx, Program& program, SourceManager& sources)
+        : diags_(diags), ast_(astCtx), prog_(program), T_(program.types), srcMgr_(sources) {}
 
     // Checks `entry` and, first, every module it imports. Returns false on errors.
     bool run(ModuleDecl* entry);
@@ -200,6 +207,7 @@ private:
     ASTContext&       ast_;
     Program&          prog_;
     TypeContext&      T_;
+    SourceManager&    srcMgr_;
     bool              failed_ = false;
 
     std::unordered_map<ModuleDecl*, ModuleInfo> modInfo_;
@@ -220,6 +228,29 @@ private:
     void resolveAgg(AggInfo* a);
     void checkBodies(ModuleDecl* mod);
     void checkFnBody(Entity* fn, AggInfo* owner);
+
+    // ── generics ──────────────────────────────────────────────────────────────
+    struct GenericSig {
+        std::vector<std::string_view> names;
+        std::vector<const Type*>      paramTypes;   // may mention Param types
+        const Type*                   ret = nullptr;
+        bool                          done = false;
+    };
+    struct Pending { Entity* fn; AggInfo* owner; };
+    std::unordered_map<Entity*, GenericSig> genericSigs_;
+    std::deque<Pending> pending_;
+
+    bool        containsParam(const Type* t) const;
+    bool        unify(const Type* pattern, const Type* actual, std::vector<const Type*>& bindings);
+    const Type* substitute(const Type* t, const std::vector<const Type*>& bindings);
+    GenericSig& genericSigOf(Entity* ge);
+    Scope*      newTypeScope(Scope* parent, const std::vector<std::string_view>& names, const std::vector<const Type*>& types);
+    Entity*     instantiateFn(Entity* ge, const std::vector<const Type*>& args, SourceLocation loc);
+    const Type* instantiateAgg(Entity* ge, const std::vector<const Type*>& args, SourceLocation loc);
+    const Type* inferGenericEnum(Entity* ge, std::string_view variant, CallExpr* c, const Type* expected, SourceLocation loc);
+    const Type* checkGenericCall(ExprNode*& e, CallExpr* c, Entity* ge, const Type* expected);
+    void        drainPending();
+    DeclNode*   reparse(DeclNode* templ);
 
     // ── scopes ────────────────────────────────────────────────────────────────
     void pushScope();

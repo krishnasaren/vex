@@ -7,6 +7,7 @@
 
 #include "vex/Core/SourceLocation.h"
 #include <cstdint>
+#include <vector>
 
 namespace vex {
 
@@ -188,9 +189,14 @@ private:
 // ── DeclNode, StmtNode, ExprNode, TypeNode, PatternNode ──────────────────────
 // Category base classes — allow ParseResult<DeclNode*> etc.
 
+class Token;
+
 class DeclNode    : public ASTNode {
 public:
     using ASTNode::ASTNode;
+    // For generic declarations: the tokens they were parsed from, used to re-parse a fresh
+    // AST for every instantiation.
+    const std::vector<Token>* srcTokens = nullptr;
 };
 
 class StmtNode    : public ASTNode {
@@ -206,6 +212,7 @@ struct SemInfo {
     sema::Entity*     entity = nullptr;   // what a name / call / member resolved to
     uint32_t          index  = 0;         // field / variant / tuple index
     uint8_t           kind   = 0;         // sema::Res — how the expression was resolved
+    bool              prechecked = false; // already typed (generic argument inference); skip re-checking
 };
 
 class ExprNode    : public ASTNode {

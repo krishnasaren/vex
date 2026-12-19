@@ -1,0 +1,60 @@
+import std::io
+
+fn maxOf<T>(a: T, b: T) -> T {
+    if a > b {
+        return a
+    }
+    return b
+}
+
+fn swap<A, B>(p: (A, B)) -> (B, A) {
+    return (p.1, p.0)
+}
+
+struct Pair<A, B> {
+    first: A
+    second: B
+
+    fn swapped(&self) -> Pair<B, A> {
+        return Pair<B, A> { first: self.second, second: self.first }
+    }
+}
+
+struct Stack<T> {
+    items: []T
+
+    fn push(&mut self, v: T) {
+        self.items.push(v)
+    }
+
+    fn size(&self) -> uint {
+        return self.items.len()
+    }
+}
+
+enum Maybe<T> {
+    Just(T)
+    Nothing
+}
+
+fn describe(m: Maybe<int>) -> str {
+    return match m {
+        Maybe.Just(v) => f"just {v}"
+        Maybe.Nothing => "nothing"
+    }
+}
+
+fn main() {
+    io.println(f"{maxOf(3, 9)} {maxOf(2.5, 1.5)} {maxOf("pear", "apple")}")
+    let s := swap((1, "one"))
+    io.println(f"{s.0} {s.1}")
+    let p := Pair<int, str> { first: 7, second: "seven" }
+    let q := p.swapped()
+    io.println(f"{q.first} {q.second}")
+    var st := Stack<str> { items: [] }
+    st.push("a")
+    st.push("b")
+    io.println(f"size={st.size()}")
+    io.println(describe(Maybe.Just(42)))
+    io.println(describe(Maybe.Nothing))
+}

@@ -357,6 +357,7 @@ set(VEX_SEMA_SOURCES
   src/Sema/Check/CheckStmt.cpp
   src/Sema/Check/CheckBuiltin.cpp
   src/Sema/Check/MoveCheck.cpp
+  src/Sema/Check/CheckGeneric.cpp
   src/Sema/TypeInference.cpp
   src/Sema/BorrowChecker.cpp
   src/Sema/MoveChecker.cpp

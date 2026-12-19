@@ -76,6 +76,7 @@ public:
     std::string_view name;
     DeclNode* decl = nullptr;       // StructDecl / ClassDecl / EnumDecl
     std::vector<const Type*> args;  // generic arguments of a nominal instance
+    DeclNode* templateDecl = nullptr; // the generic declaration this instance (or pattern) came from
 
     // Generic parameter index (Param)
     uint32_t paramIndex = 0;
@@ -99,6 +100,7 @@ public:
     bool isEnum()    const { return kind == TypeKind::Enum; }
     bool isNominal() const { return isStruct() || isClass() || isEnum(); }
     bool isFn()      const { return kind == TypeKind::Fn; }
+    bool isParam()   const { return kind == TypeKind::Param; }
     bool isRef()     const { return kind == TypeKind::Ref; }
 
     // Human-readable spelling used in diagnostics.

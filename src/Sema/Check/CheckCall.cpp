@@ -247,9 +247,7 @@ const Type* Checker::checkIndirectCall(ExprNode*& e, CallExpr* c, const Type* ft
 }
 
 const Type* Checker::checkCall(ExprNode*& e, CallExpr* c, const Type* expected) {
-    (void)expected;
     const SourceLocation loc = e->location();
-    if (!c->typeArgs.empty()) { unsupported(loc, "explicit generic arguments"); return T_.errorTy(); }
 
     ExprNode* callee = c->callee;
 
@@ -266,11 +264,23 @@ const Type* Checker::checkCall(ExprNode*& e, CallExpr* c, const Type* expected) 
         callee->sem.entity = en;
         switch (en->kind) {
         case EntityKind::Fn:
+            if (en->isGeneric) return checkGenericCall(e, c, en, expected);
+            if (!c->typeArgs.empty()) { err(DiagID::TYPE_Mismatch, loc, "'" + std::string(name) + "' is not generic"); return T_.errorTy(); }
             callee->sem.kind = (uint8_t)Res::FnRef;
             callee->sem.type = en->type;
             return finishDirect(e, c, en, Res::CallDirect, loc);
         case EntityKind::Type: {
-            if (en->isGeneric) { unsupported(loc, "construction of generic type '" + std::string(name) + "'"); return T_.errorTy(); }
+            if (en->isGeneric) {
+                if (c->typeArgs.empty()) { unsupported(loc, "construction of generic type '" + std::string(name) + "' without type arguments"); return T_.errorTy(); }
+                std::vector<const Type*> targs;
+                for (auto* ta : c->typeArgs) targs.push_back(resolveType(ta));
+                const Type* inst = instantiateAgg(en, targs, loc);
+                AggInfo* ia = aggOf(inst);
+                if (!ia) return T_.errorTy();
+                callee->sem.kind = (uint8_t)Res::TypeName;
+                callee->sem.type = inst;
+                return checkCtorCall(e, c, ia, loc);
+            }
             const Type* t = typeOfEntity(en);
             callee->sem.kind = (uint8_t)Res::TypeName;
             callee->sem.type = t;
@@ -314,6 +324,7 @@ const Type* Checker::checkCall(ExprNode*& e, CallExpr* c, const Type* expected) 
                 Entity* me = it->second;
                 callee->sem.entity = me;
                 if (me->kind == EntityKind::Fn) {
+                    if (me->isGeneric) return checkGenericCall(e, c, me, expected);
                     callee->sem.kind = (uint8_t)Res::FnRef;
                     callee->sem.type = me->type;
                     return finishDirect(e, c, me, Res::CallDirect, loc);
@@ -330,6 +341,17 @@ const Type* Checker::checkCall(ExprNode*& e, CallExpr* c, const Type* expected) 
                 return T_.errorTy();
             }
             if (bname == "Self" && curSelf_ && !be) be = aggOf(curSelf_) ? aggOf(curSelf_)->typeEntity : nullptr;
+            if (be && be->kind == EntityKind::Type && be->isGeneric && be->decl && be->decl->is(ASTNodeKind::EnumDecl)) {
+                const Type* inst = inferGenericEnum(be, m->member, c, expected, loc);
+                if (inst->isError()) { for (auto& arg : c->args) check(arg.value, nullptr); return inst; }
+                AggInfo* ia = aggOf(inst);
+                const VariantInfo* v = ia ? ia->variant(m->member) : nullptr;
+                if (!v) return T_.errorTy();
+                m->base->sem.entity = be;
+                m->base->sem.kind = (uint8_t)Res::TypeName;
+                m->base->sem.type = inst;
+                return checkVariantCall(e, c, ia, v, loc);
+            }
             if (be && be->kind == EntityKind::Type && be->agg) {
                 AggInfo* a = be->agg;
                 resolveAgg(a);
@@ -427,6 +449,23 @@ const Type* Checker::checkMember(ExprNode*& e, MemberExpr* m, const Type* expect
             case EntityKind::Type:   e->sem.kind = (uint8_t)Res::TypeName; return typeOfEntity(me) ? typeOfEntity(me) : T_.errorTy();
             default:                 e->sem.kind = (uint8_t)Res::ModuleName; return T_.voidTy();
             }
+        }
+        if (be && be->kind == EntityKind::Type && be->isGeneric && be->decl && be->decl->is(ASTNodeKind::EnumDecl)) {
+            const Type* inst = inferGenericEnum(be, m->member, nullptr, expected, e->location());
+            if (inst->isError()) return inst;
+            AggInfo* ia = aggOf(inst);
+            const VariantInfo* v = ia ? ia->variant(m->member) : nullptr;
+            if (!v) return T_.errorTy();
+            m->base->sem.entity = be;
+            m->base->sem.kind = (uint8_t)Res::TypeName;
+            m->base->sem.type = inst;
+            if (!v->payload.empty()) {
+                err(DiagID::TYPE_WrongArgCount, e->location(), "variant '" + std::string(v->name) + "' needs " + std::to_string(v->payload.size()) + " argument(s)");
+                return inst;
+            }
+            e->sem.kind = (uint8_t)Res::UnitVariant;
+            e->sem.index = v->index;
+            return inst;
         }
         if (be && be->kind == EntityKind::Type && be->agg) {
             AggInfo* a = be->agg;
