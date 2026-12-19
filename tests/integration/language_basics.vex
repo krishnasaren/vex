@@ -1,0 +1,88 @@
+import std::io
+
+struct Point {
+    x: int
+    y: int
+
+    fn sum(&self) -> int {
+        return self.x + self.y
+    }
+
+    fn scale(&mut self, k: int) {
+        self.x *= k
+        self.y *= k
+    }
+
+    static fn origin() -> Point {
+        return Point { x: 0, y: 0 }
+    }
+}
+
+enum Color {
+    Red
+    Green
+    Blue
+}
+
+enum Shape {
+    Circle(float)
+    Rect(float, float)
+    Empty
+}
+
+fn fib(n: int) -> int {
+    if n < 2 {
+        return n
+    }
+    return fib(n - 1) + fib(n - 2)
+}
+
+fn area(s: Shape) -> float {
+    return match s {
+        Shape.Circle(r) => 3.0 * r * r
+        Shape.Rect(w, h) => w * h
+        Shape.Empty => 0.0
+    }
+}
+
+fn name(c: Color) -> str {
+    return match c {
+        Color.Red => "red"
+        Color.Green => "green"
+        Color.Blue => "blue"
+    }
+}
+
+fn main() {
+    var total := 0
+    for i in 0..10 {
+        total += i
+    }
+    io.println(f"total = {total}")
+
+    var n := 5
+    while n > 0 {
+        n -= 1
+        if n == 2 {
+            skip
+        }
+        io.println(f"n = {n}")
+    }
+
+    io.println(f"fib(10) = {fib(10)}")
+
+    var p := Point { x: 3, y: 4 }
+    io.println(f"sum = {p.sum()}")
+    p.scale(2)
+    io.println(f"scaled = ({p.x}, {p.y})")
+    let o := Point.origin()
+    io.println(f"origin = ({o.x}, {o.y})")
+
+    io.println(f"{name(Color.Green)} {name(Color.Blue)}")
+    io.println(f"circle {area(Shape.Circle(2.0))} rect {area(Shape.Rect(2.0, 3.5))}")
+
+    let pi := 3.14159
+    io.println(f"pi = {pi:.2} hex = {255:x} padded = {42:5}|")
+    let ok := total > 10 && fib(5) == 5
+    io.println(f"ok = {ok}")
+}

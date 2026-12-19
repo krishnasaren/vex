@@ -55,7 +55,6 @@ enum class TokenKind : uint16_t {
     KW_do,
     KW_loop,
     KW_in,
-    KW_step,
     KW_skip,        // continue
     KW_stop,        // break
     KW_return,
@@ -106,7 +105,6 @@ enum class TokenKind : uint16_t {
 
     // Module system
     KW_import,
-    KW_from,
     KW_type,
     KW_distinct,
 
@@ -124,7 +122,6 @@ enum class TokenKind : uint16_t {
 
     // Concurrency
     KW_select,
-    KW_timeout,
 
     // Inline / asm
     KW_asm,

@@ -1,0 +1,9 @@
+// error[4]: non-exhaustive match on 'Color': missing Blue
+enum Color { Red, Green, Blue }
+fn name(c: Color) -> str {
+    return match c {
+        Color.Red => "r"
+        Color.Green => "g"
+    }
+}
+fn main() { }

@@ -1,0 +1,4 @@
+// error[3]: use of undeclared identifier 'missing'
+fn main() {
+    let a := missing + 1
+}

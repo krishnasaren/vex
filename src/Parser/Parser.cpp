@@ -22,6 +22,23 @@ Parser::Parser(std::vector<Token>  tokens,
     , diags_(diags)
 {}
 
+// Decorators written before a declaration belong to that declaration.
+void Parser::attachDecorators(DeclNode* decl, const std::vector<Decorator*>& decorators) {
+    if (!decl || decorators.empty()) return;
+    std::vector<Decorator*>* target = nullptr;
+    switch (decl->kind()) {
+    case ASTNodeKind::FnDecl: case ASTNodeKind::AsyncFnDecl: case ASTNodeKind::GeneratorFnDecl:
+        target = &decl->as<FnDecl>()->decorators; break;
+    case ASTNodeKind::StructDecl:    target = &decl->as<StructDecl>()->decorators; break;
+    case ASTNodeKind::ClassDecl:     target = &decl->as<ClassDecl>()->decorators; break;
+    case ASTNodeKind::EnumDecl:      target = &decl->as<EnumDecl>()->decorators; break;
+    case ASTNodeKind::TraitDecl:     target = &decl->as<TraitDecl>()->decorators; break;
+    case ASTNodeKind::InterfaceDecl: target = &decl->as<InterfaceDecl>()->decorators; break;
+    default: break;
+    }
+    if (target) target->insert(target->end(), decorators.begin(), decorators.end());
+}
+
 // ── parseModule ───────────────────────────────────────────────────────────────
 
 ModuleDecl* Parser::parseModule(std::string_view moduleName) {
@@ -39,13 +56,7 @@ ModuleDecl* Parser::parseModule(std::string_view moduleName) {
         auto result = parseTopLevelDecl();
         if (result.ok()) {
             auto* decl = result.get();
-            // Attach decorators
-            if (decl->is(ASTNodeKind::FnDecl) ||
-                decl->is(ASTNodeKind::AsyncFnDecl) ||
-                decl->is(ASTNodeKind::GeneratorFnDecl)) {
-                auto* fn = decl->as<FnDecl>();
-                for (auto* d : decorators) fn->decorators.push_back(d);
-            }
+            attachDecorators(decl, decorators);
             // Record special module functions
             if (decl->is(ASTNodeKind::FnDecl)) {
                 auto* fn = decl->as<FnDecl>();
@@ -55,8 +66,15 @@ ModuleDecl* Parser::parseModule(std::string_view moduleName) {
             }
             if (decl->is(ASTNodeKind::ImportDecl))
                 mod->imports.push_back(decl->as<ImportDecl>());
-            else
+            else if (!decl->is(ASTNodeKind::EmptyDecl))
                 mod->decls.push_back(decl);
+            for (auto* extra : pendingDecls_) {
+                if (extra->is(ASTNodeKind::ImportDecl)) mod->imports.push_back(extra->as<ImportDecl>());
+                else if (!extra->is(ASTNodeKind::EmptyDecl)) mod->decls.push_back(extra);
+            }
+            for (auto lib : pendingLinkLibs_) mod->linkLibs.push_back(lib);
+            pendingDecls_.clear();
+            pendingLinkLibs_.clear();
         } else {
             synchronize();
         }
@@ -352,16 +370,33 @@ std::vector<Parser::ParsedParam> Parser::parseParamList() {
         ParsedParam p;
         p.loc = currentLoc();
 
-        // self  or  &self  (we don't use &mut self in VEX — self is always accessible)
-        if (check(TokenKind::KW_self)) {
-            p.isSelf = true;
-            p.name   = "self";
-            advance();
-            params.push_back(std::move(p));
-            if (!match(TokenKind::Comma)) break;
-            continue;
+        // self | &self | &mut self | self: Type   (RULE: method receivers)
+        {
+            uint32_t n = 0;
+            bool borrow = false, mutBorrow = false;
+            if (check(TokenKind::Amp)) {
+                borrow = true; n = 1;
+                if (peek(1).kind() == TokenKind::Identifier && peek(1).text() == "mut") {
+                    mutBorrow = true; n = 2;
+                }
+            }
+            bool isSelfParam = (n == 0) ? check(TokenKind::KW_self)
+                                        : peek(n).kind() == TokenKind::KW_self;
+            if (isSelfParam) {
+                for (uint32_t i = 0; i <= n; ++i) advance();
+                p.isSelf = true;
+                p.isMut  = mutBorrow;
+                p.isBorrow = borrow;
+                p.name   = "self";
+                if (!borrow && match(TokenKind::Colon)) {
+                    auto t = parseType();
+                    if (t.ok()) p.type = t.get();
+                }
+                params.push_back(std::move(p));
+                if (!match(TokenKind::Comma)) break;
+                continue;
+            }
         }
-
         // variadic: ...name: T
         if (match(TokenKind::DotDotDot)) {
             p.isVariadic = true;
@@ -372,6 +407,20 @@ std::vector<Parser::ParsedParam> Parser::parseParamList() {
             if (match(TokenKind::KW_move)) {
                 p.isMut = true;
             }
+        }
+
+        // destructuring parameter: { x, y }: T   or   (a, b): T
+        if (check(TokenKind::LBrace) || check(TokenKind::LParen)) {
+            auto pat = parsePatternAtom();
+            if (!pat.ok()) { skipToStmtEnd(); break; }
+            p.pattern = pat.get();
+            if (match(TokenKind::Colon)) {
+                auto t = parseType();
+                if (t.ok()) p.type = t.get();
+            }
+            params.push_back(std::move(p));
+            if (!match(TokenKind::Comma)) break;
+            continue;
         }
 
         // parameter name
@@ -394,8 +443,9 @@ std::vector<Parser::ParsedParam> Parser::parseParamList() {
         p.name = ctx_.intern(current().text());
         advance();
 
-        // : Type
+        // : Type   (variadic form:  name: ...T)
         if (match(TokenKind::Colon)) {
+            if (match(TokenKind::DotDotDot)) p.isVariadic = true;
             auto typeRes = parseType();
             if (typeRes.ok()) p.type = typeRes.get();
         }
@@ -427,7 +477,7 @@ TypeNode* Parser::parseReturnType() {
 std::vector<std::string> Parser::parseImportPath() {
     std::vector<std::string> segments;
 
-    if (!check(TokenKind::Identifier)) {
+    if (!check(TokenKind::Identifier) && !current().isKeyword()) {
         expectedError("module name in import path");
         return segments;
     }
@@ -439,7 +489,7 @@ std::vector<std::string> Parser::parseImportPath() {
     while (check(TokenKind::ColonColon)) {
         advance(); // consume ::
 
-        if (!check(TokenKind::Identifier)) {
+        if (!check(TokenKind::Identifier) && !current().isKeyword()) {
             expectedError("module name segment after '::'");
             break;
         }

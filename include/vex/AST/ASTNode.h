@@ -7,6 +7,7 @@
 
 #include "vex/Core/SourceLocation.h"
 #include <cstdint>
+#include <vector>
 
 namespace vex {
 
@@ -39,6 +40,8 @@ enum class ASTNodeKind : uint16_t {
     DistinctDecl,
     VarDecl,
     ConstDecl,
+    StaticAssertDecl,
+    EmptyDecl,        // placeholder left by a #if block whose selected branch is empty
     BitfieldDecl,
     GenericParamList,
     WhereClause,
@@ -48,6 +51,7 @@ enum class ASTNodeKind : uint16_t {
     // ── Statements ───────────────────────────────────────────────────────────
     BlockStmt,
     VarDeclStmt,
+    DeclStmt,
     ExprStmt,
     IfStmt,
     WhileStmt,
@@ -108,6 +112,10 @@ enum class ASTNodeKind : uint16_t {
     PipeExpr,         // x |> f
     RangeExpr,        // a..b  a..=b
     BlockExpr,        // { stmts; expr }
+    TryCatchExpr,     // try { } catch e { } as a value
+    ImplicitMemberExpr, // .Variant — member resolved from the expected type
+    TypeQueryExpr,      // sizeof(T) alignof(T) typeid(T)
+    CoerceExpr,         // implicit conversion inserted by the checker
     ComptimeExpr,
     UnsafeExpr,
     GenericInstExpr,  // Box<int>(42)
@@ -181,9 +189,14 @@ private:
 // ── DeclNode, StmtNode, ExprNode, TypeNode, PatternNode ──────────────────────
 // Category base classes — allow ParseResult<DeclNode*> etc.
 
+class Token;
+
 class DeclNode    : public ASTNode {
 public:
     using ASTNode::ASTNode;
+    // For generic declarations: the tokens they were parsed from, used to re-parse a fresh
+    // AST for every instantiation.
+    const std::vector<Token>* srcTokens = nullptr;
 };
 
 class StmtNode    : public ASTNode {
@@ -191,11 +204,21 @@ public:
     using ASTNode::ASTNode;
 };
 
+namespace sema { class Type; struct Entity; }
+
+// Results of semantic analysis stored on every expression (filled by sema::Checker).
+struct SemInfo {
+    const sema::Type* type   = nullptr;   // the expression's static type (RULE T1)
+    sema::Entity*     entity = nullptr;   // what a name / call / member resolved to
+    uint32_t          index  = 0;         // field / variant / tuple index
+    uint8_t           kind   = 0;         // sema::Res — how the expression was resolved
+    bool              prechecked = false; // already typed (generic argument inference); skip re-checking
+};
+
 class ExprNode    : public ASTNode {
 public:
     using ASTNode::ASTNode;
-    // Type annotation set by the type checker
-    // TypeRef* type_ = nullptr;  (added when type system is built)
+    SemInfo sem;
 };
 
 class TypeNode    : public ASTNode {
@@ -206,6 +229,7 @@ public:
 class PatternNode : public ASTNode {
 public:
     using ASTNode::ASTNode;
+    SemInfo sem;     // sem.type = matched type; sem.index = variant / field index; sem.entity = binding
 };
 
 } // namespace vex

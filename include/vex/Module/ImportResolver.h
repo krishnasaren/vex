@@ -9,6 +9,7 @@
 // vex/Module/ImportResolver.h  — Resolves import statements to file paths
 // ============================================================================
 #include "vex/AST/Decl.h"
+#include <filesystem>
 #include "vex/Core/DiagnosticEngine.h"
 #include "vex/Core/FileManager.h"
 #include <string>
@@ -22,6 +23,10 @@ class ImportResolver {
 public:
     ImportResolver(DiagnosticEngine& diags, FileManager& files)
         : diags_(diags), files_(files) {}
+
+    // Walks up from `startDir` to the nearest directory containing vex.toml or
+    // vexbuild.toml (the project root).  Falls back to `startDir` itself.
+    static std::filesystem::path findProjectRoot(const std::filesystem::path& startDir);
 
     void addSearchPath(std::string_view path);
     void addStdlibPath(std::string_view path);

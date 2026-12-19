@@ -17,6 +17,7 @@ class TypeNode;
 class PatternNode;
 class StmtNode;
 class BlockStmt;
+class TryCatchStmt;
 
 // ── Literal expressions ───────────────────────────────────────────────────────
 
@@ -200,6 +201,7 @@ public:
 
     ExprNode*                  typeName  = nullptr; // the struct type
     std::vector<StructLitField> fields;
+    std::vector<TypeNode*> typeArgs;   // Name<A, B> { ... }
     ExprNode*                  spreadFrom = nullptr; // { ...other, field: val }
 };
 
@@ -215,6 +217,7 @@ public:
     struct LambdaParam {
         std::string_view name;
         TypeNode*        type = nullptr; // optional
+        PatternNode*     pattern = nullptr; // |(a, b)| destructuring parameter
         SourceLocation   loc;
     };
 
@@ -225,6 +228,7 @@ public:
     bool                     isCopyCapture = false;  // copy |...| -> ...
     bool                     isMoveCapture = false;  // move |...| -> ...
     bool                     isAsync       = false;  // async lambda
+    bool                     isGenerator   = false;  // fn*() -> T { yield ... }
 };
 
 // ── Unary expression ──────────────────────────────────────────────────────────
@@ -238,6 +242,7 @@ public:
     TokenKind op;        // !, ~, -, *, &, ++, --
     ExprNode* operand;
     bool      isPostfix = false; // x++ vs ++x
+    bool      isMutBorrow = false; // &mut x
 };
 
 // ── Binary expression ─────────────────────────────────────────────────────────
@@ -445,6 +450,45 @@ public:
         : ExprNode(ASTNodeKind::BlockExpr, loc), block(block) {}
 
     BlockStmt* block;
+};
+
+// try { ... } catch e { ... } used as a value: the value of the block that completes.
+class TryCatchExpr final : public ExprNode {
+public:
+    TryCatchExpr(SourceLocation loc, TryCatchStmt* stmt)
+        : ExprNode(ASTNodeKind::TryCatchExpr, loc), stmt(stmt) {}
+
+    TryCatchStmt* stmt;
+};
+
+// .Variant — enum variant (or static member) named without its type; the type is
+// taken from context (parameter type, declared type, match subject).
+class ImplicitMemberExpr final : public ExprNode {
+public:
+    ImplicitMemberExpr(SourceLocation loc, std::string_view member)
+        : ExprNode(ASTNodeKind::ImplicitMemberExpr, loc), member(member) {}
+
+    std::string_view member;
+};
+
+// sizeof(T) / alignof(T) / typeid(T): compile-time queries about a type.
+class TypeQueryExpr final : public ExprNode {
+public:
+    TypeQueryExpr(SourceLocation loc, std::string_view query, TypeNode* type)
+        : ExprNode(ASTNodeKind::TypeQueryExpr, loc), query(query), type(type) {}
+
+    std::string_view query;   // "sizeof" | "alignof" | "typeid"
+    TypeNode*        type;
+};
+
+// An implicit conversion made explicit by the type checker (numeric widening, T -> T?,
+// null -> T?, &mut T -> &T, never -> T). `sem.type` is the destination type.
+class CoerceExpr final : public ExprNode {
+public:
+    CoerceExpr(SourceLocation loc, ExprNode* inner)
+        : ExprNode(ASTNodeKind::CoerceExpr, loc), inner(inner) {}
+
+    ExprNode* inner;
 };
 
 class ComptimeExpr final : public ExprNode {

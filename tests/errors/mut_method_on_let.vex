@@ -1,0 +1,7 @@
+// error[6]: cannot call a '&mut self' method on 'c' because it is immutable
+struct C { n: int
+    fn bump(&mut self) { self.n += 1 } }
+fn main() {
+    let c := C { n: 0 }
+    c.bump()
+}

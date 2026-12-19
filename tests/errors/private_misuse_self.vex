@@ -1,0 +1,2 @@
+// error[2]: 'self' used outside a method
+fn main() { let s := self }

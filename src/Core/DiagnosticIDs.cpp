@@ -83,6 +83,10 @@ DiagSeverity defaultSeverity(DiagID id) {
     case DiagID::TYPE_AmbiguousOverload:
     case DiagID::TYPE_NoMatchingOverload:
     case DiagID::TYPE_CannotCallAny:
+    case DiagID::TYPE_UnknownMember:
+    case DiagID::TYPE_NotMutable:
+    case DiagID::TYPE_Unsupported:
+    case DiagID::TYPE_MissingReturn:
         return DiagSeverity::Error;
     // Borrow
     case DiagID::BORROW_UseAfterMove:
@@ -151,6 +155,10 @@ const char* diagName(DiagID id) {
     case DiagID::TYPE_Mismatch:            return "type-mismatch";
     case DiagID::TYPE_NotCallable:         return "not-callable";
     case DiagID::TYPE_WrongArgCount:       return "wrong-arg-count";
+    case DiagID::TYPE_UnknownMember:       return "unknown-member";
+    case DiagID::TYPE_NotMutable:          return "not-mutable";
+    case DiagID::TYPE_Unsupported:         return "unsupported";
+    case DiagID::TYPE_MissingReturn:       return "missing-return";
     case DiagID::BORROW_UseAfterMove:      return "use-after-move";
     case DiagID::FLOW_NonExhaustiveMatch:  return "non-exhaustive-match";
     case DiagID::DRIVER_NoInput:           return "no-input";

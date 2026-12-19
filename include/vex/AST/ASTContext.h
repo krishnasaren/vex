@@ -14,6 +14,8 @@
 // ============================================================================
 
 #include "vex/AST/ASTNode.h"
+#include "vex/Lexer/Token.h"
+#include <deque>
 
 #include <cstddef>
 #include <cstdlib>
@@ -211,6 +213,13 @@ public:
         return arena_.bytesAllocated();
     }
 
+    // Keeps the tokens of a generic declaration alive so it can be re-parsed for each
+    // instantiation (monomorphisation, RULE G10).
+    const std::vector<Token>* keepTokens(std::vector<Token> tokens) {
+        tokenSlices_.push_back(std::move(tokens));
+        return &tokenSlices_.back();
+    }
+
 private:
     struct DestructorEntry {
         void* object;
@@ -219,6 +228,7 @@ private:
     };
 
     // Keep the arena alive until all AST destructors have executed.
+    std::deque<std::vector<Token>> tokenSlices_;
     ArenaAllocator arena_;
 
     // Tracks only objects that require destructor calls.

@@ -122,6 +122,7 @@ bool isLiteral(TokenKind k) {
     switch (k) {
     case TokenKind::IntLiteral:   case TokenKind::FloatLiteral:
     case TokenKind::StringLiteral:case TokenKind::RawString:
+    case TokenKind::MultilineStr:
     case TokenKind::FmtString:    case TokenKind::CharLiteral:
     case TokenKind::BoolTrue:     case TokenKind::BoolFalse:
     case TokenKind::Null:

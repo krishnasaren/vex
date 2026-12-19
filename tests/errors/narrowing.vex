@@ -1,0 +1,5 @@
+// error[4]: narrowing needs an explicit cast
+fn main() {
+    let big: int = 70000
+    let small: int16 = big
+}

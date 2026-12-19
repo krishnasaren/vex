@@ -32,6 +32,7 @@ ParseResult<PatternNode*> Parser::parseOrPattern() {
 }
 
 ParseResult<PatternNode*> Parser::parsePatternAtom() {
+    match(TokenKind::KW_let); // optional 'let' before a binding pattern: `let v => ...`
     auto loc = currentLoc();
     TokenKind k = current().kind();
 
@@ -135,11 +136,15 @@ ParseResult<PatternNode*> Parser::parsePatternAtom() {
                           "'::' is only valid in import/from paths; use '.' for enum variants");
             return ParseResult<PatternNode*>::error();
         }
-        // Determine the short name (last segment) for the EnumPattern
-        std::string_view lastName = ctx_.intern(qualName);
+        // Short name (last segment) and, if written, the enum it is qualified with.
         size_t lastDot = qualName.rfind('.');
-        if (lastDot != std::string::npos)
+        std::string_view enumQual;
+        if (lastDot != std::string::npos) {
             name = ctx_.intern(qualName.substr(lastDot + 1));
+            std::string head = qualName.substr(0, lastDot);
+            size_t d2 = head.rfind('.');
+            enumQual = ctx_.intern(d2 == std::string::npos ? head : head.substr(d2 + 1));
+        }
 
         bool looksLikeVariant = (!name.empty() && (name[0] >= 'A' && name[0] <= 'Z'))
                                || lastDot != std::string::npos;
@@ -148,7 +153,8 @@ ParseResult<PatternNode*> Parser::parsePatternAtom() {
             if (check(TokenKind::LParen)) {
                 advance();
                 auto* ep = ctx_.make<EnumPattern>(loc);
-                ep->name = lastName;
+                ep->name = name;
+                ep->enumName = enumQual;
                 while (!check(TokenKind::RParen) && !atEnd()) {
                     EnumFieldPattern efp;
                     efp.loc = currentLoc();
@@ -169,7 +175,7 @@ ParseResult<PatternNode*> Parser::parsePatternAtom() {
                 // Struct-variant pattern: Variant { field: pat, .. }
                 advance();
                 auto* sp = ctx_.make<StructPattern>(loc);
-                sp->typeName = lastName;
+                sp->typeName = name;
                 while (!check(TokenKind::RBrace) && !atEnd()) {
                     if (check(TokenKind::DotDot)) { advance(); sp->hasIgnoreRest=true; break; }
                     StructFieldPattern sfp;
@@ -187,7 +193,8 @@ ParseResult<PatternNode*> Parser::parsePatternAtom() {
                 return ParseResult<PatternNode*>(sp);
             }
             auto* ep = ctx_.make<EnumPattern>(loc);
-            ep->name = lastName;
+            ep->name = name;
+                ep->enumName = enumQual;
             return ParseResult<PatternNode*>(ep);
         }
 

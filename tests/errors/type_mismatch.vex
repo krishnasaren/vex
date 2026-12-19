@@ -1,0 +1,6 @@
+// error[5]: mismatched types: expected int, found str
+fn main() {
+    let x: int = 1
+    var y: int = 2
+    y = "text"
+}

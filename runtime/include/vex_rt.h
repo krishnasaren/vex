@@ -29,6 +29,28 @@ _Noreturn void vex_unreachable(const char* file, uint32_t line);
 typedef struct { const char* ptr; size_t len; } VexStr;
 typedef struct { char* ptr; size_t len; size_t cap; } VexString;
 
+/* Reference-counted language strings (see vex_strrc.c). */
+void       vex_str_retain(VexStr s);
+void       vex_str_release(VexStr s);
+VexStr     vex_str_own(VexStr view);
+VexStr     vex_str_concat2(VexStr a, VexStr b);
+VexStr     vex_str_concat_n(const VexStr* parts, size_t n);
+VexStr     vex_fmt_i64(int64_t v, VexStr spec);
+VexStr     vex_fmt_u64(uint64_t v, VexStr spec);
+VexStr     vex_fmt_f64(double v, VexStr spec);
+VexStr     vex_fmt_bool(bool v, VexStr spec);
+VexStr     vex_fmt_char(uint32_t cp, VexStr spec);
+VexStr     vex_fmt_str(VexStr s, VexStr spec);
+
+int64_t    vex_str_index_of(VexStr hay, VexStr needle);
+VexStr     vex_str_trim(VexStr s);
+VexStr     vex_str_trim_start(VexStr s);
+VexStr     vex_str_trim_end(VexStr s);
+VexStr     vex_str_upper(VexStr s);
+VexStr     vex_str_lower(VexStr s);
+VexStr     vex_str_repeat(VexStr s, uint64_t n);
+VexStr     vex_str_replace(VexStr s, VexStr from, VexStr to);
+uint64_t   vex_str_char_count(VexStr s);
 VexStr     vex_str_from_cstr(const char* s);
 VexStr     vex_str_slice(VexStr s, size_t start, size_t end);
 bool       vex_str_eq(VexStr a, VexStr b);
@@ -73,6 +95,9 @@ bool      vex_file_delete(VexStr path);
 
 /* ── Array / List (dynamic) ───────────────────────────────────────────────── */
 typedef struct { void* ptr; size_t len; size_t cap; size_t elem_size; } VexVec;
+
+void       vex_str_split(VexVec* out, VexStr s, VexStr sep);
+void       vex_list_reserve(VexVec* v, size_t additional);
 
 VexVec  vex_vec_new(size_t elem_size);
 VexVec  vex_vec_with_capacity(size_t elem_size, size_t cap);

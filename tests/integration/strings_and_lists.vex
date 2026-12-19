@@ -1,0 +1,65 @@
+import std::io
+
+struct Bag {
+    items: []str
+    count: int
+
+    fn add(&mut self, s: str) {
+        self.items.push(s)
+        self.count += 1
+    }
+}
+
+fn total(xs: &[]int) -> int {
+    var sum := 0
+    for x in xs {
+        sum += x
+    }
+    return sum
+}
+
+fn main() {
+    let s := "  Hello, World  "
+    let t := s.trim()
+    io.println(f"[{t}] len={t.len()} empty={t.isEmpty()}")
+    io.println(t.upper())
+    io.println(t.lower())
+    io.println(f"{t.contains("World")} {t.startsWith("Hello")} {t.endsWith("x")}")
+    io.println(t.replace("l", "L"))
+    io.println("ab".repeat(3))
+    let idx := t.indexOf("World")
+    io.println(f"idx={idx != null}")
+    io.println(f"chars={"héllo".charCount()} bytes={"héllo".len()}")
+    io.println(f"{"apple" < "banana"} {"b" > "a"} {"x" == "x"}")
+
+    let parts := "a,b,,c".split(",")
+    io.println(f"parts={parts.len()}")
+    for p in parts {
+        io.println(f"<{p}>")
+    }
+
+    var nums: []int = []
+    for i in 0..5 {
+        nums.push(i * i)
+    }
+    io.println(f"nums len={nums.len()} sum={total(&nums)} third={nums[2]}")
+    let last := nums.pop()
+    io.println(f"popped={last != null} len={nums.len()}")
+    nums.insert(1, 100)
+    let removed := nums.remove(0)
+    io.println(f"removed={removed} first={nums.first() != null} has100={nums.contains(100)} has7={nums.contains(7)}")
+    let dup := nums.clone()
+    nums.clear()
+    io.println(f"cleared={nums.len()} clone={dup.len()}")
+
+    var names := ["x", "y"]
+    names.push("z")
+    var b := Bag { items: [], count: 0 }
+    for n in names {
+        b.add(n + "!")
+    }
+    io.println(f"bag {b.count}: {b.items[0]} {b.items[1]} {b.items[2]}")
+    let words := ["one", "two"]
+    let moved := words
+    io.println(f"{moved.len()}")
+}
