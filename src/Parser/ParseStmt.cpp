@@ -238,9 +238,10 @@ ParseResult<IfStmt*> Parser::parseIfStmt() {
             branch.ifLetPattern = pat.get();
             if (!expectConsume(TokenKind::Assign, "expected '=' in if-let"))
                 return ParseResult<IfStmt*>::error();
-            auto expr = parseExpr();
+            auto expr = parseHeaderExpr();
             if (!expr.ok()) return ParseResult<IfStmt*>::error();
             branch.ifLetExpr = expr.get();
+            branch.condition = expr.get();          // the subject; `ifLetPattern` marks the form
         } else {
             auto cond = parseHeaderExpr();
             if (!cond.ok()) return ParseResult<IfStmt*>::error();
@@ -275,8 +276,8 @@ ParseResult<WhileStmt*> Parser::parseWhileStmt() {
         auto pat = parsePattern();
         if (pat.ok()) stmt->whileLetPat = pat.get();
         expectConsume(TokenKind::Assign, "expected '=' in while-let");
-        auto expr = parseExpr();
-        if (expr.ok()) stmt->whileLetExpr = expr.get();
+        auto expr = parseHeaderExpr();
+        if (expr.ok()) { stmt->whileLetExpr = expr.get(); stmt->condition = expr.get(); }
     } else {
         auto cond = parseHeaderExpr();
         if (cond.ok()) stmt->condition = cond.get();

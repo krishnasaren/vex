@@ -51,6 +51,28 @@ bool Checker::builtinSig(const Type* recv, std::string_view n, BuiltinSig& out) 
     case TypeKind::Array:
         if (n == "len") return set(Bi::ArrayLen, {}, u64);
         return false;
+    case TypeKind::Optional: {
+        const Type* el = recv->elem;
+        if (n == "unwrap")   return set(Bi::OptUnwrap, {}, el);
+        if (n == "unwrapOr") return set(Bi::OptUnwrapOr, {el}, el);
+        if (n == "expect")   return set(Bi::OptExpect, {str}, el);
+        if (n == "isSome")   return set(Bi::OptIsSome, {}, bo);
+        if (n == "isNull")   return set(Bi::OptIsNull, {}, bo);
+        return false;
+    }
+    case TypeKind::Enum: {
+        if (!isResultType(recv)) return false;
+        const Type* t = recv->args[0];
+        const Type* e = recv->args[1];
+        if (n == "isOk")     return set(Bi::ResIsOk, {}, bo);
+        if (n == "isErr")    return set(Bi::ResIsErr, {}, bo);
+        if (n == "unwrap")   return set(Bi::ResUnwrap, {}, t);
+        if (n == "unwrapOr") return set(Bi::ResUnwrapOr, {t}, t);
+        if (n == "expect")   return set(Bi::ResExpect, {str}, t);
+        if (n == "ok")       return set(Bi::ResOk, {}, T_.optionalOf(t));
+        if (n == "err")      return set(Bi::ResErr, {}, T_.optionalOf(e));
+        return false;
+    }
     default:
         return false;
     }

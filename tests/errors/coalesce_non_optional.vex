@@ -1,0 +1,4 @@
+// error[3]: the left side of '??' must be an optional value
+fn main() {
+    let v := 5 ?? 6
+}

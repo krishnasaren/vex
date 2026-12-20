@@ -1,0 +1,16 @@
+twice(3) = 18
+not found: zero
+invalid: -4
+isOk=true isErr=false
+unwrap=20
+fallback=-1
+5 99 6 -1
+true true 5
+if let: 5
+else branch
+21 0
+42
+b is null
+loop 7
+loop 2
+loop 1

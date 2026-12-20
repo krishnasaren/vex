@@ -87,6 +87,8 @@ enum class Res : uint8_t {
     CallVariant,      // Enum.Variant(args)
     CallConvert,      // int(x), float64(x), str(x) ...
     CallBuiltin,      // compiler-known function (panic, assert ...)
+    PropResult,       // expr? on a Result
+    PropOptional,     // expr? on a T?
 };
 
 // Methods the compiler implements itself on built-in types (string, list, array, ...).
@@ -97,6 +99,12 @@ enum class Bi : uint16_t {
     ListLen, ListIsEmpty, ListPush, ListPop, ListClear, ListClone, ListInsert, ListRemove, ListReserve,
     ListGet, ListFirst, ListLast, ListContains,
     ArrayLen,
+    // optionals (T?)
+    OptUnwrap, OptUnwrapOr, OptExpect, OptIsSome, OptIsNull,
+    // Result<T, E>
+    ResIsOk, ResIsErr, ResUnwrap, ResUnwrapOr, ResExpect, ResOk, ResErr,
+    // free functions known to the compiler
+    Panic, Assert,
 };
 
 struct BuiltinSig {
@@ -308,6 +316,12 @@ private:
     const Type* checkIndirectCall(ExprNode*& e, CallExpr* c, const Type* ft, SourceLocation loc);
     const Type* checkConversionCall(ExprNode*& e, CallExpr* c, const Type* target);
     bool        builtinSig(const Type* recv, std::string_view name, BuiltinSig& out);
+    bool        isResultType(const Type* t);
+    Entity*     resultEntity();
+    const Type* checkBuiltinFn(ExprNode*& e, CallExpr* c, std::string_view name);
+    const Type* checkErrorProp(ExprNode*& e, ErrorPropExpr* ep);
+    const Type* checkNullCoalesce(ExprNode*& e, NullCoalesceExpr* nc, const Type* expected);
+    const Type* checkSafeCall(ExprNode*& e, SafeCallExpr* sc);
     const Type* checkBuiltinMethod(ExprNode*& e, CallExpr* c, MemberExpr* m, const Type* bt, const Type* inner);
     bool        isLvalue(ExprNode* e, bool requireMutable, SourceLocation loc);
     bool        exprIsMutablePlace(ExprNode* e);

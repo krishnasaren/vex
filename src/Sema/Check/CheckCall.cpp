@@ -256,6 +256,15 @@ const Type* Checker::checkCall(ExprNode*& e, CallExpr* c, const Type* expected) 
         auto name = callee->as<IdentExpr>()->name;
         Entity* en = lookup(name);
         if (!en) {
+            if (const Type* bt = checkBuiltinFn(e, c, name)) return bt;
+            if (name == "Ok" || name == "Err") {
+                if (Entity* re = resultEntity()) {
+                    const Type* inst = inferGenericEnum(re, name, c, expected, loc);
+                    if (inst->isError()) { for (auto& a : c->args) check(a.value, nullptr); return inst; }
+                    AggInfo* ia = aggOf(inst);
+                    return checkVariantCall(e, c, ia, ia->variant(name), loc);
+                }
+            }
             if (auto* p = primitiveByName(name); p && !p->isVoid() && !p->isNever()) return checkConversionCall(e, c, p);
             err(DiagID::SEMA_UndefinedName, callee->location(), "use of undeclared identifier '" + std::string(name) + "'");
             for (auto& a : c->args) check(a.value, nullptr);
@@ -409,6 +418,7 @@ const Type* Checker::checkCall(ExprNode*& e, CallExpr* c, const Type* expected) 
                 callee->sem.type = f->type;
                 return checkIndirectCall(e, c, f->type, loc);
             }
+            { BuiltinSig probe; if (builtinSig(inner, m->member, probe)) return checkBuiltinMethod(e, c, m, bt, inner); }
             err(DiagID::TYPE_UnknownMember, callee->location(), "type '" + inner->toString() + "' has no method '" + std::string(m->member) + "'");
             for (auto& arg : c->args) check(arg.value, nullptr);
             return T_.errorTy();

@@ -413,6 +413,7 @@ public:
     ExprNode*              base;
     std::string_view       member;
     std::vector<CallArg>   args;
+    bool                   isCall = false;   // a?.f(...) rather than a?.f
 };
 
 class ErrorPropExpr final : public ExprNode {

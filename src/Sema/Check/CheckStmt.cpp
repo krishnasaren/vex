@@ -98,7 +98,14 @@ void Checker::checkStmt(StmtNode* s) {
     case ASTNodeKind::IfStmt: {
         auto* i = s->as<IfStmt>();
         for (auto& br : i->branches) {
-            if (br.ifLetPattern) { unsupported(br.loc, "'if let'"); continue; }
+            if (br.ifLetPattern) {
+                pushScope();
+                const Type* st = check(br.condition, nullptr);
+                checkPattern(br.ifLetPattern, st, false);
+                checkBlock(br.body, true);
+                popScope();
+                continue;
+            }
             checkCoerce(br.condition, T_.boolTy(), "condition");
             checkBlock(br.body, true);
         }
@@ -107,13 +114,19 @@ void Checker::checkStmt(StmtNode* s) {
     }
     case ASTNodeKind::WhileStmt: {
         auto* w = s->as<WhileStmt>();
-        if (w->whileLetPat) { unsupported(s->location(), "'while let'"); break; }
-        checkCoerce(w->condition, T_.boolTy(), "condition");
+        pushScope();
+        if (w->whileLetPat) {
+            const Type* st = check(w->condition, nullptr);
+            checkPattern(w->whileLetPat, st, false);
+        } else {
+            checkCoerce(w->condition, T_.boolTy(), "condition");
+        }
         ++fn_->loopDepth;
         if (!w->label.empty()) fn_->labels.push_back(w->label);
         checkBlock(w->body, true);
         if (!w->label.empty()) fn_->labels.pop_back();
         --fn_->loopDepth;
+        popScope();
         break;
     }
     case ASTNodeKind::DoWhileStmt: {
@@ -351,6 +364,14 @@ static bool isIrrefutable(PatternNode* p) {
 void Checker::checkPattern(PatternNode* p, const Type* subject, bool bindMutable) {
     if (!p) return;
     p->sem.type = subject;
+    // A pattern other than `null` / `_` matched against `T?` matches only a non-null value
+    // and applies to the payload (RULE C3: `if let x = maybe`, `let v => ...`).
+    if (subject->isOptional() && !p->is(ASTNodeKind::WildcardPattern) && !p->is(ASTNodeKind::OrPattern) &&
+        !p->is(ASTNodeKind::GuardPattern) &&
+        !(p->is(ASTNodeKind::LiteralPattern) && p->as<LiteralPattern>()->literal->is(ASTNodeKind::NullLitExpr))) {
+        p->sem.kind = 1;
+        subject = subject->elem;
+    }
     switch (p->kind()) {
     case ASTNodeKind::WildcardPattern: break;
     case ASTNodeKind::BindingPattern: {
@@ -482,6 +503,18 @@ void Checker::checkExhaustive(const Type* subject, const std::vector<MatchArm*>&
         if (arm->pattern && arm->pattern->is(ASTNodeKind::GuardPattern)) continue;
         add(arm->pattern);
     }
+    if (base->isOptional()) {
+        bool hasNull = false, hasSome = false;
+        for (auto* p : pats) {
+            if (p->is(ASTNodeKind::WildcardPattern)) { hasNull = hasSome = true; continue; }
+            if (p->is(ASTNodeKind::LiteralPattern) && p->as<LiteralPattern>()->literal->is(ASTNodeKind::NullLitExpr)) { hasNull = true; continue; }
+            if (isIrrefutable(p)) hasSome = true;
+        }
+        if (hasNull && hasSome) return;
+        err(DiagID::FLOW_NonExhaustiveMatch, loc, std::string("non-exhaustive match on an optional: missing ") + (hasNull ? "a non-null case" : "'null'"));
+        return;
+    }
+
     for (auto* p : pats) if (isIrrefutable(p)) return;
 
     if (base->isBool()) {

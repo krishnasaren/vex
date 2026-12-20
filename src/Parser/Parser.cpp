@@ -80,6 +80,18 @@ ModuleDecl* Parser::parseModule(std::string_view moduleName) {
         }
     }
 
+    // Every module implicitly imports the prelude (Result and friends).
+    {
+        std::string_view path = srcMgr_.getFilePath(mod->location());
+        const bool isPrelude = path.size() >= 11 && path.substr(path.size() - 11) == "prelude.vex";
+        if (!isPrelude) {
+            auto* imp = ctx_.make<ImportDecl>(mod->location());
+            imp->pathSegments = {ctx_.intern("std"), ctx_.intern("prelude")};
+            imp->isOpenImport = true;
+            mod->imports.insert(mod->imports.begin(), imp);
+        }
+    }
+
     return mod;
 }
 

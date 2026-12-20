@@ -174,6 +174,21 @@ private:
             matchArms(m->subject, m->arms, true);
             return;
         }
+        case ASTNodeKind::ErrorPropExpr: expr(e->as<ErrorPropExpr>()->inner, true); return;
+        case ASTNodeKind::NullCoalesceExpr: {
+            auto* n = e->as<NullCoalesceExpr>();
+            expr(n->left, true);
+            MoveState before = *state_;
+            expr(n->right, true);
+            *state_ = merge(before, *state_);
+            return;
+        }
+        case ASTNodeKind::SafeCallExpr: {
+            auto* s = e->as<SafeCallExpr>();
+            expr(s->base, false);
+            for (auto& a : s->args) expr(a.value, true);
+            return;
+        }
         default: return;       // literals, type queries, implicit members, ...
         }
     }
@@ -188,6 +203,10 @@ private:
 
     void callExpr(CallExpr* c, ExprNode* e) {
         const Res kind = (Res)e->sem.kind;
+        if (kind == Res::CallBuiltin && !c->callee->is(ASTNodeKind::MemberExpr)) {   // panic / assert
+            for (auto& a : c->args) expr(a.value, false);
+            return;
+        }
         if (kind == Res::CallMethod || kind == Res::CallBuiltin) {
             auto* m = c->callee->as<MemberExpr>();
             Entity* me = e->sem.entity;
@@ -195,6 +214,7 @@ private:
             const Type* bt = m->base->sem.type;
             const Type* agg = bt;
             while (agg && (agg->kind == TypeKind::Ref || agg->kind == TypeKind::Owned || agg->kind == TypeKind::Shared)) agg = agg->elem;
+            if (kind == CallBuiltin_consumes(e) && agg && isMoveOnly(agg) && bt == agg) byValueSelf = true;
             if (byValueSelf && agg && isMoveOnly(agg) && bt == agg) {
                 expr(m->base, true);
             } else {
@@ -204,7 +224,8 @@ private:
                 bool owned = true;
                 if (kind == Res::CallBuiltin) {
                     Bi id = (Bi)e->sem.index;
-                    owned = (id == Bi::ListPush || id == Bi::ListInsert) && &a == &c->args.back();
+                    owned = ((id == Bi::ListPush || id == Bi::ListInsert) && &a == &c->args.back()) ||
+                            id == Bi::OptUnwrapOr || id == Bi::ResUnwrapOr;
                 }
                 expr(a.value, owned);
             }
@@ -212,6 +233,15 @@ private:
         }
         if (kind == Res::CallIndirect) expr(c->callee, false);
         for (auto& a : c->args) expr(a.value, kind != Res::CallConvert);
+    }
+
+    static Res CallBuiltin_consumes(ExprNode* e) {
+        switch ((Bi)e->sem.index) {
+        case Bi::OptUnwrap: case Bi::OptUnwrapOr: case Bi::OptExpect:
+        case Bi::ResUnwrap: case Bi::ResUnwrapOr: case Bi::ResExpect: case Bi::ResOk: case Bi::ResErr:
+            return Res::CallBuiltin;
+        default: return Res::None;
+        }
     }
 
     // ── statements ────────────────────────────────────────────────────────────

@@ -243,6 +243,7 @@ ParseResult<ExprNode*> Parser::parsePostfix(ExprNode* base) {
             auto* safe = ctx_.make<SafeCallExpr>(loc, base, member);
             // Parse args if followed by (
             if (check(TokenKind::LParen)) {
+                safe->isCall = true;
                 safe->args = parseArgList();
             }
             base = safe;

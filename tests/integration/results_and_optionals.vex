@@ -1,0 +1,99 @@
+import std::io
+
+enum AppError {
+    NotFound(str)
+    Invalid(int)
+}
+
+fn parse(n: int) -> Result<int, AppError> {
+    if n < 0 {
+        return Err(AppError.Invalid(n))
+    }
+    if n == 0 {
+        return Err(AppError.NotFound("zero"))
+    }
+    return Ok(n * 2)
+}
+
+fn describe(e: AppError) -> str {
+    return match e {
+        AppError.NotFound(what) => f"not found: {what}"
+        AppError.Invalid(code) => f"invalid: {code}"
+    }
+}
+
+fn twice(n: int) -> Result<int, AppError> {
+    let a := parse(n)?
+    let b := parse(a)?
+    return Ok(a + b)
+}
+
+fn pick(flag: bool) -> int? {
+    if flag {
+        return 5
+    }
+    return null
+}
+
+fn addOne(flag: bool) -> int? {
+    let v := pick(flag)?
+    return v + 1
+}
+
+struct Node {
+    value: int
+    fn doubled(&self) -> int { return self.value * 2 }
+}
+
+fn main() {
+    match twice(3) {
+        Ok(v) => io.println(f"twice(3) = {v}")
+        Err(e) => io.println(describe(e))
+    }
+    match twice(0) {
+        Ok(v) => io.println(f"ok {v}")
+        Err(e) => io.println(describe(e))
+    }
+    match twice(-4) {
+        Ok(v) => io.println(f"ok {v}")
+        Err(e) => io.println(describe(e))
+    }
+
+    let r := parse(10)
+    io.println(f"isOk={r.isOk()} isErr={r.isErr()}")
+    io.println(f"unwrap={r.unwrap()}")
+    let bad := parse(0)
+    io.println(f"fallback={bad.unwrapOr(-1)}")
+
+    let a := pick(true)
+    let b := pick(false)
+    io.println(f"{a ?? 0} {b ?? 99} {addOne(true) ?? -1} {addOne(false) ?? -1}")
+    io.println(f"{a.isSome()} {b.isNull()} {a.unwrap()}")
+    if let x = a {
+        io.println(f"if let: {x}")
+    }
+    if let y = b {
+        io.println(f"never {y}")
+    } else {
+        io.println("else branch")
+    }
+
+    let n: Node? = Node { value: 21 }
+    let none: Node? = null
+    io.println(f"{n?.value ?? 0} {none?.value ?? 0}")
+    let d := n?.doubled()
+    io.println(f"{d ?? -1}")
+
+    match b {
+        null => io.println("b is null")
+        let v => io.println(f"b = {v}")
+    }
+    var count := 3
+    var maybe: int? = 7
+    while let m = maybe {
+        io.println(f"loop {m}")
+        count -= 1
+        maybe = count > 0 ? count : null
+    }
+    assert(count == 0)
+}

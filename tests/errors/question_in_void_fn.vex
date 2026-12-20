@@ -1,0 +1,5 @@
+// error[4]: '?' on a Result needs the enclosing function to return a Result
+fn parse(n: int) -> Result<int, str> { return Ok(n) }
+fn main() {
+    let v := parse(1)?
+}

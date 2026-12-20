@@ -140,6 +140,9 @@ const Type* Checker::checkInner(ExprNode*& e, const Type* expected) {
     case ASTNodeKind::MatchExpr:     return checkMatchExpr(e, e->as<MatchExpr>(), expected);
     case ASTNodeKind::BlockExpr:     return checkBlockExpr(e->as<BlockExpr>()->block, expected);
     case ASTNodeKind::CoerceExpr:    return e->sem.type;
+    case ASTNodeKind::ErrorPropExpr: return checkErrorProp(e, e->as<ErrorPropExpr>());
+    case ASTNodeKind::NullCoalesceExpr: return checkNullCoalesce(e, e->as<NullCoalesceExpr>(), expected);
+    case ASTNodeKind::SafeCallExpr:  return checkSafeCall(e, e->as<SafeCallExpr>());
     case ASTNodeKind::ComptimeExpr:  return check(e->as<ComptimeExpr>()->inner, expected);
     case ASTNodeKind::UnsafeExpr: {
         bool saved = fn_->inUnsafe;
@@ -739,9 +742,17 @@ const Type* Checker::checkBlockExpr(BlockStmt* b, const Type* expected) {
 }
 
 const Type* Checker::checkIf(ExprNode*& e, IfExpr* i, const Type* expected) {
-    if (i->ifLetPattern) { unsupported(e->location(), "'if let'"); return T_.errorTy(); }
-    checkCoerce(i->condition, T_.boolTy(), "condition");
-    const Type* tt = check(i->thenBranch, expected);
+    const Type* tt;
+    if (i->ifLetPattern) {
+        pushScope();
+        const Type* st = check(i->condition, nullptr);
+        checkPattern(i->ifLetPattern, st, false);
+        tt = check(i->thenBranch, expected);
+        popScope();
+    } else {
+        checkCoerce(i->condition, T_.boolTy(), "condition");
+        tt = check(i->thenBranch, expected);
+    }
     if (!i->elseBranch) return T_.voidTy();
     const Type* et = check(i->elseBranch, expected ? expected : (tt->isNever() ? nullptr : tt));
     return joinTypes(i->thenBranch, tt, i->elseBranch, et, e->location());

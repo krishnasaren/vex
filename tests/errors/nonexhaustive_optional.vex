@@ -1,0 +1,7 @@
+// error[4]: non-exhaustive match on an optional: missing 'null'
+fn main() {
+    let o: int? = 3
+    match o {
+        let v => assert(v == 3)
+    }
+}

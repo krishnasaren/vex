@@ -323,6 +323,7 @@ private:
         llvm::BasicBlock* breakBB = nullptr;
         llvm::BasicBlock* contBB = nullptr;
         size_t scopeDepth = 0;
+        size_t tempMark = 0;
     };
     struct Temp { llvm::Value* v; const Type* ty; };
 
@@ -1082,6 +1083,9 @@ private:
         }
         case ASTNodeKind::ImplicitMemberExpr:
             return {enumUnit(t, e->sem.index), false};
+        case ASTNodeKind::ErrorPropExpr:    return genErrorProp(e, e->as<ErrorPropExpr>());
+        case ASTNodeKind::NullCoalesceExpr: return genNullCoalesce(e, e->as<NullCoalesceExpr>());
+        case ASTNodeKind::SafeCallExpr:     return genSafeCall(e, e->as<SafeCallExpr>());
         case ASTNodeKind::ListExpr:
             return genListLit(e->as<ListExpr>());
         default:
@@ -1615,6 +1619,30 @@ private:
     Val genIfExpr(IfExpr* i) {
         const Type* t = i->sem.type;
         const bool hasValue = !t->isVoid() && !t->isNever() && i->elseBranch;
+        if (i->ifLetPattern) {
+            llvm::Value* slot = hasValue ? entryAlloca(lty(t), "iflet.val") : nullptr;
+            auto* done = newBB("iflet.end");
+            auto* elseBB = newBB("iflet.else");
+            genIfLet(i->condition, i->ifLetPattern, elseBB, done, [&]() {
+                size_t mk = fs_->temps.size();
+                Val v = exprRaw(i->thenBranch, true);
+                if (hasValue && v.v && !terminated()) B.CreateStore(v.v, slot);
+                else if (v.owned && v.v && i->thenBranch->sem.type) dropVal(v.v, i->thenBranch->sem.type);
+                flushTemps(mk);
+            });
+            B.SetInsertPoint(elseBB);
+            if (i->elseBranch) {
+                size_t mk = fs_->temps.size();
+                Val v = exprRaw(i->elseBranch, true);
+                if (hasValue && v.v && !terminated()) B.CreateStore(v.v, slot);
+                else if (v.owned && v.v && i->elseBranch->sem.type) dropVal(v.v, i->elseBranch->sem.type);
+                flushTemps(mk);
+            }
+            branchTo(done);
+            B.SetInsertPoint(done);
+            if (!hasValue) return {};
+            return {B.CreateLoad(lty(t), slot), true};
+        }
         size_t condMark = fs_->temps.size();
         llvm::Value* cond = toBool(expr(i->condition, false).v);
         flushTemps(condMark);             // temporaries of the condition die before the branch
@@ -1717,8 +1745,10 @@ private:
     }
 
     Val genBuiltin(ExprNode* e, CallExpr* c) {
-        auto* m = c->callee->as<MemberExpr>();
         const Bi id = (Bi)e->sem.index;
+        if (id == Bi::Panic || id == Bi::Assert) return genBuiltinFn(e, c, id);
+        auto* m = c->callee->as<MemberExpr>();
+        if (id >= Bi::OptUnwrap && id <= Bi::ResErr) return genOptResBuiltin(e, c, m, id);
         const Type* rt_ = e->sem.type;
         const Type* recvTy = derefOf(m->base->sem.type);
         auto borrow = [&](size_t i) { return expr(c->args[i].value, false).v; };
@@ -1887,6 +1917,245 @@ private:
             fail(loc, "this built-in method");
             return {};
         }
+    }
+
+
+    // ═══════════════════════════════════════════════════════════════════════════
+    // Error handling: ?, ??, ?., Result and optional methods, panic / assert
+    // ═══════════════════════════════════════════════════════════════════════════
+
+    // Drops every temporary that is currently pending on this path (without forgetting them:
+    // the fall-through path still owns and will drop them).
+    void dropPendingTemps(size_t from = 0) {
+        for (size_t i = fs_->temps.size(); i-- > from;) dropVal(fs_->temps[i].v, fs_->temps[i].ty);
+    }
+
+    // Leaves the function with `v`, after running every cleanup.
+    void returnFromHere(llvm::Value* v, bool openDeadBlock = true) {
+        dropPendingTemps();
+        emitCleanupsDownTo(0);
+        if (!v || fs_->retTy->isVoid() || fs_->retTy->isNever() || fs_->ent->isInit) B.CreateRetVoid();
+        else B.CreateRet(v);
+        if (openDeadBlock) ensureInsertPoint();
+    }
+
+    void panicStr(llvm::Value* msg, SourceLocation loc) {
+        B.CreateCall(rt("vex_panic", llvm::Type::getVoidTy(C), {ptrTy(), i64(), ptrTy(), i32()}, true),
+                     {B.CreateExtractValue(msg, 0), B.CreateExtractValue(msg, 1), locFile(loc), locLine(loc)});
+        B.CreateUnreachable();
+    }
+
+    Val genErrorProp(ExprNode* e, ErrorPropExpr* ep) {
+        const Type* ot = ep->inner->sem.type;
+        Val o = exprRaw(ep->inner, true);
+        auto* okBB = newBB("prop.ok");
+        auto* failBB = newBB("prop.fail");
+
+        if ((Res)e->sem.kind == Res::PropResult) {
+            llvm::Value* p = spill(o.v, "prop");
+            EnumLayout& L = enumLayout(ot);
+            llvm::Value* tag = B.CreateLoad(i32(), B.CreateStructGEP(L.ty, p, 0));
+            B.CreateCondBr(B.CreateICmpNE(tag, ci32(0)), failBB, okBB);
+            B.SetInsertPoint(failBB);
+            const Type* rt = fs_->retTy;                      // Result<U, F>: the error moves across unchanged
+            EnumLayout& RL = enumLayout(rt);
+            llvm::Value* ret = entryAlloca(RL.ty, "prop.ret");
+            B.CreateStore(llvm::Constant::getNullValue(RL.ty), ret);
+            B.CreateStore(ci32(1), B.CreateStructGEP(RL.ty, ret, 0));
+            B.CreateStore(loadFrom(variantFieldPtr(p, ot, 1, 0), ot->args[1]), variantFieldPtr(ret, rt, 1, 0));
+            returnFromHere(B.CreateLoad(RL.ty, ret), false);
+            B.SetInsertPoint(okBB);
+            const Type* vt = ot->args[0];
+            return {loadFrom(variantFieldPtr(p, ot, 0, 0), vt), needsDropT(vt)};
+        }
+        // optional: null propagates
+        B.CreateCondBr(optIsSome(o.v, ot), okBB, failBB);
+        B.SetInsertPoint(failBB);
+        returnFromHere(optNone(fs_->retTy), false);
+        B.SetInsertPoint(okBB);
+        return {optPayload(o.v, ot), needsDropT(ot->elem)};
+    }
+
+    Val genNullCoalesce(ExprNode* e, NullCoalesceExpr* n) {
+        const Type* t = e->sem.type;
+        const Type* lt = n->left->sem.type;
+        Val l = exprRaw(n->left, true);
+        llvm::Value* some = optIsSome(l.v, lt);
+        llvm::Value* slot = entryAlloca(lty(t), "coalesce");
+        auto* someBB = newBB("co.some"); auto* noneBB = newBB("co.none"); auto* done = newBB("co.done");
+        B.CreateCondBr(some, someBB, noneBB);
+        B.SetInsertPoint(someBB);
+        B.CreateStore(t == lt ? l.v : optPayload(l.v, lt), slot);
+        B.CreateBr(done);
+        B.SetInsertPoint(noneBB);
+        size_t mark = fs_->temps.size();
+        Val r = exprRaw(n->right, true);
+        if (!terminated() && r.v) B.CreateStore(r.v, slot);
+        flushTemps(mark);
+        branchTo(done);
+        B.SetInsertPoint(done);
+        return {B.CreateLoad(lty(t), slot), needsDropT(t)};
+    }
+
+    Val genSafeCall(ExprNode* e, SafeCallExpr* sc) {
+        const Type* rt_ = e->sem.type;
+        const Type* bt = sc->base->sem.type;
+        const Type* inner = bt->elem;
+        const bool hasValue = !rt_->isVoid();
+        llvm::Value* b = expr(sc->base, false).v;
+        llvm::Value* slot = hasValue ? entryAlloca(lty(rt_), "safe") : nullptr;
+        if (hasValue) B.CreateStore(optNone(rt_), slot);
+        auto* someBB = newBB("safe.some"); auto* done = newBB("safe.done");
+        B.CreateCondBr(optIsSome(b, bt), someBB, done);
+        B.SetInsertPoint(someBB);
+
+        llvm::Value* payload = optPayload(b, bt);
+        llvm::Value* aggPtr = isPtrToAgg(inner) ? payload : spill(payload, "safe.agg");
+        const Type* agg = derefOf(inner);
+        if (!sc->isCall) {
+            llvm::Value* fp = B.CreateStructGEP(lty(agg), aggPtr, e->sem.index);
+            const Type* ft = rt_->elem;
+            llvm::Value* v = loadFrom(fp, ft);
+            retainVal(v, ft);
+            B.CreateStore(optSome(v, rt_), slot);
+        } else {
+            Entity* me = e->sem.entity;
+            std::vector<llvm::Value*> args{aggPtr};
+            for (auto& a : sc->args) args.push_back(expr(a.value, true).v);
+            std::vector<const Type*> tys{me->type->elems[0]};
+            for (auto& a : sc->args) tys.push_back(a.value->sem.type);
+            llvm::Value* r = emitCall(me, args, tys);
+            if (hasValue) B.CreateStore(optSome(r, rt_), slot);
+        }
+        B.CreateBr(done);
+        B.SetInsertPoint(done);
+        if (!hasValue) return {};
+        return {B.CreateLoad(lty(rt_), slot), needsDropT(rt_)};
+    }
+
+    // Methods the compiler provides on optionals and on Result.
+    Val genOptResBuiltin(ExprNode* e, CallExpr* c, MemberExpr* m, Bi id) {
+        const Type* rt_ = e->sem.type;
+        const SourceLocation loc = e->location();
+        const Type* recvTy = derefOf(m->base->sem.type);
+        auto owned = [&](size_t i) { return expr(c->args[i].value, true).v; };
+        auto borrow = [&](size_t i) { return expr(c->args[i].value, false).v; };
+        auto fail_ = [&](llvm::BasicBlock* bad, const char* msg, llvm::Value* userMsg) {
+            B.SetInsertPoint(bad);
+            if (userMsg) panicStr(userMsg, loc); else panicAt(loc, msg);
+        };
+
+        switch (id) {
+        case Bi::OptIsSome: case Bi::OptIsNull: {
+            llvm::Value* v = isPtrToAgg(m->base->sem.type) ? loadFrom(aggregateAddr(m->base), recvTy) : expr(m->base, false).v;
+            llvm::Value* some = optIsSome(v, recvTy);
+            return {id == Bi::OptIsSome ? some : B.CreateNot(some), false};
+        }
+        case Bi::OptUnwrap: case Bi::OptExpect: {
+            Val o = expr(m->base, true);
+            llvm::Value* msg = id == Bi::OptExpect ? borrow(0) : nullptr;
+            auto* ok = newBB("unwrap.ok"); auto* bad = newBB("unwrap.null");
+            B.CreateCondBr(optIsSome(o.v, recvTy), ok, bad);
+            fail_(bad, "called unwrap() on a null value", msg);
+            B.SetInsertPoint(ok);
+            return {optPayload(o.v, recvTy), needsDropT(rt_)};
+        }
+        case Bi::OptUnwrapOr: {
+            Val o = expr(m->base, true);
+            llvm::Value* d = owned(0);
+            llvm::Value* slot = entryAlloca(lty(rt_), "or");
+            auto* some = newBB("or.some"); auto* none = newBB("or.none"); auto* done = newBB("or.done");
+            B.CreateCondBr(optIsSome(o.v, recvTy), some, none);
+            B.SetInsertPoint(some);
+            B.CreateStore(optPayload(o.v, recvTy), slot);
+            dropVal(d, rt_);
+            B.CreateBr(done);
+            B.SetInsertPoint(none);
+            B.CreateStore(d, slot);
+            B.CreateBr(done);
+            B.SetInsertPoint(done);
+            return {B.CreateLoad(lty(rt_), slot), needsDropT(rt_)};
+        }
+        default: break;
+        }
+
+        // ── Result<T, E> ──
+        const Type* tt = recvTy->args[0];
+        const Type* et = recvTy->args[1];
+        auto tagOf = [&](llvm::Value* p) { return B.CreateLoad(i32(), B.CreateStructGEP(enumLayout(recvTy).ty, p, 0)); };
+
+        if (id == Bi::ResIsOk || id == Bi::ResIsErr) {
+            llvm::Value* p = isPlace(m->base) || isPtrToAgg(m->base->sem.type) ? aggregateAddr(m->base) : spill(expr(m->base, false).v);
+            llvm::Value* isOk = B.CreateICmpEQ(tagOf(p), ci32(0));
+            return {id == Bi::ResIsOk ? isOk : B.CreateNot(isOk), false};
+        }
+        Val r = expr(m->base, true);
+        llvm::Value* p = spill(r.v, "res");
+        llvm::Value* isOk = B.CreateICmpEQ(tagOf(p), ci32(0));
+        llvm::Value* okPtr = variantFieldPtr(p, recvTy, 0, 0);
+        llvm::Value* errPtr = variantFieldPtr(p, recvTy, 1, 0);
+        switch (id) {
+        case Bi::ResUnwrap: case Bi::ResExpect: {
+            llvm::Value* msg = id == Bi::ResExpect ? borrow(0) : nullptr;
+            auto* ok = newBB("unwrap.ok"); auto* bad = newBB("unwrap.err");
+            B.CreateCondBr(isOk, ok, bad);
+            fail_(bad, "called unwrap() on an Err value", msg);
+            B.SetInsertPoint(ok);
+            return {loadFrom(okPtr, tt), needsDropT(tt)};
+        }
+        case Bi::ResUnwrapOr: {
+            llvm::Value* d = owned(0);
+            llvm::Value* slot = entryAlloca(lty(rt_), "or");
+            auto* ok = newBB("or.ok"); auto* err = newBB("or.err"); auto* done = newBB("or.done");
+            B.CreateCondBr(isOk, ok, err);
+            B.SetInsertPoint(ok);
+            B.CreateStore(loadFrom(okPtr, tt), slot);
+            dropVal(d, tt);
+            B.CreateBr(done);
+            B.SetInsertPoint(err);
+            dropAt(errPtr, et);
+            B.CreateStore(d, slot);
+            B.CreateBr(done);
+            B.SetInsertPoint(done);
+            return {B.CreateLoad(lty(rt_), slot), needsDropT(rt_)};
+        }
+        case Bi::ResOk: case Bi::ResErr: {
+            const bool wantOk = id == Bi::ResOk;
+            llvm::Value* slot = entryAlloca(lty(rt_), "conv");
+            B.CreateStore(optNone(rt_), slot);
+            auto* yes = newBB("conv.yes"); auto* no = newBB("conv.no"); auto* done = newBB("conv.done");
+            B.CreateCondBr(wantOk ? isOk : B.CreateNot(isOk), yes, no);
+            B.SetInsertPoint(yes);
+            B.CreateStore(optSome(loadFrom(wantOk ? okPtr : errPtr, wantOk ? tt : et), rt_), slot);
+            B.CreateBr(done);
+            B.SetInsertPoint(no);
+            dropAt(wantOk ? errPtr : okPtr, wantOk ? et : tt);
+            B.CreateBr(done);
+            B.SetInsertPoint(done);
+            return {B.CreateLoad(lty(rt_), slot), needsDropT(rt_)};
+        }
+        default:
+            fail(loc, "this Result method");
+            return {};
+        }
+    }
+
+    Val genBuiltinFn(ExprNode* e, CallExpr* c, Bi id) {
+        const SourceLocation loc = e->location();
+        if (id == Bi::Panic) {
+            llvm::Value* msg = expr(c->args[0].value, false).v;
+            panicStr(msg, loc);
+            ensureInsertPoint();
+            return {};
+        }
+        // assert(cond, message)
+        llvm::Value* cond = toBool(expr(c->args[0].value, false).v);
+        auto* ok = newBB("assert.ok"); auto* bad = newBB("assert.fail");
+        B.CreateCondBr(cond, ok, bad);
+        B.SetInsertPoint(bad);
+        panicStr(expr(c->args[1].value, false).v, loc);
+        B.SetInsertPoint(ok);
+        return {};
     }
 
     // ═══════════════════════════════════════════════════════════════════════════
@@ -2074,6 +2343,7 @@ private:
         case ASTNodeKind::IfStmt: genIfStmt(s->as<IfStmt>()); break;
         case ASTNodeKind::WhileStmt: {
             auto* w = s->as<WhileStmt>();
+            if (w->whileLetPat) { genWhileLet(w); break; }
             genLoop(w->label, [&](llvm::BasicBlock* body, llvm::BasicBlock* exit) {
                 B.CreateCondBr(condition(w->condition), body, exit);
             }, w->body, nullptr);
@@ -2095,6 +2365,7 @@ private:
             for (size_t i = fs_->loops.size(); i-- > 0;)
                 if (label.empty() || fs_->loops[i].label == label) { target = &fs_->loops[i]; break; }
             if (!target) { fail(s->location(), "no enclosing loop"); break; }
+            dropPendingTemps(target->tempMark);
             emitCleanupsDownTo(target->scopeDepth);
             B.CreateBr(s->is(ASTNodeKind::SkipStmt) ? target->contBB : target->breakBB);
             ensureInsertPoint();
@@ -2152,17 +2423,43 @@ private:
         }
     }
 
+    // `if let pat = subject { body }`: on success runs `body` and jumps to `done`; on failure
+    // releases whatever the pattern had already bound and continues at `onFail`.
+    void genIfLet(ExprNode* subject, PatternNode* pat, llvm::BasicBlock* onFail, llvm::BasicBlock* done,
+                  const std::function<void()>& body) {
+        const size_t mark = fs_->temps.size();
+        pushScope();
+        const Type* st = subject->sem.type;
+        llvm::Value* sp = isPlace(subject) ? addr(subject) : spill(expr(subject, false).v, "iflet");
+        auto* failBB = newBB("iflet.fail");
+        genPattern(pat, sp, st, failBB);
+        body();
+        Scope bound = fs_->scopes.back();
+        std::vector<Temp> pending(fs_->temps.begin() + mark, fs_->temps.end());
+        popScope();
+        flushTemps(mark);
+        branchTo(done);
+        B.SetInsertPoint(failBB);
+        emitScopeCleanups(bound);
+        for (size_t k = pending.size(); k-- > 0;) dropVal(pending[k].v, pending[k].ty);
+        B.CreateBr(onFail);
+    }
+
     void genIfStmt(IfStmt* i) {
         auto* done = newBB("if.end");
         for (size_t k = 0; k < i->branches.size(); ++k) {
             auto& br = i->branches[k];
-            auto* thenBB = newBB("if.then");
             bool last = k + 1 == i->branches.size();
             auto* nextBB = (last && !i->elseBranch) ? done : newBB("if.next");
-            B.CreateCondBr(condition(br.condition), thenBB, nextBB);
-            B.SetInsertPoint(thenBB);
-            genBlockStmt(br.body);
-            branchTo(done);
+            if (br.ifLetPattern) {
+                genIfLet(br.condition, br.ifLetPattern, nextBB, done, [&]() { genBlockStmt(br.body); });
+            } else {
+                auto* thenBB = newBB("if.then");
+                B.CreateCondBr(condition(br.condition), thenBB, nextBB);
+                B.SetInsertPoint(thenBB);
+                genBlockStmt(br.body);
+                branchTo(done);
+            }
             if (nextBB != done) B.SetInsertPoint(nextBB);
         }
         if (i->elseBranch) {
@@ -2185,7 +2482,7 @@ private:
         B.SetInsertPoint(head);
         emitHead(bodyBB, exit);
         B.SetInsertPoint(bodyBB);
-        fs_->loops.push_back({label, exit, stepBB, fs_->scopes.size()});
+        fs_->loops.push_back({label, exit, stepBB, fs_->scopes.size(), fs_->temps.size()});
         genBlockStmt(body);
         fs_->loops.pop_back();
         branchTo(stepBB);
@@ -2197,6 +2494,34 @@ private:
         B.SetInsertPoint(exit);
     }
 
+    void genWhileLet(WhileStmt* w) {
+        std::string_view label = w->label.empty() ? pendingLabel_ : w->label;
+        pendingLabel_ = {};
+        auto* head = newBB("wl.head");
+        auto* exit = newBB("wl.exit");
+        B.CreateBr(head);
+        B.SetInsertPoint(head);
+        const size_t mark = fs_->temps.size();
+        fs_->loops.push_back({label, exit, head, fs_->scopes.size(), mark});
+        pushScope();
+        const Type* st = w->condition->sem.type;
+        llvm::Value* sp = isPlace(w->condition) ? addr(w->condition) : spill(expr(w->condition, false).v, "whilelet");
+        auto* failBB = newBB("wl.fail");
+        genPattern(w->whileLetPat, sp, st, failBB);
+        genBlockStmt(w->body);
+        Scope bound = fs_->scopes.back();
+        std::vector<Temp> pending(fs_->temps.begin() + mark, fs_->temps.end());
+        popScope();
+        flushTemps(mark);
+        branchTo(head);
+        fs_->loops.pop_back();
+        B.SetInsertPoint(failBB);
+        emitScopeCleanups(bound);
+        for (size_t k = pending.size(); k-- > 0;) dropVal(pending[k].v, pending[k].ty);
+        B.CreateBr(exit);
+        B.SetInsertPoint(exit);
+    }
+
     void genDoWhile(DoWhileStmt* w) {
         std::string_view label = w->label.empty() ? pendingLabel_ : w->label;
         pendingLabel_ = {};
@@ -2205,7 +2530,7 @@ private:
         auto* exit = newBB("do.exit");
         B.CreateBr(bodyBB);
         B.SetInsertPoint(bodyBB);
-        fs_->loops.push_back({label, exit, condBB, fs_->scopes.size()});
+        fs_->loops.push_back({label, exit, condBB, fs_->scopes.size(), fs_->temps.size()});
         genBlockStmt(w->body);
         fs_->loops.pop_back();
         branchTo(condBB);
@@ -2264,7 +2589,7 @@ private:
             B.CreateCondBr(inRange, bodyBB, exit);
             B.SetInsertPoint(bodyBB);
             if (varSlot) B.CreateStore(i, varSlot);
-            fs_->loops.push_back({label, exit, stepBB, fs_->scopes.size()});
+            fs_->loops.push_back({label, exit, stepBB, fs_->scopes.size(), fs_->temps.size()});
             genBlockStmt(f->body);
             fs_->loops.pop_back();
             branchTo(stepBB);
@@ -2327,7 +2652,7 @@ private:
             B.CreateStore(B.CreateLoad(lty(elemTy), ep), varSlot);   // aliasing copy; the collection keeps ownership
         }
         if (idxSlot) B.CreateStore(i, idxSlot);
-        fs_->loops.push_back({label, exit, stepBB, fs_->scopes.size()});
+        fs_->loops.push_back({label, exit, stepBB, fs_->scopes.size(), fs_->temps.size()});
         genBlockStmt(f->body);
         fs_->loops.pop_back();
         branchTo(stepBB);
@@ -2349,9 +2674,7 @@ private:
             flushTemps(mark);
         }
         if (terminated()) { ensureInsertPoint(); return; }
-        emitCleanupsDownTo(0);
-        if (!v || fs_->ent->isInit) B.CreateRetVoid(); else B.CreateRet(v);
-        ensureInsertPoint();
+        returnFromHere(v);
     }
 
     // ═══════════════════════════════════════════════════════════════════════════
@@ -2361,16 +2684,22 @@ private:
     // Tests the value stored at `subj` against `p`; branches to `fail` on mismatch and falls
     // through (with bindings in scope) on success.
     void genPattern(PatternNode* p, llvm::Value* subj, const Type* t, llvm::BasicBlock* fail) {
-        // matching through a reference / owning pointer matches the pointee
-        while (t->kind == TypeKind::Ref || t->kind == TypeKind::Owned || t->kind == TypeKind::Shared) {
-            subj = B.CreateLoad(ptrTy(), subj);
-            t = t->elem;
-        }
         auto test = [&](llvm::Value* cond) {
             auto* ok = newBB("pat.ok");
             B.CreateCondBr(cond, ok, fail);
             B.SetInsertPoint(ok);
         };
+        // a pattern applied to `T?` matches only a non-null value and then describes the payload
+        if (p->sem.kind == 1 && t->isOptional()) {
+            test(optIsSome(loadFrom(subj, t), t));
+            subj = isPointerLike(t->elem) ? subj : B.CreateStructGEP(lty(t), subj, 1);
+            t = t->elem;
+        }
+        // matching through a reference / owning pointer matches the pointee
+        while (t->kind == TypeKind::Ref || t->kind == TypeKind::Owned || t->kind == TypeKind::Shared) {
+            subj = B.CreateLoad(ptrTy(), subj);
+            t = t->elem;
+        }
         switch (p->kind()) {
         case ASTNodeKind::WildcardPattern: return;
         case ASTNodeKind::BindingPattern: {
