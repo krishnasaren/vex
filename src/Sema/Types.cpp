@@ -175,7 +175,7 @@ bool isCopyType(const Type* t) {
     switch (t->kind) {
     case TypeKind::Void: case TypeKind::Never: case TypeKind::Null: case TypeKind::Bool:
     case TypeKind::Int:  case TypeKind::Float: case TypeKind::Char: case TypeKind::Ptr:
-    case TypeKind::Ref:  case TypeKind::Fn:    case TypeKind::Error: case TypeKind::Param:
+    case TypeKind::Ref:  case TypeKind::Error: case TypeKind::Param:
         return true;
     case TypeKind::Optional: case TypeKind::Array:
         return isCopyType(t->elem);
@@ -193,7 +193,7 @@ bool isCopyType(const Type* t) {
 bool needsDrop(const Type* t) {
     switch (t->kind) {
     case TypeKind::Str: case TypeKind::List: case TypeKind::Map: case TypeKind::Set:
-    case TypeKind::Owned: case TypeKind::Shared: case TypeKind::Class: case TypeKind::Any:
+    case TypeKind::Owned: case TypeKind::Shared: case TypeKind::Class: case TypeKind::Any: case TypeKind::Fn:
         return true;
     case TypeKind::Optional: case TypeKind::Array:
         return needsDrop(t->elem);

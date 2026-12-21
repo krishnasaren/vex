@@ -67,6 +67,7 @@ struct Entity {
     // Receiver convention for instance methods: 0 = static, 1 = self (move/copy),
     // 2 = &self, 3 = &mut self
     uint8_t          selfMode = 0;
+    uint32_t         fnId = 0;            // the function context a local was declared in (capture analysis)
     // generics
     void*            scope = nullptr;                    // instantiated entities resolve names in this scope
     std::map<std::vector<const Type*>, Entity*>      instances;       // generic fn -> instantiations
@@ -158,6 +159,14 @@ struct AggInfo {
     const VariantInfo* variant(std::string_view n) const;
 };
 
+// What the code generator needs to know about one lambda expression.
+struct LambdaInfo {
+    const Type*           fnType = nullptr;
+    std::vector<Entity*>  captures;        // outer variables the body refers to
+    std::vector<Entity*>  params;
+    uint8_t               mode = 0;        // 0 = borrow, 1 = copy, 2 = move  (RULE L4, L5)
+};
+
 // Everything the code generator needs from semantic analysis.
 struct Program {
     TypeContext types;
@@ -170,6 +179,7 @@ struct Program {
     std::unordered_map<const void*, Entity*> declEntity;   // Param*/binding/pattern node -> entity
     Entity*                  mainFn = nullptr;
     std::vector<std::string> linkLibs;
+    std::unordered_map<const void*, LambdaInfo> lambdas;   // keyed by LambdaExpr*
 
     Entity* newEntity(EntityKind k, std::string_view name) {
         entities.emplace_back();
@@ -202,6 +212,11 @@ private:
     };
 
     struct FnContext {
+        static uint32_t nextId() { static uint32_t n = 0; return ++n; }
+        uint32_t    id = nextId();
+        FnContext*  parent = nullptr;          // enclosing function (for lambdas)
+        LambdaInfo* lambda = nullptr;          // non-null while checking a lambda body
+        bool        inferReturn = false;       // return type is still unknown (lambda without annotation)
         Entity*     fn = nullptr;
         const Type* returnType = nullptr;
         AggInfo*    selfAgg = nullptr;
@@ -322,6 +337,9 @@ private:
     const Type* checkErrorProp(ExprNode*& e, ErrorPropExpr* ep);
     const Type* checkNullCoalesce(ExprNode*& e, NullCoalesceExpr* nc, const Type* expected);
     const Type* checkSafeCall(ExprNode*& e, SafeCallExpr* sc);
+    const Type* checkLambda(ExprNode*& e, LambdaExpr* l, const Type* expected);
+    void        noteCapture(Entity* en);
+    Entity*     escapingBorrow(ExprNode* e, uint32_t fnId);
     const Type* checkBuiltinMethod(ExprNode*& e, CallExpr* c, MemberExpr* m, const Type* bt, const Type* inner);
     bool        isLvalue(ExprNode* e, bool requireMutable, SourceLocation loc);
     bool        exprIsMutablePlace(ExprNode* e);

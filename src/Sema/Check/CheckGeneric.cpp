@@ -220,6 +220,7 @@ const Type* Checker::checkGenericCall(ExprNode*& e, CallExpr* c, Entity* ge, con
         return T_.errorTy();
     }
 
+    for (int pass = 0; pass < 2; ++pass) {      // pass 0: ordinary arguments, pass 1: lambdas
     size_t pos = 0;
     for (auto& a : c->args) {
         size_t idx = gs.paramTypes.size();
@@ -232,10 +233,12 @@ const Type* Checker::checkGenericCall(ExprNode*& e, CallExpr* c, Entity* ge, con
             }
         } else idx = pos++;
         if (a.isSpread || idx >= gs.paramTypes.size()) continue;
+        const bool isLambda = a.value->is(ASTNodeKind::LambdaExpr);
+        if ((pass == 1) != isLambda) continue;
         const Type* pt = gs.paramTypes[idx];
         if (containsParam(pt)) {
             const Type* hint = substitute(pt, b);
-            const Type* at = check(a.value, containsParam(hint) ? nullptr : hint);
+            const Type* at = check(a.value, (containsParam(hint) && !isLambda) ? nullptr : hint);
             a.value->sem.prechecked = true;
             if (!at->isError() && !unify(pt, at, b))
                 err(DiagID::TYPE_Mismatch, a.value->location(),
@@ -244,6 +247,7 @@ const Type* Checker::checkGenericCall(ExprNode*& e, CallExpr* c, Entity* ge, con
             checkCoerce(a.value, pt, "argument");
             a.value->sem.prechecked = true;
         }
+    }
     }
     if (expected && gs.ret && containsParam(gs.ret)) {
         std::vector<const Type*> tmp = b;

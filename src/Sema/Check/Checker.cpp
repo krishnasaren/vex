@@ -65,6 +65,7 @@ Entity* Checker::declareLocal(std::string_view name, const Type* t, bool isMut, 
     Entity* e = prog_.newEntity(k, name);
     e->type = t;
     e->isMutable = isMut;
+    e->fnId = fn_ ? fn_->id : 0;
     if (name != "_") scope_->names[name] = e;    // RULE V8: shadowing in an inner scope is fine
     if (key) prog_.declEntity[key] = e;
     return e;

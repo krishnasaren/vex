@@ -1,0 +1,2 @@
+// error[2]: cannot infer the type of lambda parameter 'x'
+fn main() { let f := |x| -> x }

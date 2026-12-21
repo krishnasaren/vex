@@ -120,6 +120,7 @@ const Type* Checker::checkInner(ExprNode*& e, const Type* expected) {
             err(DiagID::TYPE_SelfOutsideMethod, e->location(), "'self' used outside a method");
             return T_.errorTy();
         }
+        noteCapture(selfEntity_);
         e->sem.entity = selfEntity_;
         e->sem.kind = (uint8_t)Res::Local;
         return selfEntity_->type;
@@ -140,6 +141,7 @@ const Type* Checker::checkInner(ExprNode*& e, const Type* expected) {
     case ASTNodeKind::MatchExpr:     return checkMatchExpr(e, e->as<MatchExpr>(), expected);
     case ASTNodeKind::BlockExpr:     return checkBlockExpr(e->as<BlockExpr>()->block, expected);
     case ASTNodeKind::CoerceExpr:    return e->sem.type;
+    case ASTNodeKind::LambdaExpr:    return checkLambda(e, e->as<LambdaExpr>(), expected);
     case ASTNodeKind::ErrorPropExpr: return checkErrorProp(e, e->as<ErrorPropExpr>());
     case ASTNodeKind::NullCoalesceExpr: return checkNullCoalesce(e, e->as<NullCoalesceExpr>(), expected);
     case ASTNodeKind::SafeCallExpr:  return checkSafeCall(e, e->as<SafeCallExpr>());
@@ -251,6 +253,7 @@ const Type* Checker::checkIdent(ExprNode*& e, IdentExpr* id, const Type* expecte
     e->sem.entity = en;
     switch (en->kind) {
     case EntityKind::Local: case EntityKind::Param:
+        noteCapture(en);
         e->sem.kind = (uint8_t)Res::Local;
         return en->type ? en->type : T_.errorTy();
     case EntityKind::Global:

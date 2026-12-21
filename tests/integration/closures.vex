@@ -1,0 +1,77 @@
+import std::io
+
+fn apply(f: fn(int) -> int, x: int) -> int {
+    return f(x)
+}
+
+fn twice(f: fn(int) -> int) -> fn(int) -> int {
+    return move |x| -> f(f(x))
+}
+
+fn makeAdder(n: int) -> fn(int) -> int {
+    return copy |x| -> x + n
+}
+
+fn makeGreeter(greeting: str) -> fn(str) -> str {
+    return move |name| -> greeting + ", " + name + "!"
+}
+
+fn compose<A, B, C>(f: fn(A) -> B, g: fn(B) -> C) -> fn(A) -> C {
+    return move |x| -> g(f(x))
+}
+
+fn mapList<T, U>(xs: &[]T, f: fn(T) -> U) -> []U {
+    var out: []U = []
+    for x in xs {
+        out.push(f(x))
+    }
+    return out
+}
+
+fn triple(x: int) -> int { return x * 3 }
+
+struct Counter {
+    step: int
+}
+
+fn main() {
+    io.println(f"{apply(|x| -> x + 1, 41)}")
+    let base := 100
+    let addBase := |x: int| -> x + base
+    io.println(f"{addBase(5)}")
+
+    var total := 0
+    let accumulate := |x: int| -> { total += x }
+    accumulate(5)
+    accumulate(7)
+    io.println(f"total={total}")
+
+    let add5 := makeAdder(5)
+    let add10 := makeAdder(10)
+    io.println(f"{add5(1)} {add10(1)} {twice(add5)(0)}")
+
+    let hello := makeGreeter("hello")
+    io.println(hello("world"))
+    io.println(hello("vex"))
+
+    let f := compose(triple, |x| -> x + 1)
+    io.println(f"{f(4)}")
+
+    let nums := [1, 2, 3]
+    let tripled := mapList(&nums, triple)
+    let described := mapList(&tripled, |n| -> f"<{n}>")
+    for d in described {
+        io.println(d)
+    }
+
+    let ops: []fn(int) -> int = [triple, |x| -> x - 1, add5]
+    var acc := 2
+    for step in ops {
+        acc = step(acc)
+    }
+    io.println(f"acc={acc}")
+
+    let nested := |a: int| -> copy |b: int| -> a + b
+    let seven := nested(3)(4)
+    io.println(f"{seven}")
+}

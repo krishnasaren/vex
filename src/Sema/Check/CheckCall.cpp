@@ -301,6 +301,7 @@ const Type* Checker::checkCall(ExprNode*& e, CallExpr* c, const Type* expected) 
             return checkCtorCall(e, c, en->agg, loc);
         }
         case EntityKind::Local: case EntityKind::Param: case EntityKind::Global: case EntityKind::Const: {
+            if (en->kind == EntityKind::Local || en->kind == EntityKind::Param) noteCapture(en);
             const Type* ft = en->kind == EntityKind::Global || en->kind == EntityKind::Const ? (ensureGlobal(en), en->type) : en->type;
             callee->sem.kind = (uint8_t)(en->kind == EntityKind::Global ? Res::Global : Res::Local);
             callee->sem.type = ft;

@@ -333,6 +333,10 @@ ParseResult<ExprNode*> Parser::parsePostfix(ExprNode* base) {
 ParseResult<ExprNode*> Parser::parseUnary() {
     auto loc = currentLoc();
     TokenKind k = current().kind();
+    if ((k == TokenKind::KW_move || k == TokenKind::KW_copy) &&
+        (peek().kind() == TokenKind::Pipe || peek().kind() == TokenKind::PipePipe ||
+         peek().kind() == TokenKind::KW_fn || peek().kind() == TokenKind::KW_async))
+        return parseLambda();
 
     if (canStartUnary(k)) {
         advance();

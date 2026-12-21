@@ -30,6 +30,8 @@ typedef struct { const char* ptr; size_t len; } VexStr;
 typedef struct { char* ptr; size_t len; size_t cap; } VexString;
 
 /* Reference-counted language strings (see vex_strrc.c). */
+void       vex_closure_retain(void* env);
+void       vex_closure_release(void* env);
 void       vex_str_retain(VexStr s);
 void       vex_str_release(VexStr s);
 VexStr     vex_str_own(VexStr view);

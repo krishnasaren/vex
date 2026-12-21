@@ -223,7 +223,7 @@ private:
         retainCache_[t] = 0;
         bool r = false;
         switch (t->kind) {
-        case TypeKind::Str: case TypeKind::Shared: case TypeKind::Class: r = true; break;
+        case TypeKind::Str: case TypeKind::Shared: case TypeKind::Class: case TypeKind::Fn: r = true; break;
         case TypeKind::Optional: case TypeKind::Array: r = needsRetain(t->elem); break;
         case TypeKind::Tuple: for (auto* e : t->elems) r = r || needsRetain(e); break;
         case TypeKind::Struct: case TypeKind::Enum:
@@ -573,6 +573,11 @@ private:
             B.SetInsertPoint(done);
             break;
         }
+        case TypeKind::Fn: {
+            llvm::Value* env = B.CreateLoad(ptrTy(), B.CreateStructGEP(fnTy_, p, 1));
+            B.CreateCall(rt("vex_closure_release", llvm::Type::getVoidTy(C), {ptrTy()}), {env});
+            break;
+        }
         case TypeKind::Owned: {
             llvm::Value* obj = B.CreateLoad(ptrTy(), p);
             dropAt(obj, t->elem);
@@ -623,6 +628,11 @@ private:
             AggInfo* a = aggOf(t);
             if (a && !a->isUnion)
                 for (auto& f : a->fields) if (needsRetain(f.type)) retainAt(fieldPtr(p, t, f.index), f.type);
+            break;
+        }
+        case TypeKind::Fn: {
+            llvm::Value* env = B.CreateLoad(ptrTy(), B.CreateStructGEP(fnTy_, p, 1));
+            B.CreateCall(rt("vex_closure_retain", llvm::Type::getVoidTy(C), {ptrTy()}), {env});
             break;
         }
         case TypeKind::Tuple:
@@ -1083,6 +1093,7 @@ private:
         }
         case ASTNodeKind::ImplicitMemberExpr:
             return {enumUnit(t, e->sem.index), false};
+        case ASTNodeKind::LambdaExpr:       return genLambda(e, e->as<LambdaExpr>());
         case ASTNodeKind::ErrorPropExpr:    return genErrorProp(e, e->as<ErrorPropExpr>());
         case ASTNodeKind::NullCoalesceExpr: return genNullCoalesce(e, e->as<NullCoalesceExpr>());
         case ASTNodeKind::SafeCallExpr:     return genSafeCall(e, e->as<SafeCallExpr>());
@@ -1934,7 +1945,7 @@ private:
     void returnFromHere(llvm::Value* v, bool openDeadBlock = true) {
         dropPendingTemps();
         emitCleanupsDownTo(0);
-        if (!v || fs_->retTy->isVoid() || fs_->retTy->isNever() || fs_->ent->isInit) B.CreateRetVoid();
+        if (!v || fs_->retTy->isVoid() || fs_->retTy->isNever() || (fs_->ent && fs_->ent->isInit)) B.CreateRetVoid();
         else B.CreateRet(v);
         if (openDeadBlock) ensureInsertPoint();
     }
@@ -2156,6 +2167,157 @@ private:
         panicStr(expr(c->args[1].value, false).v, loc);
         B.SetInsertPoint(ok);
         return {};
+    }
+
+
+    // ═══════════════════════════════════════════════════════════════════════════
+    // Lambdas and closures
+    // ═══════════════════════════════════════════════════════════════════════════
+    //
+    // A closure value is { code, env }.  `code(env, args...)` is an ordinary function.  The
+    // environment starts with a header { i64 refcount, ptr dropFn } followed by one field per
+    // captured variable: a pointer to it when the closure borrows, the value itself for `copy`
+    // and `move` closures.  Borrowing closures keep the environment on the creator's stack
+    // (immortal count); the others heap-allocate it and share it by reference counting.
+
+    std::unordered_map<const void*, llvm::Function*> lambdaFns_;
+    std::unordered_map<const void*, llvm::Function*> envDrops_;
+    std::unordered_set<const Entity*> envCaptured_;      // entities whose storage lives in a closure environment
+    unsigned lambdaCounter_ = 0;
+
+    llvm::StructType* envTypeFor(const LambdaInfo& info) {
+        std::vector<llvm::Type*> el{i64(), ptrTy()};
+        for (Entity* c : info.captures)
+            el.push_back(info.mode == 0 ? (llvm::Type*)ptrTy() : lty(c->type));
+        return llvm::StructType::get(C, el);
+    }
+
+    llvm::Function* envDropFn(LambdaExpr* l, const LambdaInfo& info, llvm::StructType* envTy) {
+        auto it = envDrops_.find(l);
+        if (it != envDrops_.end()) return it->second;
+        auto* f = makeGlue("vex.envdrop.", info.fnType, [&](llvm::Value* env) {
+            for (size_t i = 0; i < info.captures.size(); ++i)
+                if (needsDropT(info.captures[i]->type))
+                    dropAt(B.CreateStructGEP(envTy, env, (unsigned)i + 2), info.captures[i]->type);
+            B.CreateCall(rt("vex_free", llvm::Type::getVoidTy(C), {ptrTy(), i64(), i64()}),
+                         {env, ci64(DL.getTypeAllocSize(envTy).getFixedValue()), ci64(8)});
+        });
+        envDrops_[l] = f;
+        return f;
+    }
+
+    llvm::Function* lambdaCode(LambdaExpr* l, LambdaInfo& info, llvm::StructType* envTy) {
+        auto it = lambdaFns_.find(l);
+        if (it != lambdaFns_.end()) return it->second;
+
+        const Type* ft = info.fnType;
+        std::vector<llvm::Type*> pts{ptrTy()};
+        for (auto* p : ft->elems) pts.push_back(lty(p));
+        llvm::Type* ret = (ft->ret && !ft->ret->isVoid() && !ft->ret->isNever()) ? lty(ft->ret) : llvm::Type::getVoidTy(C);
+        auto* fty = llvm::FunctionType::get(ret, pts, false);
+        auto* f = llvm::Function::Create(fty, llvm::Function::InternalLinkage, "lambda." + std::to_string(lambdaCounter_++), &M);
+        lambdaFns_[l] = f;
+
+        auto saveBB = B.GetInsertBlock();
+        auto savePt = B.GetInsertPoint();
+        FnState* savedFs = fs_;
+        std::string_view savedLabel = pendingLabel_;
+        pendingLabel_ = {};
+        FnState st;
+        st.fn = f; st.ent = nullptr; st.retTy = ft->ret ? ft->ret : P.types.voidTy();
+        fs_ = &st;
+        B.SetInsertPoint(llvm::BasicBlock::Create(C, "entry", f));
+        pushScope();
+
+        llvm::Value* env = f->getArg(0);
+        for (size_t i = 0; i < info.captures.size(); ++i) {
+            llvm::Value* fp = B.CreateStructGEP(envTy, env, (unsigned)i + 2);
+            st.slots[info.captures[i]] = info.mode == 0 ? B.CreateLoad(ptrTy(), fp) : fp;
+            envCaptured_.insert(info.captures[i]);
+        }
+        unsigned ai = 1;
+        for (size_t i = 0; i < info.params.size(); ++i) {
+            Entity* pe = info.params[i];
+            llvm::Value* slot = declareSlot(pe);
+            B.CreateStore(f->getArg(ai++), slot);
+            markLive(pe);
+            if (l->params[i].pattern) {
+                auto* bad = newBB("param.pattern.fail");
+                genPattern(l->params[i].pattern, slot, pe->type, bad);
+                auto* ok = newBB("param.pattern.ok");
+                B.CreateBr(ok);
+                B.SetInsertPoint(bad);
+                B.CreateUnreachable();
+                B.SetInsertPoint(ok);
+            }
+        }
+
+        Val result;
+        size_t mark = fs_->temps.size();
+        if (l->bodyExpr) result = exprRaw(l->bodyExpr, true);
+        else if (l->bodyBlock) result = genBlockValue(l->bodyBlock, ft->ret);
+        if (!terminated()) {
+            const bool returnsValue = !ret->isVoidTy();
+            if (!returnsValue && result.owned && result.v && l->bodyExpr && l->bodyExpr->sem.type)
+                dropVal(result.v, l->bodyExpr->sem.type);
+            flushTemps(mark);
+            popScope();
+            if (!terminated()) {
+                if (returnsValue && result.v) B.CreateRet(result.v);
+                else if (returnsValue) B.CreateUnreachable();
+                else B.CreateRetVoid();
+            }
+        } else {
+            fs_->scopes.pop_back();
+        }
+        for (Entity* c : info.captures) envCaptured_.erase(c);
+        fs_ = savedFs;
+        pendingLabel_ = savedLabel;
+        if (saveBB) B.SetInsertPoint(saveBB, savePt);
+        return f;
+    }
+
+    Val genLambda(ExprNode* e, LambdaExpr* l) {
+        LambdaInfo& info = P.lambdas[l];
+        llvm::StructType* envTy = envTypeFor(info);
+        llvm::Function* code = lambdaCode(l, info, envTy);
+        llvm::Value* env = llvm::ConstantPointerNull::get(ptrTy());
+
+        if (!info.captures.empty()) {
+            if (info.mode == 0) {
+                llvm::Value* mem = entryAlloca(envTy, "env");
+                B.CreateStore(ci64(~0ULL), B.CreateStructGEP(envTy, mem, 0));        // immortal: never freed
+                B.CreateStore(llvm::ConstantPointerNull::get(ptrTy()), B.CreateStructGEP(envTy, mem, 1));
+                for (size_t i = 0; i < info.captures.size(); ++i)
+                    B.CreateStore(slotOf(info.captures[i], e->location()), B.CreateStructGEP(envTy, mem, (unsigned)i + 2));
+                env = mem;
+            } else {
+                llvm::Value* mem = B.CreateCall(rt("vex_alloc", ptrTy(), {i64(), i64()}),
+                                                {ci64(DL.getTypeAllocSize(envTy).getFixedValue()), ci64(8)});
+                B.CreateStore(ci64(1), B.CreateStructGEP(envTy, mem, 0));
+                B.CreateStore(envDropFn(l, info, envTy), B.CreateStructGEP(envTy, mem, 1));
+                for (size_t i = 0; i < info.captures.size(); ++i) {
+                    Entity* cap = info.captures[i];
+                    llvm::Value* v = loadFrom(slotOf(cap, e->location()), cap->type);
+                    if (needsDropT(cap->type)) {
+                        if (info.mode == 1) {
+                            if (moveOnly(cap->type)) fail(e->location(), "'copy' closure cannot capture the move-only variable '" + std::string(cap->name) + "'; use 'move'");
+                            else retainVal(v, cap->type);
+                        } else if (fs_->flags.count(cap)) {
+                            markMoved(cap);
+                        } else if (envCaptured_.count(cap)) {
+                            fail(e->location(), "cannot move the captured variable '" + std::string(cap->name) + "' out of an enclosing closure");
+                        }
+                    }
+                    B.CreateStore(v, B.CreateStructGEP(envTy, mem, (unsigned)i + 2));
+                }
+                env = mem;
+            }
+        }
+        llvm::Value* fv = llvm::UndefValue::get(fnTy_);
+        fv = B.CreateInsertValue(fv, code, 0);
+        fv = B.CreateInsertValue(fv, env, 1);
+        return {fv, true};
     }
 
     // ═══════════════════════════════════════════════════════════════════════════

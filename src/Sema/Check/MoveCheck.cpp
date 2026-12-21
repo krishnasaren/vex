@@ -174,6 +174,26 @@ private:
             matchArms(m->subject, m->arms, true);
             return;
         }
+        case ASTNodeKind::LambdaExpr: {
+            auto* l = e->as<LambdaExpr>();
+            auto it = P.lambdas.find(l);
+            if (it == P.lambdas.end()) return;
+            for (Entity* c : it->second.captures) {
+                useLocal(c, e->location());
+                if (it->second.mode == 2 && needsDrop(c->type)) state_->moved[c] = e->location();
+                if (it->second.mode == 1 && isMoveOnly(c->type))
+                    error(DiagID::BORROW_MovedWhileBorrowed, e->location(),
+                          "'copy' closure cannot capture the move-only variable '" + std::string(c->name) + "'; use 'move'");
+            }
+            // the body is its own function: analyse it with fresh state
+            MoveState inner;
+            MoveState* outer = state_;
+            state_ = &inner;
+            if (l->bodyExpr) expr(l->bodyExpr, true);
+            else if (l->bodyBlock) block(l->bodyBlock, true);
+            state_ = outer;
+            return;
+        }
         case ASTNodeKind::ErrorPropExpr: expr(e->as<ErrorPropExpr>()->inner, true); return;
         case ASTNodeKind::NullCoalesceExpr: {
             auto* n = e->as<NullCoalesceExpr>();

@@ -1,0 +1,5 @@
+// error[3]: this closure borrows the local variable 'n' and cannot be returned
+fn make(n: int) -> fn(int) -> int {
+    return |x| -> x + n
+}
+fn main() { }

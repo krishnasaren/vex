@@ -167,6 +167,11 @@ void Checker::checkStmt(StmtNode* s) {
 
     case ASTNodeKind::ReturnStmt: {
         auto* r = s->as<ReturnStmt>();
+        if (!fn_->returnType && fn_->inferReturn) {          // first `return` fixes an unannotated lambda's type
+            fn_->returnType = r->value ? check(r->value, nullptr) : T_.voidTy();
+            if (r->value && fn_->returnType->kind == TypeKind::Null) fn_->returnType = T_.errorTy();
+            break;
+        }
         const Type* rt = fn_->returnType ? fn_->returnType : T_.voidTy();
         if (!r->value) {
             if (!rt->isVoid() && !rt->isNever())
@@ -177,6 +182,10 @@ void Checker::checkStmt(StmtNode* s) {
                 err(DiagID::TYPE_VoidReturn, s->location(), "this function returns nothing, but a value of type " + vt->toString() + " is returned");
         } else {
             checkCoerce(r->value, rt, "return value");
+            if (Entity* bad = escapingBorrow(r->value, fn_->id))
+                err(DiagID::BORROW_ReturnLocalRef, r->value->location(),
+                    "this closure borrows the local variable '" + std::string(bad->name) +
+                    "' and cannot be returned; capture it with 'copy' or 'move' (RULE L4)");
         }
         break;
     }
