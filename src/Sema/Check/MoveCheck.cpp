@@ -245,7 +245,7 @@ private:
                 if (kind == Res::CallBuiltin) {
                     Bi id = (Bi)e->sem.index;
                     owned = ((id == Bi::ListPush || id == Bi::ListInsert) && &a == &c->args.back()) ||
-                            id == Bi::OptUnwrapOr || id == Bi::ResUnwrapOr;
+                            id == Bi::OptUnwrapOr || id == Bi::ResUnwrapOr || id == Bi::MapInsert || id == Bi::SetAdd;
                 }
                 expr(a.value, owned);
             }

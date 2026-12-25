@@ -126,6 +126,8 @@ const Type* Checker::checkInner(ExprNode*& e, const Type* expected) {
         return selfEntity_->type;
     case ASTNodeKind::TupleExpr:     return checkTuple(e->as<TupleExpr>(), expected);
     case ASTNodeKind::ListExpr:      return checkList(e->as<ListExpr>(), expected);
+    case ASTNodeKind::MapExpr:       return checkMapLit(e->as<MapExpr>(), expected);
+    case ASTNodeKind::SetExpr:       return checkSetLit(e->as<SetExpr>(), expected);
     case ASTNodeKind::StructLitExpr: return checkStructLit(e, e->as<StructLitExpr>(), expected);
     case ASTNodeKind::UnaryExpr:     return checkUnary(e, e->as<UnaryExpr>(), expected);
     case ASTNodeKind::BinaryExpr:    return checkBinary(e, e->as<BinaryExpr>(), expected);
@@ -383,6 +385,51 @@ const Type* Checker::checkList(ListExpr* l, const Type* expected) {
         return fixedArray;
     }
     return T_.listOf(et);
+}
+
+bool Checker::isHashKey(const Type* t) {
+    switch (t->kind) {
+    case TypeKind::Int: return t->bits <= 64;
+    case TypeKind::Char: case TypeKind::Bool: case TypeKind::Str: return true;
+    case TypeKind::Enum: { AggInfo* a = aggOf(t); return a && a->isConstEnumLike(); }
+    default: return false;
+    }
+}
+
+const Type* Checker::checkMapLit(MapExpr* m, const Type* expected) {
+    const Type* kt = nullptr;
+    const Type* vt = nullptr;
+    if (expected && expected->kind == TypeKind::Map) { kt = expected->key; vt = expected->elem; }
+    if (m->entries.empty()) {
+        if (!kt) { err(DiagID::TYPE_EmptyCollectionNoCtx, m->location(), "cannot infer the key and value types of an empty map; add a type annotation"); return T_.errorTy(); }
+    }
+    for (auto& en : m->entries) {
+        if (!kt) { kt = check(en.key, nullptr); vt = check(en.value, nullptr); continue; }
+        checkCoerce(en.key, kt, "map key");
+        checkCoerce(en.value, vt, "map value");
+    }
+    if (kt && !kt->isError() && !isHashKey(kt)) {
+        err(DiagID::TYPE_Mismatch, m->location(), "type " + kt->toString() + " cannot be used as a map key (use integers, char, bool, str or plain enums)");
+        return T_.errorTy();
+    }
+    return T_.mapOf(kt, vt);
+}
+
+const Type* Checker::checkSetLit(SetExpr* s, const Type* expected) {
+    const Type* et = (expected && expected->kind == TypeKind::Set) ? expected->elem : nullptr;
+    if (s->elements.empty() && !et) {
+        err(DiagID::TYPE_EmptyCollectionNoCtx, s->location(), "cannot infer the element type of an empty set; add a type annotation");
+        return T_.errorTy();
+    }
+    for (auto*& el : s->elements) {
+        if (!et) { et = check(el, nullptr); continue; }
+        checkCoerce(el, et, "set element");
+    }
+    if (et && !et->isError() && !isHashKey(et)) {
+        err(DiagID::TYPE_Mismatch, s->location(), "type " + et->toString() + " cannot be stored in a set (use integers, char, bool, str or plain enums)");
+        return T_.errorTy();
+    }
+    return T_.setOf(et);
 }
 
 const Type* Checker::checkStructLit(ExprNode*& e, StructLitExpr* s, const Type* expected) {

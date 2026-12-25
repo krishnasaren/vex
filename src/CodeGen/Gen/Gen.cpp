@@ -578,6 +578,9 @@ private:
             B.CreateCall(rt("vex_closure_release", llvm::Type::getVoidTy(C), {ptrTy()}), {env});
             break;
         }
+        case TypeKind::Map: case TypeKind::Set:
+            dropTable(p, t);
+            break;
         case TypeKind::Owned: {
             llvm::Value* obj = B.CreateLoad(ptrTy(), p);
             dropAt(obj, t->elem);
@@ -1099,6 +1102,10 @@ private:
         case ASTNodeKind::SafeCallExpr:     return genSafeCall(e, e->as<SafeCallExpr>());
         case ASTNodeKind::ListExpr:
             return genListLit(e->as<ListExpr>());
+        case ASTNodeKind::MapExpr:
+            return genMapLit(e->as<MapExpr>());
+        case ASTNodeKind::SetExpr:
+            return genSetLit(e->as<SetExpr>());
         default:
             fail(e->location(), "this expression form");
             return {};
@@ -1503,6 +1510,7 @@ private:
                 storeInto(addr(tt->elements[i]), vals[i], tt->elements[i]->sem.type, tt->elements[i]);
             return;
         }
+        if (isMapIndex(a->target)) { genMapAssign(a); return; }
         const Type* t = a->target->sem.type;
         if (a->op == TokenKind::Assign) {
             llvm::Value* v = expr(a->value, true).v;
@@ -1559,6 +1567,7 @@ private:
 
     Val genIndex(ExprNode* e, IndexExpr* ix, bool wantOwned) {
         const Type* bt = derefOf(ix->base->sem.type);
+        if (bt->kind == TypeKind::Map) return genMapIndex(e, ix);
         if (bt->isStr()) {
             llvm::Value* s = expr(ix->base, false).v;
             llvm::Value* i = asIndex(ix->index);
@@ -1760,6 +1769,7 @@ private:
         if (id == Bi::Panic || id == Bi::Assert) return genBuiltinFn(e, c, id);
         auto* m = c->callee->as<MemberExpr>();
         if (id >= Bi::OptUnwrap && id <= Bi::ResErr) return genOptResBuiltin(e, c, m, id);
+        if (id >= Bi::MapLen && id <= Bi::SetClear) return genMapSetBuiltin(e, c, m, id);
         const Type* rt_ = e->sem.type;
         const Type* recvTy = derefOf(m->base->sem.type);
         auto borrow = [&](size_t i) { return expr(c->args[i].value, false).v; };
@@ -2320,6 +2330,324 @@ private:
         return {fv, true};
     }
 
+
+    // ═══════════════════════════════════════════════════════════════════════════
+    // Maps and sets (runtime hash table)
+    // ═══════════════════════════════════════════════════════════════════════════
+    //
+    // A map or set value is a pointer to a runtime table; a null pointer is the empty map and the
+    // table is created on first insertion.  The runtime copies key and value bytes, so keys and
+    // values are *moved* into the table; this code destroys them when they are removed or when
+    // the table is dropped.
+
+    llvm::Type* voidT() { return llvm::Type::getVoidTy(C); }
+
+    std::pair<llvm::Value*, llvm::Value*> keyFns(const Type* k, SourceLocation loc) {
+        const char* h = nullptr; const char* q = nullptr;
+        if (k->isStr()) { h = "vex_hash_str"; q = "vex_eq_str"; }
+        else switch (sizeOf(k)) {
+            case 1: h = "vex_hash_u8";  q = "vex_eq_u8";  break;
+            case 2: h = "vex_hash_u16"; q = "vex_eq_u16"; break;
+            case 4: h = "vex_hash_u32"; q = "vex_eq_u32"; break;
+            case 8: h = "vex_hash_u64"; q = "vex_eq_u64"; break;
+            default: fail(loc, "unsupported map key type " + k->toString()); h = "vex_hash_u64"; q = "vex_eq_u64";
+        }
+        return {rt(h, i64(), {ptrTy()}).getCallee(), rt(q, i1(), {ptrTy(), ptrTy()}).getCallee()};
+    }
+
+    static const Type* tableKey(const Type* t) { return t->kind == TypeKind::Map ? t->key : t->elem; }
+    static const Type* tableVal(const Type* t) { return t->kind == TypeKind::Map ? t->elem : nullptr; }
+
+    llvm::Value* tableNew(const Type* t, SourceLocation loc) {
+        auto [h, q] = keyFns(tableKey(t), loc);
+        const Type* v = tableVal(t);
+        return B.CreateCall(rt("vex_table_new", ptrTy(), {i64(), i64(), ptrTy(), ptrTy()}),
+                            {ci64(sizeOf(tableKey(t))), ci64(v ? sizeOf(v) : 0), h, q});
+    }
+
+    // Loads the table behind `slot`, creating it first if the variable still holds the empty map.
+    llvm::Value* ensureTable(llvm::Value* slot, const Type* t, SourceLocation loc) {
+        llvm::Value* cur = B.CreateLoad(ptrTy(), slot);
+        auto* make = newBB("tab.new"); auto* have = newBB("tab.have");
+        B.CreateCondBr(B.CreateIsNull(cur), make, have);
+        B.SetInsertPoint(make);
+        B.CreateStore(tableNew(t, loc), slot);
+        B.CreateBr(have);
+        B.SetInsertPoint(have);
+        return B.CreateLoad(ptrTy(), slot);
+    }
+
+    void forEachEntry(llvm::Value* table, const std::function<void(llvm::Value*, llvm::Value*)>& body) {
+        llvm::Value* cursor = entryAlloca(i64(), "cursor");
+        llvm::Value* kp = entryAlloca(ptrTy(), "kp");
+        llvm::Value* vp = entryAlloca(ptrTy(), "vp");
+        B.CreateStore(ci64(0), cursor);
+        auto* head = newBB("tab.head"); auto* bodyBB = newBB("tab.body"); auto* done = newBB("tab.done");
+        B.CreateBr(head);
+        B.SetInsertPoint(head);
+        llvm::Value* ok = B.CreateCall(rt("vex_table_next", i1(), {ptrTy(), ptrTy(), ptrTy(), ptrTy()}), {table, cursor, kp, vp});
+        B.CreateCondBr(ok, bodyBB, done);
+        B.SetInsertPoint(bodyBB);
+        body(B.CreateLoad(ptrTy(), kp), B.CreateLoad(ptrTy(), vp));
+        branchTo(head);
+        B.SetInsertPoint(done);
+    }
+
+    // Inserts (key, value); both are owned values handed to the table.  Returns "was new".
+    llvm::Value* tableInsert(llvm::Value* table, const Type* t, llvm::Value* key, llvm::Value* val) {
+        const Type* kt = tableKey(t);
+        const Type* vt = tableVal(t);
+        llvm::Value* kslot = spill(key, "key");
+        llvm::Value* ks = entryAlloca(ptrTy(), "ks");
+        llvm::Value* vs = entryAlloca(ptrTy(), "vs");
+        llvm::Value* created = B.CreateICmpNE(
+            B.CreateCall(rt("vex_table_upsert", i32(), {ptrTy(), ptrTy(), ptrTy(), ptrTy()}), {table, kslot, ks, vs}), ci32(0));
+        auto* fresh = newBB("ins.new"); auto* dup = newBB("ins.dup"); auto* done = newBB("ins.done");
+        B.CreateCondBr(created, fresh, dup);
+        B.SetInsertPoint(fresh);
+        B.CreateStore(key, B.CreateLoad(ptrTy(), ks));
+        if (vt) B.CreateStore(val, B.CreateLoad(ptrTy(), vs));
+        B.CreateBr(done);
+        B.SetInsertPoint(dup);
+        if (vt) {                                   // overwrite: destroy the old value, keep the stored key
+            llvm::Value* vp = B.CreateLoad(ptrTy(), vs);
+            dropAt(vp, vt);
+            B.CreateStore(val, vp);
+        }
+        dropVal(key, kt);                           // the duplicate key is not stored
+        B.CreateBr(done);
+        B.SetInsertPoint(done);
+        return created;
+    }
+
+    Val genMapLit(MapExpr* m) {
+        const Type* t = m->sem.type;
+        llvm::Value* tab = tableNew(t, m->location());
+        for (auto& en : m->entries) {
+            llvm::Value* k = expr(en.key, true).v;
+            llvm::Value* v = expr(en.value, true).v;
+            tableInsert(tab, t, k, v);
+        }
+        return {tab, true};
+    }
+
+    Val genSetLit(SetExpr* s) {
+        const Type* t = s->sem.type;
+        llvm::Value* tab = tableNew(t, s->location());
+        for (auto* el : s->elements) tableInsert(tab, t, expr(el, true).v, nullptr);
+        return {tab, true};
+    }
+
+    void dropTable(llvm::Value* slot, const Type* t) {
+        llvm::Value* tab = B.CreateLoad(ptrTy(), slot);
+        auto* some = newBB("tab.drop"); auto* done = newBB("tab.skip");
+        B.CreateCondBr(B.CreateIsNotNull(tab), some, done);
+        B.SetInsertPoint(some);
+        const Type* kt = tableKey(t); const Type* vt = tableVal(t);
+        if (needsDropT(kt) || (vt && needsDropT(vt)))
+            forEachEntry(tab, [&](llvm::Value* kp, llvm::Value* vp) {
+                if (needsDropT(kt)) dropAt(kp, kt);
+                if (vt && needsDropT(vt)) dropAt(vp, vt);
+            });
+        B.CreateCall(rt("vex_table_free", voidT(), {ptrTy()}), {tab});
+        B.CreateBr(done);
+        B.SetInsertPoint(done);
+    }
+
+    // m[key] read: the value is copied out (retained); a missing key panics.
+    Val genMapIndex(ExprNode* e, IndexExpr* ix) {
+        const Type* mt = derefOf(ix->base->sem.type);
+        const Type* vt = mt->elem;
+        llvm::Value* mp = aggregateAddr(ix->base);
+        llvm::Value* tab = B.CreateLoad(ptrTy(), mp);
+        llvm::Value* kslot = spill(expr(ix->index, false).v, "key");
+        llvm::Value* vp = B.CreateCall(rt("vex_table_find", ptrTy(), {ptrTy(), ptrTy(), ptrTy()}),
+                                       {tab, kslot, llvm::ConstantPointerNull::get(ptrTy())});
+        auto* ok = newBB("idx.found"); auto* miss = newBB("idx.missing");
+        B.CreateCondBr(B.CreateIsNotNull(vp), ok, miss);
+        B.SetInsertPoint(miss);
+        panicAt(e->location(), "key not found in map");
+        B.SetInsertPoint(ok);
+        return {copyElem(vp, vt, e->location()), needsDropT(vt)};
+    }
+
+    bool isMapIndex(ExprNode* e) {
+        if (!e->is(ASTNodeKind::IndexExpr)) return false;
+        const Type* bt = derefOf(e->as<IndexExpr>()->base->sem.type);
+        return bt && bt->kind == TypeKind::Map;
+    }
+
+    // m[key] = value  and  m[key] += value
+    void genMapAssign(AssignExpr* a) {
+        auto* ix = a->target->as<IndexExpr>();
+        const Type* mt = derefOf(ix->base->sem.type);
+        llvm::Value* mp = aggregateAddr(ix->base);
+        llvm::Value* newVal;
+        if (a->op == TokenKind::Assign) {
+            newVal = expr(a->value, true).v;
+        } else {
+            Val cur = genMapIndex(a->target, ix);
+            llvm::Value* rhs = expr(a->value, false).v;
+            if (a->op == TokenKind::PlusAssign && mt->elem->isStr()) {
+                newVal = callStr("vex_str_concat2", strTy_, {}, cur.v, {B.CreateExtractValue(rhs, 0), B.CreateExtractValue(rhs, 1)});
+                callStr("vex_str_release", voidT(), {}, cur.v);
+            } else {
+                TokenKind bop = a->op == TokenKind::PlusAssign ? TokenKind::Plus : a->op == TokenKind::MinusAssign ? TokenKind::Minus
+                              : a->op == TokenKind::StarAssign ? TokenKind::Star : a->op == TokenKind::SlashAssign ? TokenKind::Slash
+                              : a->op == TokenKind::PercentAssign ? TokenKind::Percent : TokenKind::Plus;
+                newVal = arith(bop, cur.v, rhs, mt->elem, a->location());
+            }
+        }
+        llvm::Value* key = expr(ix->index, true).v;
+        llvm::Value* tab = ensureTable(mp, mt, a->location());
+        tableInsert(tab, mt, key, newVal);
+    }
+
+    Val genMapSetBuiltin(ExprNode* e, CallExpr* c, MemberExpr* m, Bi id) {
+        const Type* rt_ = e->sem.type;
+        const Type* tt = derefOf(m->base->sem.type);
+        const SourceLocation loc = e->location();
+        const Type* kt = tableKey(tt);
+        const Type* vt = tableVal(tt);
+        llvm::Value* mp = aggregateAddr(m->base);
+        auto borrow = [&](size_t i) { return expr(c->args[i].value, false).v; };
+        auto owned = [&](size_t i) { return expr(c->args[i].value, true).v; };
+        auto loadTab = [&]() { return B.CreateLoad(ptrTy(), mp); };
+        auto nullp = llvm::ConstantPointerNull::get(ptrTy());
+        auto find = [&](llvm::Value* tab, llvm::Value* keyVal) {
+            return B.CreateCall(rt("vex_table_find", ptrTy(), {ptrTy(), ptrTy(), ptrTy()}), {tab, spill(keyVal, "key"), nullp});
+        };
+
+        switch (id) {
+        case Bi::MapLen: case Bi::SetLen:
+            return {B.CreateCall(rt("vex_table_len", i64(), {ptrTy()}), {loadTab()}), false};
+        case Bi::MapIsEmpty: case Bi::SetIsEmpty:
+            return {B.CreateICmpEQ(B.CreateCall(rt("vex_table_len", i64(), {ptrTy()}), {loadTab()}), ci64(0)), false};
+        case Bi::MapContains: case Bi::SetContains: {
+            llvm::Value* tab = loadTab();
+            return {B.CreateIsNotNull(find(tab, borrow(0))), false};
+        }
+        case Bi::MapGet: {
+            llvm::Value* tab = loadTab();
+            llvm::Value* vp = find(tab, borrow(0));
+            llvm::Value* slot = entryAlloca(lty(rt_), "get");
+            B.CreateStore(optNone(rt_), slot);
+            auto* some = newBB("get.some"); auto* done = newBB("get.done");
+            B.CreateCondBr(B.CreateIsNotNull(vp), some, done);
+            B.SetInsertPoint(some);
+            B.CreateStore(optSome(copyElem(vp, vt, loc), rt_), slot);
+            B.CreateBr(done);
+            B.SetInsertPoint(done);
+            return {B.CreateLoad(lty(rt_), slot), needsDropT(rt_)};
+        }
+        case Bi::MapInsert: {
+            llvm::Value* k = owned(0);
+            llvm::Value* v = owned(1);
+            tableInsert(ensureTable(mp, tt, loc), tt, k, v);
+            return {};
+        }
+        case Bi::SetAdd: {
+            llvm::Value* k = owned(0);
+            return {tableInsert(ensureTable(mp, tt, loc), tt, k, nullptr), false};
+        }
+        case Bi::MapRemove: case Bi::SetRemove: {
+            llvm::Value* tab = loadTab();
+            llvm::Value* kin = spill(borrow(0), "key");
+            llvm::Value* kout = entryAlloca(lty(kt), "kout");
+            llvm::Value* vout = vt ? (llvm::Value*)entryAlloca(lty(vt), "vout") : (llvm::Value*)nullp;
+            llvm::Value* found = B.CreateCall(rt("vex_table_remove", i1(), {ptrTy(), ptrTy(), ptrTy(), ptrTy()}), {tab, kin, kout, vout});
+            if (id == Bi::SetRemove) {
+                auto* hit = newBB("rm.hit"); auto* done = newBB("rm.done");
+                B.CreateCondBr(found, hit, done);
+                B.SetInsertPoint(hit);
+                dropAt(kout, kt);
+                B.CreateBr(done);
+                B.SetInsertPoint(done);
+                return {found, false};
+            }
+            llvm::Value* slot = entryAlloca(lty(rt_), "removed");
+            B.CreateStore(optNone(rt_), slot);
+            auto* hit = newBB("rm.hit"); auto* done = newBB("rm.done");
+            B.CreateCondBr(found, hit, done);
+            B.SetInsertPoint(hit);
+            dropAt(kout, kt);                                       // the stored key dies with its entry
+            B.CreateStore(optSome(B.CreateLoad(lty(vt), vout), rt_), slot);
+            B.CreateBr(done);
+            B.SetInsertPoint(done);
+            return {B.CreateLoad(lty(rt_), slot), needsDropT(rt_)};
+        }
+        case Bi::MapClear: case Bi::SetClear: {
+            llvm::Value* tab = loadTab();
+            auto* some = newBB("clr.some"); auto* done = newBB("clr.done");
+            B.CreateCondBr(B.CreateIsNotNull(tab), some, done);
+            B.SetInsertPoint(some);
+            if (needsDropT(kt) || (vt && needsDropT(vt)))
+                forEachEntry(tab, [&](llvm::Value* kp, llvm::Value* vp) {
+                    if (needsDropT(kt)) dropAt(kp, kt);
+                    if (vt && needsDropT(vt)) dropAt(vp, vt);
+                });
+            B.CreateCall(rt("vex_table_reset", voidT(), {ptrTy()}), {tab});
+            B.CreateBr(done);
+            B.SetInsertPoint(done);
+            return {};
+        }
+        case Bi::MapKeys: case Bi::MapValues: {
+            const Type* el = id == Bi::MapKeys ? kt : vt;
+            llvm::Value* out = entryAlloca(listTy_, "list");
+            B.CreateStore(zeroOf(rt_), out);
+            llvm::Value* tab = loadTab();
+            B.CreateCall(rt("vex_list_reserve", voidT(), {ptrTy(), i64()}),
+                         {out, B.CreateCall(rt("vex_table_len", i64(), {ptrTy()}), {tab})});
+            forEachEntry(tab, [&](llvm::Value* kp, llvm::Value* vp) {
+                llvm::Value* v = copyElem(id == Bi::MapKeys ? kp : vp, el, loc);
+                B.CreateCall(rt("vex_vec_push", voidT(), {ptrTy(), ptrTy()}), {out, spill(v, "elem")});
+            });
+            return {B.CreateLoad(listTy_, out), true};
+        }
+        default:
+            fail(loc, "this map/set method");
+            return {};
+        }
+    }
+
+    // for key, value in map { }   /   for item in set { }
+    void genForTable(ForStmt* f, std::string_view label) {
+        const Type* tt = derefOf(f->iterable->sem.type);
+        const Type* kt = tableKey(tt);
+        const Type* vt = tableVal(tt);
+        llvm::Value* tab = B.CreateLoad(ptrTy(), aggregateAddr(f->iterable));
+        Entity* valVar = f->valueVar.empty() ? nullptr : P.declEntity[f];
+        Entity* keyVar = nullptr;
+        if (!f->indexVar.empty()) {
+            auto k = P.declEntity.find(reinterpret_cast<const char*>(f) + 1);
+            if (k != P.declEntity.end()) keyVar = k->second;
+        }
+        llvm::Value* valSlot = valVar ? declareSlot(valVar, false) : nullptr;
+        llvm::Value* keySlot = keyVar ? declareSlot(keyVar, false) : nullptr;
+
+        llvm::Value* cursor = entryAlloca(i64(), "cursor");
+        llvm::Value* kp = entryAlloca(ptrTy(), "kp");
+        llvm::Value* vp = entryAlloca(ptrTy(), "vp");
+        B.CreateStore(ci64(0), cursor);
+        auto* head = newBB("for.head"); auto* body = newBB("for.body"); auto* exit = newBB("for.exit");
+        B.CreateBr(head);
+        B.SetInsertPoint(head);
+        llvm::Value* ok = B.CreateCall(rt("vex_table_next", i1(), {ptrTy(), ptrTy(), ptrTy(), ptrTy()}), {tab, cursor, kp, vp});
+        B.CreateCondBr(ok, body, exit);
+        B.SetInsertPoint(body);
+        if (vt) {                                   // map: key and value are aliasing copies
+            if (keySlot) B.CreateStore(B.CreateLoad(lty(kt), B.CreateLoad(ptrTy(), kp)), keySlot);
+            if (valSlot) B.CreateStore(B.CreateLoad(lty(vt), B.CreateLoad(ptrTy(), vp)), valSlot);
+        } else if (valSlot) {                       // set: the element
+            B.CreateStore(B.CreateLoad(lty(kt), B.CreateLoad(ptrTy(), kp)), valSlot);
+        }
+        fs_->loops.push_back({label, exit, head, fs_->scopes.size(), fs_->temps.size()});
+        genBlockStmt(f->body);
+        fs_->loops.pop_back();
+        branchTo(head);
+        B.SetInsertPoint(exit);
+    }
+
     // ═══════════════════════════════════════════════════════════════════════════
     // Calls
     // ═══════════════════════════════════════════════════════════════════════════
@@ -2374,6 +2702,64 @@ private:
             }
         }
         return v;
+    }
+
+    // T(x): numeric casts, str(x) formatting and T(str) parsing.  T?(x) yields null instead of panicking.
+    Val genConversion(ExprNode* e, CallExpr* c) {
+        const bool checked = e->sem.index == 1;
+        const Type* rt_ = e->sem.type;                       // T or T?
+        const Type* target = checked ? rt_->elem : rt_;
+        ExprNode* arg = c->args[0].value;
+        const Type* from = arg->sem.type;
+        llvm::Value* v = expr(arg, false).v;
+        const SourceLocation loc = e->location();
+
+        if (target->isStr()) {
+            llvm::Constant* spec = strConst("");
+            if (from->isStr()) { retainVal(v, from); return {v, true}; }
+            if (from->isInt()) return {from->isSigned ? callStr("vex_fmt_i64", strTy_, {B.CreateSExtOrTrunc(v, i64())}, spec)
+                                                      : callStr("vex_fmt_u64", strTy_, {B.CreateZExtOrTrunc(v, i64())}, spec), true};
+            if (from->isFloat()) return {callStr("vex_fmt_f64", strTy_, {B.CreateFPExt(v, llvm::Type::getDoubleTy(C))}, spec), true};
+            if (from->isBool()) return {callStr("vex_fmt_bool", strTy_, {B.CreateZExt(v, i8())}, spec), true};
+            return {callStr("vex_fmt_char", strTy_, {v}, spec), true};
+        }
+
+        if (from->isStr()) {                                  // parsing
+            llvm::Value* ok; llvm::Value* value;
+            if (target->isFloat()) {
+                llvm::Value* out = entryAlloca(llvm::Type::getDoubleTy(C), "parsed");
+                ok = callStrN("vex_parse_f64", i1(), {v}, {out});
+                value = B.CreateFPTrunc(B.CreateLoad(llvm::Type::getDoubleTy(C), out), lty(target));
+                if (target->bits == 64) value = B.CreateLoad(llvm::Type::getDoubleTy(C), out);
+            } else {
+                const bool sgn = target->isSigned;
+                llvm::Value* out = entryAlloca(i64(), "parsed");
+                ok = callStrN(sgn ? "vex_parse_i64" : "vex_parse_u64", i1(), {v}, {out});
+                llvm::Value* wide = B.CreateLoad(i64(), out);
+                value = B.CreateTrunc(wide, lty(target));
+                if (target->bits < 64) {                       // the parsed value must fit the target type
+                    llvm::Value* back = sgn ? B.CreateSExt(value, i64()) : B.CreateZExt(value, i64());
+                    ok = B.CreateAnd(ok, B.CreateICmpEQ(back, wide));
+                } else if (target->bits > 64) {
+                    value = sgn ? B.CreateSExt(wide, lty(target)) : B.CreateZExt(wide, lty(target));
+                }
+            }
+            if (checked) {
+                llvm::Value* r = llvm::Constant::getNullValue(lty(rt_));
+                r = B.CreateInsertValue(r, ok, 0);
+                return {B.CreateInsertValue(r, value, 1), false};
+            }
+            auto* good = newBB("parse.ok"); auto* bad = newBB("parse.bad");
+            B.CreateCondBr(ok, good, bad);
+            B.SetInsertPoint(bad);
+            panicAt(loc, "invalid " + std::string(target->isFloat() ? "float" : "integer") + " string");
+            B.SetInsertPoint(good);
+            return {value, false};
+        }
+
+        llvm::Value* r = convert(v, from, target);
+        if (checked) return {optSome(r, rt_), false};
+        return {r, false};
     }
 
     Val genCall(ExprNode* e, CallExpr* c) {
@@ -2437,10 +2823,7 @@ private:
             (void)a;
             return {B.CreateLoad(L.ty, obj), needsDropT(rt)};
         }
-        case Res::CallConvert: {
-            Val v = expr(c->args[0].value, false);
-            return {convert(v.v, c->args[0].value->sem.type, rt), false};
-        }
+        case Res::CallConvert: return genConversion(e, c);
         case Res::CallIndirect: {
             const Type* ft = c->callee->sem.type;
             llvm::Value* fv = expr(c->callee, false).v;
@@ -2715,6 +3098,13 @@ private:
     }
 
     void genFor(ForStmt* f) {
+        // temporaries of the iterable (e.g. a list literal) live until the loop is over
+        const size_t tempMark = fs_->temps.size();
+        genForImpl(f);
+        flushTemps(tempMark);
+    }
+
+    void genForImpl(ForStmt* f) {
         std::string_view label = f->label.empty() ? pendingLabel_ : f->label;
         pendingLabel_ = {};
         pushScope();
@@ -2775,6 +3165,11 @@ private:
         // arrays, lists, and string bytes
         const Type* it = f->iterable->sem.type;
         const Type* base = derefOf(it);
+        if (base->kind == TypeKind::Map || base->kind == TypeKind::Set) {
+            genForTable(f, label);
+            popScope();
+            return;
+        }
         llvm::Value* dataPtr; llvm::Value* len; const Type* elemTy;
         if (base->kind == TypeKind::Array) {
             dataPtr = aggregateAddr(f->iterable); len = ci64(base->count); elemTy = base->elem;
@@ -2996,16 +3391,19 @@ private:
     }
 
     void genMatchStmt(MatchStmt* m) {
+        const size_t tempMark = fs_->temps.size();
         genMatch(m->subject, m->arms, [&](MatchArm* arm) {
             if (arm->bodyExpr) { size_t mk = fs_->temps.size(); genEffect(arm->bodyExpr); flushTemps(mk); }
             else if (arm->bodyBlock) genBlockStmt(arm->bodyBlock);
         });
+        flushTemps(tempMark);                      // the subject's temporaries die with the statement
     }
 
     Val genMatchExpr(ExprNode* e, MatchExpr* m) {
         const Type* t = e->sem.type;
         const bool hasValue = !t->isVoid() && !t->isNever();
         llvm::Value* slot = hasValue ? entryAlloca(lty(t), "match.val") : nullptr;
+        const size_t tempMark = fs_->temps.size();
         genMatch(m->subject, m->arms, [&](MatchArm* arm) {
             size_t mk = fs_->temps.size();
             Val v;
@@ -3015,6 +3413,7 @@ private:
             else if (v.owned && v.v) dropVal(v.v, arm->bodyExpr ? arm->bodyExpr->sem.type : t);
             flushTemps(mk);
         });
+        flushTemps(tempMark);
         if (!hasValue) return {};
         return {B.CreateLoad(lty(t), slot), true};
     }

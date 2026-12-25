@@ -30,6 +30,23 @@ typedef struct { const char* ptr; size_t len; } VexStr;
 typedef struct { char* ptr; size_t len; size_t cap; } VexString;
 
 /* Reference-counted language strings (see vex_strrc.c). */
+/* Hash table behind maps and sets (vex_table.c). */
+typedef struct VexTable VexTable;
+VexTable* vex_table_new(size_t key_size, size_t val_size, uint64_t (*hash)(const void*), bool (*eq)(const void*, const void*));
+size_t    vex_table_len(const VexTable* t);
+void*     vex_table_find(const VexTable* t, const void* key, void** key_out);
+int       vex_table_upsert(VexTable* t, const void* key, void** key_slot, void** val_slot);
+bool      vex_table_remove(VexTable* t, const void* key, void* key_out, void* val_out);
+bool      vex_table_next(const VexTable* t, size_t* cursor, void** key, void** val);
+void      vex_table_reset(VexTable* t);
+void      vex_table_free(VexTable* t);
+uint64_t  vex_hash_u8(const void* k);  uint64_t vex_hash_u16(const void* k);
+uint64_t  vex_hash_u32(const void* k); uint64_t vex_hash_u64(const void* k);
+uint64_t  vex_hash_str(const void* k);
+bool      vex_eq_u8(const void* a, const void* b);  bool vex_eq_u16(const void* a, const void* b);
+bool      vex_eq_u32(const void* a, const void* b); bool vex_eq_u64(const void* a, const void* b);
+bool      vex_eq_str(const void* a, const void* b);
+
 void       vex_closure_retain(void* env);
 void       vex_closure_release(void* env);
 void       vex_str_retain(VexStr s);
@@ -44,6 +61,9 @@ VexStr     vex_fmt_bool(bool v, VexStr spec);
 VexStr     vex_fmt_char(uint32_t cp, VexStr spec);
 VexStr     vex_fmt_str(VexStr s, VexStr spec);
 
+bool       vex_parse_i64(VexStr s, int64_t* out);
+bool       vex_parse_u64(VexStr s, uint64_t* out);
+bool       vex_parse_f64(VexStr s, double* out);
 int64_t    vex_str_index_of(VexStr hay, VexStr needle);
 VexStr     vex_str_trim(VexStr s);
 VexStr     vex_str_trim_start(VexStr s);

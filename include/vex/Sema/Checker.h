@@ -100,6 +100,8 @@ enum class Bi : uint16_t {
     ListLen, ListIsEmpty, ListPush, ListPop, ListClear, ListClone, ListInsert, ListRemove, ListReserve,
     ListGet, ListFirst, ListLast, ListContains,
     ArrayLen,
+    MapLen, MapIsEmpty, MapGet, MapInsert, MapRemove, MapContains, MapClear, MapKeys, MapValues,
+    SetLen, SetIsEmpty, SetAdd, SetContains, SetRemove, SetClear,
     // optionals (T?)
     OptUnwrap, OptUnwrapOr, OptExpect, OptIsSome, OptIsNull,
     // Result<T, E>
@@ -320,6 +322,9 @@ private:
     const Type* checkFmtString(FmtStringExpr* f);
     const Type* checkTuple(TupleExpr* t, const Type* expected);
     const Type* checkList(ListExpr* l, const Type* expected);
+    const Type* checkMapLit(MapExpr* m, const Type* expected);
+    const Type* checkSetLit(SetExpr* s, const Type* expected);
+    bool        isHashKey(const Type* t);
     const Type* checkBlockExpr(BlockStmt* b, const Type* expected);
     bool        normalizeArgs(CallExpr* c, const std::vector<ParamView>& ps, std::string_view calleeName,
                               SourceLocation loc);

@@ -272,6 +272,7 @@ void Checker::checkVarDecl(VarDeclStmt* v) {
 void Checker::checkFor(ForStmt* f) {
     pushScope();
     const Type* elemType = nullptr;
+    const Type* mapKeyType = nullptr;
     bool borrowedElem = false;
 
     if (f->iterable && f->iterable->is(ASTNodeKind::RangeExpr)) {
@@ -308,6 +309,17 @@ void Checker::checkFor(ForStmt* f) {
         else switch (base->kind) {
         case TypeKind::Array: case TypeKind::List: case TypeKind::Slice: elemType = base->elem; borrowedElem = true; break;
         case TypeKind::Str:   elemType = T_.u8Ty(); break;
+        case TypeKind::Set:   elemType = base->elem; borrowedElem = true; break;
+        case TypeKind::Map:
+            if (f->indexVar.empty() || f->valueVar.empty()) {
+                err(DiagID::TYPE_Mismatch, f->iterable->location(), "iterate a map with two names: for key, value in map");
+                elemType = T_.errorTy();
+            } else {
+                elemType = base->elem;                      // the value
+                mapKeyType = base->key;
+                borrowedElem = true;
+            }
+            break;
         default:
             err(DiagID::TYPE_Mismatch, f->iterable->location(), "cannot iterate over a value of type " + it->toString());
             elemType = T_.errorTy();
@@ -323,8 +335,9 @@ void Checker::checkFor(ForStmt* f) {
     }
     if (!f->indexVar.empty()) {
         // `for i, x in list` — the first name is the position
-        declareLocal(f->indexVar, T_.i64Ty(), false, EntityKind::Local,
-                     reinterpret_cast<const char*>(f) + 1, f->location());
+        Entity* ie = declareLocal(f->indexVar, mapKeyType ? mapKeyType : T_.i64Ty(), false, EntityKind::Local,
+                                  reinterpret_cast<const char*>(f) + 1, f->location());
+        if (mapKeyType) ie->isBorrowedBinding = needsDrop(mapKeyType);
     }
 
     ++fn_->loopDepth;

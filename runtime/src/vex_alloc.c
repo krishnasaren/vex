@@ -40,6 +40,7 @@ static atomic_flag       vex_leak_hook = ATOMIC_FLAG_INIT;
 static void vex_leak_report(void)
 {
     long long n = atomic_load(&vex_live_allocs);
+    fflush(NULL);
     if (n != 0) {
         fprintf(stderr, "vex: leak check: %lld allocation(s) still live at exit\n", n);
         _exit(99);

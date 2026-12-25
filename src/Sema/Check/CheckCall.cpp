@@ -223,9 +223,10 @@ const Type* Checker::checkConversionCall(ExprNode*& e, CallExpr* c, const Type* 
     if (from->isError()) return target;
     bool numeric = (from->isNumeric() || from->kind == TypeKind::Char || from->isBool()) &&
                    (target->isNumeric() || target->kind == TypeKind::Char);
-    if (!(numeric || from == target)) {
-        if (target->isStr() || from->isStr()) unsupported(e->location(), "converting between str and " + (target->isStr() ? from : target)->toString());
-        else err(DiagID::TYPE_Mismatch, e->location(), "cannot convert " + from->toString() + " to " + target->toString());
+    const bool toStr = target->isStr() && (from->isNumeric() || from->isBool() || from->kind == TypeKind::Char || from->isStr());
+    const bool fromStr = from->isStr() && target->isNumeric() && !(target->isInt() && target->bits > 64);
+    if (!(numeric || from == target || toStr || fromStr)) {
+        err(DiagID::TYPE_Mismatch, e->location(), "cannot convert " + from->toString() + " to " + target->toString());
         return target;
     }
     e->sem.kind = (uint8_t)Res::CallConvert;
@@ -250,6 +251,25 @@ const Type* Checker::checkCall(ExprNode*& e, CallExpr* c, const Type* expected) 
     const SourceLocation loc = e->location();
 
     ExprNode* callee = c->callee;
+
+    // int?("12") — checked conversion that yields an optional
+    if (callee->is(ASTNodeKind::ErrorPropExpr)) {
+        ExprNode* inner = callee->as<ErrorPropExpr>()->inner;
+        if (inner->is(ASTNodeKind::IdentExpr) && !lookup(inner->as<IdentExpr>()->name)) {
+            const Type* target = primitiveByName(inner->as<IdentExpr>()->name);
+            if (target && target->isNumeric()) {
+                if (c->args.size() != 1) { err(DiagID::TYPE_WrongArgCount, loc, target->toString() + "?(...) takes exactly one argument"); return T_.errorTy(); }
+                const Type* from = check(c->args[0].value, nullptr);
+                if (!from->isError() && !(from->isStr() || from->isNumeric())) {
+                    err(DiagID::TYPE_Mismatch, loc, "cannot convert " + from->toString() + " to " + target->toString());
+                    return T_.errorTy();
+                }
+                e->sem.kind = (uint8_t)Res::CallConvert;
+                e->sem.index = 1;                       // checked: result is T?
+                return T_.optionalOf(target);
+            }
+        }
+    }
 
     // ── name(...) ─────────────────────────────────────────────────────────────
     if (callee->is(ASTNodeKind::IdentExpr)) {

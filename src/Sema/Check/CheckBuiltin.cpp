@@ -51,6 +51,29 @@ bool Checker::builtinSig(const Type* recv, std::string_view n, BuiltinSig& out) 
     case TypeKind::Array:
         if (n == "len") return set(Bi::ArrayLen, {}, u64);
         return false;
+    case TypeKind::Map: {
+        const Type* k = recv->key; const Type* v = recv->elem;
+        if (n == "len")        return set(Bi::MapLen, {}, u64);
+        if (n == "isEmpty")    return set(Bi::MapIsEmpty, {}, bo);
+        if (n == "get")        return set(Bi::MapGet, {k}, T_.optionalOf(v));
+        if (n == "insert" || n == "set") return set(Bi::MapInsert, {k, v}, T_.voidTy(), true);
+        if (n == "remove")     return set(Bi::MapRemove, {k}, T_.optionalOf(v), true);
+        if (n == "contains" || n == "containsKey") return set(Bi::MapContains, {k}, bo);
+        if (n == "clear")      return set(Bi::MapClear, {}, T_.voidTy(), true);
+        if (n == "keys")       return set(Bi::MapKeys, {}, T_.listOf(k));
+        if (n == "values")     return set(Bi::MapValues, {}, T_.listOf(v));
+        return false;
+    }
+    case TypeKind::Set: {
+        const Type* el = recv->elem;
+        if (n == "len")      return set(Bi::SetLen, {}, u64);
+        if (n == "isEmpty")  return set(Bi::SetIsEmpty, {}, bo);
+        if (n == "add" || n == "insert") return set(Bi::SetAdd, {el}, bo, true);
+        if (n == "contains") return set(Bi::SetContains, {el}, bo);
+        if (n == "remove")   return set(Bi::SetRemove, {el}, bo, true);
+        if (n == "clear")    return set(Bi::SetClear, {}, T_.voidTy(), true);
+        return false;
+    }
     case TypeKind::Optional: {
         const Type* el = recv->elem;
         if (n == "unwrap")   return set(Bi::OptUnwrap, {}, el);
@@ -93,6 +116,10 @@ const Type* Checker::checkBuiltinMethod(ExprNode*& e, CallExpr* c, MemberExpr* m
         const Type* el = inner->elem;
         bool cloneable = isCopyType(el) || el->isStr() || (el->kind == TypeKind::List && el->elem && (isCopyType(el->elem) || el->elem->isStr()));
         if (!cloneable) { unsupported(m->location(), "clone of a list whose elements need a deep clone"); return T_.errorTy(); }
+    }
+    if (sig.id == Bi::MapKeys || sig.id == Bi::MapValues || sig.id == Bi::MapGet) {
+        const Type* el = sig.id == Bi::MapKeys ? inner->key : inner->elem;
+        if (isMoveOnly(el)) { unsupported(m->location(), "'" + std::string(m->member) + "' on a map whose " + std::string(sig.id == Bi::MapKeys ? "keys" : "values") + " are move-only"); return T_.errorTy(); }
     }
     if (sig.id == Bi::ListContains) {
         const Type* el = inner->elem;

@@ -7,6 +7,8 @@
 #include "../include/vex_rt.h"
 
 #include <string.h>
+#include <stdlib.h>
+#include <stdint.h>
 
 static bool is_space(unsigned char c) { return c == ' ' || (c >= '\t' && c <= '\r'); }
 
@@ -142,4 +144,54 @@ void vex_list_reserve(VexVec* v, size_t additional)
     while (cap < want) cap *= 2;
     v->ptr = vex_realloc(v->ptr, v->cap * v->elem_size, cap * v->elem_size, 16);
     v->cap = cap;
+}
+
+/* ── parsing: strict, no surrounding whitespace ───────────────────────────────── */
+
+bool vex_parse_i64(VexStr s, int64_t* out)
+{
+    if (s.len == 0) return false;
+    size_t i = 0;
+    bool neg = false;
+    if (s.ptr[0] == '-' || s.ptr[0] == '+') { neg = s.ptr[0] == '-'; i = 1; }
+    if (i >= s.len) return false;
+    uint64_t v = 0;
+    for (; i < s.len; ++i) {
+        unsigned d = (unsigned)(s.ptr[i] - '0');
+        if (d > 9) return false;
+        if (v > (UINT64_MAX - d) / 10) return false;
+        v = v * 10 + d;
+    }
+    if (neg) { if (v > (uint64_t)INT64_MAX + 1) return false; *out = (int64_t)(0 - v); }
+    else     { if (v > (uint64_t)INT64_MAX) return false; *out = (int64_t)v; }
+    return true;
+}
+
+bool vex_parse_u64(VexStr s, uint64_t* out)
+{
+    if (s.len == 0) return false;
+    size_t i = s.ptr[0] == '+' ? 1 : 0;
+    if (i >= s.len) return false;
+    uint64_t v = 0;
+    for (; i < s.len; ++i) {
+        unsigned d = (unsigned)(s.ptr[i] - '0');
+        if (d > 9) return false;
+        if (v > (UINT64_MAX - d) / 10) return false;
+        v = v * 10 + d;
+    }
+    *out = v;
+    return true;
+}
+
+bool vex_parse_f64(VexStr s, double* out)
+{
+    if (s.len == 0 || s.len > 63) return false;
+    char buf[64];
+    memcpy(buf, s.ptr, s.len);
+    buf[s.len] = '\0';
+    char* end = NULL;
+    double v = strtod(buf, &end);
+    if (end != buf + s.len) return false;
+    *out = v;
+    return true;
 }

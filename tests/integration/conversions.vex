@@ -1,0 +1,19 @@
+import std::io
+
+fn main() {
+    let a := int("42") + 1
+    let b := float("2.5") * 2.0
+    io.println(f"{a} {b}")
+    let good := int?("123")
+    let bad := int?("12x")
+    let huge := int8?("300")
+    io.println(f"{good ?? -1} {bad ?? -1} {huge ?? -1}")
+    let s := str(2026) + "-" + str(3.5) + "-" + str(true)
+    io.println(s)
+    let u := uint8?("255")
+    io.println(f"{u ?? 0}")
+    let ch := 'A'
+    io.println(str(ch) + str(int(ch)))
+    let big: int64 = 5000000000
+    io.println(f"{int32(big) == 705032704} {int32?("99999999999") ?? 0}")
+}

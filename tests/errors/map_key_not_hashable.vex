@@ -1,0 +1,4 @@
+// error[3]: cannot be used as a map key
+fn main() {
+    let m: [float:int] = [1.5: 1]
+}
