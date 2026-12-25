@@ -55,6 +55,7 @@ public:
 
     TokenKind      kind()     const { return kind_; }
     SourceLocation location() const { return loc_; }
+    void setLocation(SourceLocation loc) { loc_ = loc; }
 
     // Raw source text of this token (points into the MemoryBuffer — zero-copy)
     std::string_view text() const { return text_; }

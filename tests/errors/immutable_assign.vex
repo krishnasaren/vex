@@ -1,0 +1,5 @@
+// error[4]: cannot assign to 'count' because it is immutable
+fn main() {
+    let count := 1
+    count = 2
+}

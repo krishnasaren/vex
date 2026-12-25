@@ -1,4 +1,6 @@
 #pragma once
+#include <optional>
+#include "vex/Core/ComptimeEnv.h"
 // ============================================================================
 // vex/Parser/Parser.h
 // The VEX language parser.
@@ -95,6 +97,11 @@ private:
     // ── Top-level declarations ────────────────────────────────────────────────
 
     ParseResult<DeclNode*>      parseTopLevelDecl();
+public:
+    // Re-parses a declaration from a recorded token slice (generic instantiation).
+    DeclNode* reparseDeclaration() { auto r = parseTopLevelDecl(); return r.ok() ? r.get() : nullptr; }
+private:
+    ParseResult<DeclNode*>      parseTopLevelDeclImpl();
     ParseResult<ImportDecl*>    parseImport();
     ParseResult<FnDecl*>        parseFnDecl(bool isAsync = false,
                                              bool isGenerator = false,
@@ -107,7 +114,44 @@ private:
     ParseResult<ImplDecl*>      parseImplDecl();
     ParseResult<TypeAliasDecl*> parseTypeAliasDecl(Visibility vis = Visibility::Pub);
     ParseResult<DistinctDecl*>  parseDistinctDecl(Visibility vis = Visibility::Pub);
-    ParseResult<VarDecl*>       parseVarDecl(Visibility vis = Visibility::Priv);
+    // While parsing the head of if/while/for/match, `Name {` starts the body, never a
+    // struct literal (parenthesise to write one). Nested delimiters lift the restriction.
+    struct FlagScope {
+        bool& flag; bool saved;
+        FlagScope(bool& f, bool v) : flag(f), saved(f) { flag = v; }
+        ~FlagScope() { flag = saved; }
+    };
+    bool noStructLit_ = false;
+    ParseResult<ExprNode*> parseHeaderExpr() {
+        FlagScope g(noStructLit_, true);
+        return parseExpr();
+    }
+
+    SourceLocation prevLoc() { return pos_ == 0 ? currentLoc() : tokens_[pos_ - 1].location(); }
+
+    // True when the current token starts on the same source line as the token before it.
+    bool onSameLineAsPrevious() {
+        if (pos_ == 0) return false;
+        const Token& prev = tokens_[pos_ - 1];
+        const Token& cur = tokens_[pos_];
+        const char* a = prev.text().data() + prev.text().size();
+        const char* b = cur.text().data();
+        if (!a || !b || b < a) return true;
+        for (const char* p = a; p < b; ++p) if (*p == '\n') return false;
+        return true;
+    }
+
+    // `from` is contextual: an import only when followed by a module path.
+    bool isFromImportStart() {
+        return current().kind() == TokenKind::Identifier && current().text() == "from" &&
+               (peek(1).kind() == TokenKind::Identifier || peek(1).isKeyword());
+    }
+    ParseResult<DeclNode*>      parseExternBlock(Visibility vis);
+    ParseResult<DeclNode*>      parseCondCompile(Visibility vis);
+    std::optional<ComptimeEnv::Value> evalComptime(ExprNode* e);
+    void                        attachDecorators(DeclNode* decl, const std::vector<Decorator*>& decorators);
+    ParseResult<AsmStmt*>       parseAsmStmt();
+    ParseResult<VarDecl*>       parseVarDecl(Visibility vis = Visibility::Priv, bool isLet = false);
     ParseResult<ConstDecl*>     parseConstDecl(Visibility vis = Visibility::Pub);
     ParseResult<BitfieldDecl*>  parseBitfieldDecl(Visibility vis = Visibility::Pub);
 
@@ -146,7 +190,9 @@ private:
         ExprNode*    defVal = nullptr;  // default value
         bool         isSelf = false;    // self parameter
         bool         isMut  = false;    // &mut T
+        bool         isBorrow = false;  // &self / &mut self receiver
         bool         isVariadic = false; // ...T
+        PatternNode* pattern = nullptr;  // fn f({ x, y }: Point) / fn f((a, b): (int, int))
         SourceLocation loc;
     };
     std::vector<ParsedParam> parseParamList();
@@ -274,6 +320,8 @@ private:
     // Used to determine if :: is valid (only valid inside import)
     bool inImportContext_ = false;
     bool parsingFromImport_ = false;
+    std::vector<DeclNode*>          pendingDecls_;     // extra decls produced by one declaration (extern blocks)
+    std::vector<std::string_view>   pendingLinkLibs_;  // link("lib") names seen in extern blocks
 
     // True if we are currently inside an async fn context
     bool inAsyncContext_  = false;

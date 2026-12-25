@@ -23,9 +23,40 @@ ParseResult<StmtNode*> Parser::parseStmt() {
         return ParseResult<StmtNode*>(ls);
     }
 
-    if (k == TokenKind::KW_var || k == TokenKind::KW_let || k == TokenKind::KW_const)
+    if (k == TokenKind::KW_var || k == TokenKind::KW_let ||
+        (k == TokenKind::KW_const && peek(1).kind() != TokenKind::KW_enum))
         return parseVarDeclStmt();
 
+    if (k == TokenKind::KW_comptime &&
+        (peek(1).kind() == TokenKind::KW_const || peek(1).kind() == TokenKind::KW_let ||
+         peek(1).kind() == TokenKind::KW_var)) {
+        advance();   // compile-time evaluated binding
+        return parseVarDeclStmt();
+    }
+
+    if (k == TokenKind::At) {
+        auto loc = currentLoc();
+        auto decorators = parseDecorators();
+        auto decl = parseTopLevelDecl();
+        if (!decl.ok()) return ParseResult<StmtNode*>::error();
+        attachDecorators(decl.get(), decorators);
+        return ParseResult<StmtNode*>(ctx_.make<DeclStmt>(loc, decl.get()));
+    }
+
+    // Local declarations: fn / struct / class / enum / trait / interface / impl / type / distinct
+    if (k == TokenKind::KW_fn || k == TokenKind::KW_struct || k == TokenKind::KW_class ||
+        k == TokenKind::KW_enum || k == TokenKind::KW_trait || k == TokenKind::KW_interface ||
+        k == TokenKind::KW_impl || k == TokenKind::KW_type || k == TokenKind::KW_distinct ||
+        (k == TokenKind::KW_const && peek(1).kind() == TokenKind::KW_enum) ||
+        k == TokenKind::KW_bitfield || k == TokenKind::KW_import || isFromImportStart() ||
+        (k == TokenKind::KW_async && peek(1).kind() == TokenKind::KW_fn)) {
+        auto loc = currentLoc();
+        auto decl = parseTopLevelDecl();
+        if (!decl.ok()) return ParseResult<StmtNode*>::error();
+        return ParseResult<StmtNode*>(ctx_.make<DeclStmt>(loc, decl.get()));
+    }
+
+    if (k == TokenKind::KW_asm)    { advance(); return parseAsmStmt(); }
     if (k == TokenKind::KW_if)     { advance(); return parseIfStmt(); }
     if (k == TokenKind::KW_while)  { advance(); return parseWhileStmt(); }
     if (k == TokenKind::KW_do)     { advance(); return parseDoWhileStmt(); }
@@ -57,6 +88,7 @@ ParseResult<StmtNode*> Parser::parseStmt() {
 // ── Block ─────────────────────────────────────────────────────────────────────
 
 ParseResult<BlockStmt*> Parser::parseBlock() {
+    FlagScope liftStructLit(noStructLit_, false);
     auto loc = currentLoc();
     if (!expectConsume(TokenKind::LBrace, "expected '{'"))
         return ParseResult<BlockStmt*>::error();
@@ -111,7 +143,11 @@ ParseResult<VarDeclStmt*> Parser::parseVarDeclStmt() {
         VarDeclStmt::Binding b;
         b.loc = currentLoc();
 
-        if (check(TokenKind::KW_let) || check(TokenKind::Identifier)) {
+        if (check(TokenKind::LParen) || check(TokenKind::LBrace)) {
+            auto pat = parsePatternAtom();
+            if (!pat.ok()) break;
+            b.pattern = pat.get();
+        } else if (check(TokenKind::KW_let) || check(TokenKind::Identifier)) {
             if (current().text() == "_") {
                 b.isDiscard = true;
                 b.name = "_";
@@ -156,6 +192,29 @@ ParseResult<ExprStmt*> Parser::parseExprStmt() {
     auto expr = parseExpr();
     if (!expr.ok()) return ParseResult<ExprStmt*>::error();
 
+    // Tuple assignment (RULE V6): a, b = b, a
+    if (check(TokenKind::Comma)) {
+        auto* targets = ctx_.make<TupleExpr>(loc);
+        targets->elements.push_back(expr.get());
+        while (match(TokenKind::Comma)) {
+            auto t = parseExpr(Prec::Pipe);
+            if (!t.ok()) return ParseResult<ExprStmt*>::error();
+            targets->elements.push_back(t.get());
+        }
+        auto opLoc = currentLoc();
+        if (!expectConsume(TokenKind::Assign, "expected '=' in tuple assignment"))
+            return ParseResult<ExprStmt*>::error();
+        auto* values = ctx_.make<TupleExpr>(opLoc);
+        do {
+            auto v = parseExpr(Prec::Pipe);
+            if (!v.ok()) return ParseResult<ExprStmt*>::error();
+            values->elements.push_back(v.get());
+        } while (match(TokenKind::Comma));
+        match(TokenKind::Semicolon);
+        auto* assign = ctx_.make<AssignExpr>(opLoc, TokenKind::Assign, targets, values);
+        return ParseResult<ExprStmt*>(ctx_.make<ExprStmt>(loc, assign));
+    }
+
     match(TokenKind::Semicolon); // optional
     return ParseResult<ExprStmt*>(ctx_.make<ExprStmt>(loc, expr.get()));
 }
@@ -179,11 +238,12 @@ ParseResult<IfStmt*> Parser::parseIfStmt() {
             branch.ifLetPattern = pat.get();
             if (!expectConsume(TokenKind::Assign, "expected '=' in if-let"))
                 return ParseResult<IfStmt*>::error();
-            auto expr = parseExpr();
+            auto expr = parseHeaderExpr();
             if (!expr.ok()) return ParseResult<IfStmt*>::error();
             branch.ifLetExpr = expr.get();
+            branch.condition = expr.get();          // the subject; `ifLetPattern` marks the form
         } else {
-            auto cond = parseExpr();
+            auto cond = parseHeaderExpr();
             if (!cond.ok()) return ParseResult<IfStmt*>::error();
             branch.condition = cond.get();
         }
@@ -216,10 +276,10 @@ ParseResult<WhileStmt*> Parser::parseWhileStmt() {
         auto pat = parsePattern();
         if (pat.ok()) stmt->whileLetPat = pat.get();
         expectConsume(TokenKind::Assign, "expected '=' in while-let");
-        auto expr = parseExpr();
-        if (expr.ok()) stmt->whileLetExpr = expr.get();
+        auto expr = parseHeaderExpr();
+        if (expr.ok()) { stmt->whileLetExpr = expr.get(); stmt->condition = expr.get(); }
     } else {
-        auto cond = parseExpr();
+        auto cond = parseHeaderExpr();
         if (cond.ok()) stmt->condition = cond.get();
     }
 
@@ -243,7 +303,7 @@ ParseResult<DoWhileStmt*> Parser::parseDoWhileStmt() {
     if (!expectConsume(TokenKind::KW_while, "expected 'while' after do block"))
         return ParseResult<DoWhileStmt*>::error();
 
-    auto cond = parseExpr();
+    auto cond = parseHeaderExpr();
     if (cond.ok()) stmt->condition = cond.get();
 
     --loopDepth_;
@@ -266,7 +326,7 @@ ParseResult<StmtNode*> Parser::parseForStmt() {
 
         expectConsume(TokenKind::Semicolon, "expected ';' in C-style for");
 
-        auto cond = parseExpr();
+        auto cond = parseHeaderExpr();
         if (cond.ok()) cstmt->condition = cond.get();
 
         expectConsume(TokenKind::Semicolon, "expected ';' in C-style for");
@@ -321,11 +381,12 @@ ParseResult<StmtNode*> Parser::parseForStmt() {
     if (!expectConsume(TokenKind::KW_in, "expected 'in' in for loop"))
         return nullptr;
 
-    auto iter = parseExpr();
+    auto iter = parseHeaderExpr();
     if (iter.ok()) stmt->iterable = iter.get();
 
     // step expr
-    if (match(TokenKind::KW_step)) {
+    if (check(TokenKind::Identifier) && current().text() == "step") {
+        advance();
         auto step = parseExpr();
         if (step.ok()) stmt->stepExpr = step.get();
     }
@@ -357,7 +418,7 @@ ParseResult<MatchStmt*> Parser::parseMatchStmt() {
     auto loc = currentLoc();
     auto* stmt = ctx_.make<MatchStmt>(loc);
 
-    auto subject = parseExpr();
+    auto subject = parseHeaderExpr();
     if (subject.ok()) stmt->subject = subject.get();
 
     if (!expectConsume(TokenKind::LBrace, "expected '{' to open match body"))
@@ -387,35 +448,25 @@ ParseResult<ReturnStmt*> Parser::parseReturnStmt() {
 // ── SkipStmt / StopStmt ───────────────────────────────────────────────────────
 
 ParseResult<SkipStmt*> Parser::parseSkipStmt() {
-    auto loc = currentLoc();
+    auto loc = prevLoc();
     std::string_view label;
-    if (check(TokenKind::Identifier)) {
+    if (check(TokenKind::Identifier) && onSameLineAsPrevious()) {
         label = ctx_.intern(current().text());
         advance();
-    }
-    if (loopDepth_ == 0) {
-        diags_.report(DiagID::FLOW_ContinueOutsideLoop, loc,
-                      "'skip' (continue) used outside a loop");
     }
     return ParseResult<SkipStmt*>(ctx_.make<SkipStmt>(loc, label));
 }
 
 ParseResult<StopStmt*> Parser::parseStopStmt() {
-    auto loc = currentLoc();
+    auto loc = prevLoc();
     auto* stmt = ctx_.make<StopStmt>(loc);
-
-    if (check(TokenKind::Identifier)) {
+    if (check(TokenKind::Identifier) && onSameLineAsPrevious() && peek().kind() != TokenKind::Dot &&
+        peek().kind() != TokenKind::LParen) {
         stmt->label = ctx_.intern(current().text());
         advance();
-    } else if (!check(TokenKind::RBrace) && !check(TokenKind::Semicolon) && !atEnd()) {
-        // stop expr (break with value)
-        auto expr = parseExpr();
+    } else if (onSameLineAsPrevious() && !check(TokenKind::RBrace) && !check(TokenKind::Semicolon) && !atEnd()) {
+        auto expr = parseExpr();                       // stop <value>
         if (expr.ok()) stmt->value = expr.get();
-    }
-
-    if (loopDepth_ == 0) {
-        diags_.report(DiagID::FLOW_BreakOutsideLoop, loc,
-                      "'stop' (break) used outside a loop");
     }
     return ParseResult<StopStmt*>(stmt);
 }
@@ -435,31 +486,50 @@ ParseResult<UseLetStmt*> Parser::parseUseLetStmt() {
     auto loc = currentLoc();
     auto* stmt = ctx_.make<UseLetStmt>(loc);
 
-    if (!expectConsume(TokenKind::KW_let, "expected 'let' after 'use'"))
-        return ParseResult<UseLetStmt*>::error();
+    match(TokenKind::KW_let); // legacy form: use let x := r { }
 
-    if (!check(TokenKind::Identifier)) {
-        expectedError("resource name");
-        return ParseResult<UseLetStmt*>::error();
+    // One or more resources: use x = r1, y = r2 { body }
+    // Desugars to nested single-resource UseLetStmts (innermost owns the body).
+    std::vector<UseLetStmt*> chain;
+    chain.push_back(stmt);
+    while (true) {
+        UseLetStmt* cur = chain.back();
+        if (!check(TokenKind::Identifier)) {
+            expectedError("resource name");
+            return ParseResult<UseLetStmt*>::error();
+        }
+        cur->name = ctx_.intern(current().text());
+        advance();
+
+        if (match(TokenKind::Colon)) {
+            auto t = parseType();
+            if (t.ok()) cur->type = t.get();
+        }
+
+        if (!match(TokenKind::Assign) && !match(TokenKind::ColonAssign)) {
+            expectedError("'=' after resource name in 'use'");
+            return ParseResult<UseLetStmt*>::error();
+        }
+
+        auto resource = parseExpr(Prec::ErrorProp);
+        if (!resource.ok()) return ParseResult<UseLetStmt*>::error();
+        cur->resource = resource.get();
+
+        if (!match(TokenKind::Comma)) break;
+        chain.push_back(ctx_.make<UseLetStmt>(currentLoc()));
     }
-    stmt->name = ctx_.intern(current().text());
-    advance();
-
-    if (match(TokenKind::Colon)) {
-        auto t = parseType();
-        if (t.ok()) stmt->type = t.get();
-    }
-
-    if (!expectConsume(TokenKind::ColonAssign, "expected ':=' in use-let"))
-        return ParseResult<UseLetStmt*>::error();
-
-    auto resource = parseExpr();
-    if (!resource.ok()) return ParseResult<UseLetStmt*>::error();
-    stmt->resource = resource.get();
 
     auto body = parseBlock();
     if (!body.ok()) return ParseResult<UseLetStmt*>::error();
-    stmt->body = body.get();
+    // Wrap the body in the inner resources, innermost first.
+    BlockStmt* inner = body.get();
+    for (size_t i = chain.size(); i-- > 1;) {
+        chain[i]->body = inner;
+        auto* blk = ctx_.make<BlockStmt>(chain[i]->location());
+        blk->stmts.push_back(chain[i]);
+        inner = blk;
+    }
+    stmt->body = inner;
 
     return ParseResult<UseLetStmt*>(stmt);
 }
@@ -502,7 +572,11 @@ ParseResult<SelectStmt*> Parser::parseSelectStmt() {
         SelectArm arm;
         arm.loc = currentLoc();
 
-        if (check(TokenKind::KW_timeout)) {
+        if (check(TokenKind::Identifier) && current().text() == "_" &&
+            peek(1).kind() == TokenKind::FatArrow) {
+            arm.kind = SelectArm::Kind::Default;
+            advance();
+        } else if (check(TokenKind::Identifier) && current().text() == "timeout") {
             arm.kind = SelectArm::Kind::Timeout;
             advance();
             expectConsume(TokenKind::LParen);
@@ -519,22 +593,101 @@ ParseResult<SelectStmt*> Parser::parseSelectStmt() {
             expectConsume(TokenKind::ColonAssign, "expected ':=' in select arm");
             auto expr = parseExpr();
             if (expr.ok()) arm.chanExpr = expr.get();
-        } else if (check(TokenKind::KW_let) && current().text() == "_") {
-            arm.kind = SelectArm::Kind::Default;
-            advance();
         }
 
         if (!expectConsume(TokenKind::FatArrow, "expected '=>' in select arm"))
             break;
 
-        auto body = parseBlock();
-        if (body.ok()) arm.body = body.get();
+        if (check(TokenKind::LBrace)) {
+            auto body = parseBlock();
+            if (body.ok()) arm.body = body.get();
+        } else {
+            // expression body:  val := ch.recv() => io.println(val)
+            auto bodyLoc = currentLoc();
+            auto e = parseExpr();
+            if (!e.ok()) break;
+            auto* blk = ctx_.make<BlockStmt>(bodyLoc);
+            blk->stmts.push_back(ctx_.make<ExprStmt>(bodyLoc, e.get()));
+            arm.body = blk;
+            match(TokenKind::Semicolon);
+        }
 
         stmt->arms.push_back(arm);
     }
 
     expectConsume(TokenKind::RBrace);
     return ParseResult<SelectStmt*>(stmt);
+}
+
+// ── AsmStmt: asm <dialect> { ... } (RULE ASM1-ASM6) ───────────────────────────
+// x86_64 / arm64: string-literal instructions plus in("reg") v / out("reg") v clauses.
+// c / cpp: the body is raw source text, kept verbatim.
+
+ParseResult<AsmStmt*> Parser::parseAsmStmt() {
+    auto loc = currentLoc();
+    auto* stmt = ctx_.make<AsmStmt>(loc);
+
+    if (!check(TokenKind::Identifier)) {
+        expectedError("asm dialect (x86_64, arm64, c, cpp)");
+        return ParseResult<AsmStmt*>::error();
+    }
+    stmt->dialect = ctx_.intern(current().text());
+    advance();
+
+    if (!check(TokenKind::LBrace)) {
+        expectedError("'{' to open asm block");
+        return ParseResult<AsmStmt*>::error();
+    }
+    const bool rawBody = stmt->dialect == "c" || stmt->dialect == "cpp";
+
+    if (rawBody) {
+        advance(); // {
+        const char* begin = current().text().data();
+        const char* end   = begin;
+        int depth = 1;
+        while (!atEnd()) {
+            if (check(TokenKind::LBrace)) ++depth;
+            if (check(TokenKind::RBrace) && --depth == 0) { end = current().text().data(); break; }
+            advance();
+        }
+        stmt->code = ctx_.intern(std::string_view(begin, static_cast<size_t>(end - begin)));
+        expectConsume(TokenKind::RBrace, "expected '}' to close asm block");
+        return ParseResult<AsmStmt*>(stmt);
+    }
+
+    advance(); // {
+    std::string code;
+    while (!check(TokenKind::RBrace) && !atEnd()) {
+        if (check(TokenKind::StringLiteral)) {
+            auto lit = parsePrimary();
+            if (!lit.ok() || !lit.get()->isa<StringLitExpr>()) break;
+            if (!code.empty()) code += '\n';
+            code += std::string(lit.get()->as<StringLitExpr>()->value);
+            match(TokenKind::Semicolon);
+        } else if (check(TokenKind::Identifier) && (current().text() == "in" || current().text() == "out")) {
+            const bool isOut = current().text() == "out";
+            advance();
+            expectConsume(TokenKind::LParen, "expected '(' after in/out");
+            std::string_view reg;
+            if (check(TokenKind::StringLiteral)) {
+                auto r = parsePrimary();
+                if (r.ok() && r.get()->isa<StringLitExpr>()) reg = r.get()->as<StringLitExpr>()->value;
+            }
+            expectConsume(TokenKind::RParen, "expected ')' after register");
+            if (!check(TokenKind::Identifier)) { expectedError("variable name"); break; }
+            auto var = ctx_.intern(current().text());
+            advance();
+            (isOut ? stmt->outputs : stmt->inputs).emplace_back(reg, var);
+            match(TokenKind::Semicolon);
+        } else {
+            expectedError("asm instruction string, in(...) or out(...)");
+            synchronize();
+            break;
+        }
+    }
+    stmt->code = ctx_.intern(code);
+    expectConsume(TokenKind::RBrace, "expected '}' to close asm block");
+    return ParseResult<AsmStmt*>(stmt);
 }
 
 // ── UnsafeBlock ───────────────────────────────────────────────────────────────

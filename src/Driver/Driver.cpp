@@ -59,6 +59,7 @@ static ModuleDecl* parseFile(VexContext& vctx, const std::string& path,
     auto tokens = lexer.lexAll();
     if (vctx.diags().hasErrors()) return nullptr;
     moduleName = std::filesystem::path(path).stem().string();
+    ComptimeEnv::global().configure(vctx.opts());
     Parser parser(std::move(tokens), astCtx, vctx.srcMgr(), vctx.diags());
     ModuleDecl* mod = parser.parseModule(moduleName);
     if (vctx.diags().hasErrors() || !mod) return nullptr;
@@ -84,7 +85,7 @@ static void configureImportSearchPaths(VexContext& vctx,
                                        ImportResolver& resolver) {
     namespace fs = std::filesystem;
     fs::path root = vctx.opts().projectRoot.empty()
-        ? fs::absolute(fs::path(inputPath)).parent_path()
+        ? ImportResolver::findProjectRoot(fs::absolute(fs::path(inputPath)).parent_path())
         : fs::path(vctx.opts().projectRoot);
     root = fs::weakly_canonical(root);
 

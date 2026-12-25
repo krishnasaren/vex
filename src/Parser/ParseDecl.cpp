@@ -11,7 +11,32 @@ namespace vex {
 
 // ── Top-level dispatch ────────────────────────────────────────────────────────
 
+static bool isGenericDecl(DeclNode* d) {
+    auto has = [](GenericParamList* g) { return g && !g->empty(); };
+    switch (d->kind()) {
+    case ASTNodeKind::FnDecl: case ASTNodeKind::AsyncFnDecl: case ASTNodeKind::GeneratorFnDecl:
+        return has(d->as<FnDecl>()->generics);
+    case ASTNodeKind::StructDecl: return has(d->as<StructDecl>()->generics);
+    case ASTNodeKind::EnumDecl:   return has(d->as<EnumDecl>()->generics);
+    case ASTNodeKind::ClassDecl:  return has(d->as<ClassDecl>()->generics);
+    case ASTNodeKind::ImplDecl:   return has(d->as<ImplDecl>()->generics);
+    case ASTNodeKind::TraitDecl:  return has(d->as<TraitDecl>()->generics);
+    default: return false;
+    }
+}
+
 ParseResult<DeclNode*> Parser::parseTopLevelDecl() {
+    const size_t startPos = pos_;
+    auto result = parseTopLevelDeclImpl();
+    if (result.ok() && isGenericDecl(result.get())) {
+        std::vector<Token> slice(tokens_.begin() + startPos, tokens_.begin() + pos_);
+        slice.push_back(Token::makeEof(pos_ < tokens_.size() ? tokens_[pos_].location() : currentLoc()));
+        result.get()->srcTokens = ctx_.keepTokens(std::move(slice));
+    }
+    return result;
+}
+
+ParseResult<DeclNode*> Parser::parseTopLevelDeclImpl() {
     Visibility vis = parseVisibility();
 
     TokenKind k = current().kind();
@@ -23,7 +48,9 @@ ParseResult<DeclNode*> Parser::parseTopLevelDecl() {
             expectedError("'fn' after 'async'");
             return ParseResult<DeclNode*>::error();
         }
-        return parseFnDecl(/*isAsync=*/true, /*isGenerator=*/false, vis);
+        advance(); // fn
+        bool isGen = match(TokenKind::Star);
+        return parseFnDecl(/*isAsync=*/true, isGen, vis);
     }
 
     if (k == TokenKind::KW_fn) {
@@ -34,6 +61,20 @@ ParseResult<DeclNode*> Parser::parseTopLevelDecl() {
         return parseFnDecl(false, false, vis);
     }
 
+    if (k == TokenKind::KW_abstract || k == TokenKind::KW_sealed) return parseClassDecl(vis);
+    if (k == TokenKind::KW_union) {
+        advance();
+        auto u = parseStructDecl(vis);
+        if (u.ok()) u.get()->isUnion = true;
+        return u;
+    }
+    if (k == TokenKind::KW_comptime && peek(1).kind() == TokenKind::KW_fn) {
+        advance(); advance();
+        bool isGen = match(TokenKind::Star);
+        auto f = parseFnDecl(false, isGen, vis);
+        if (f.ok()) f.get()->isComptime = true;
+        return f;
+    }
     if (k == TokenKind::KW_struct)    { advance(); return parseStructDecl(vis); }
     if (k == TokenKind::KW_class)     { advance(); return parseClassDecl(vis); }
     if (k == TokenKind::KW_enum)      { advance(); return parseEnumDecl(vis); }
@@ -42,11 +83,35 @@ ParseResult<DeclNode*> Parser::parseTopLevelDecl() {
     if (k == TokenKind::KW_impl)      { advance(); return parseImplDecl(); }
     if (k == TokenKind::KW_type)      { advance(); return parseTypeAliasDecl(vis); }
     if (k == TokenKind::KW_distinct)  { advance(); return parseDistinctDecl(vis); }
-    if (k == TokenKind::KW_var)       { advance(); return parseVarDecl(vis); }
-    if (k == TokenKind::KW_let)       { advance(); return parseVarDecl(vis); }
+    if (k == TokenKind::KW_extern)    return parseExternBlock(vis);
+    if (k == TokenKind::Hash && peek(1).kind() == TokenKind::KW_if) return parseCondCompile(vis);
+    if (k == TokenKind::KW_thread_local) {
+        advance();
+        if (!check(TokenKind::KW_var)) { expectedError("'var' after 'thread_local'"); return ParseResult<DeclNode*>::error(); }
+        advance();
+        auto v = parseVarDecl(vis, /*isLet=*/false);
+        if (v.ok()) v.get()->isThreadLocal = true;
+        return v;
+    }
+    if (k == TokenKind::KW_comptime && peek(1).kind() == TokenKind::KW_assert) {
+        auto loc = currentLoc();
+        advance();
+        auto e = parseExpr();
+        if (!e.ok()) return ParseResult<DeclNode*>::error();
+        match(TokenKind::Semicolon);
+        return ParseResult<DeclNode*>(ctx_.make<StaticAssertDecl>(loc, e.get()));
+    }
+    if (k == TokenKind::KW_comptime && peek(1).kind() == TokenKind::KW_const) {
+        advance();   // constants are evaluated at compile time already
+        advance();
+        return parseConstDecl(vis);
+    }
+    if (k == TokenKind::KW_var)       { advance(); return parseVarDecl(vis, /*isLet=*/false); }
+    if (k == TokenKind::KW_let)       { advance(); return parseVarDecl(vis, /*isLet=*/true); }
+    if (k == TokenKind::KW_const && peek(1).kind() == TokenKind::KW_enum) return parseEnumDecl(vis);
     if (k == TokenKind::KW_const)     { advance(); return parseConstDecl(vis); }
     if (k == TokenKind::KW_import)    { advance(); return parseImport(); }
-    if (k == TokenKind::KW_from)     { advance(); parsingFromImport_ = true; return parseImport(); }
+    if (isFromImportStart())         { advance(); parsingFromImport_ = true; return parseImport(); }
     if (k == TokenKind::KW_bitfield)  { advance(); return parseBitfieldDecl(vis); }
 
     expectedError("top-level declaration (fn, struct, class, enum, trait, ...)");
@@ -54,12 +119,193 @@ ParseResult<DeclNode*> Parser::parseTopLevelDecl() {
     return ParseResult<DeclNode*>::error();
 }
 
+// ── extern "ABI" [link("lib")] { fn ...  } ───────────────────────────────────
+// Each declaration becomes an extern FnDecl whose link name equals its VEX name
+// (RULE FFI1). The first is returned; the rest are queued in pendingDecls_.
+
+ParseResult<DeclNode*> Parser::parseExternBlock(Visibility vis) {
+    auto loc = currentLoc();
+    advance(); // extern
+
+    std::string_view abi = "C";
+    if (check(TokenKind::StringLiteral)) {
+        auto lit = parsePrimary();
+        if (lit.ok() && lit.get()->isa<StringLitExpr>())
+            abi = lit.get()->as<StringLitExpr>()->value;
+    }
+
+    if (check(TokenKind::Identifier) && current().text() == "link") {
+        advance();
+        expectConsume(TokenKind::LParen, "expected '(' after 'link'");
+        if (check(TokenKind::StringLiteral)) {
+            auto lib = parsePrimary();
+            if (lib.ok() && lib.get()->isa<StringLitExpr>())
+                pendingLinkLibs_.push_back(lib.get()->as<StringLitExpr>()->value);
+        }
+        expectConsume(TokenKind::RParen, "expected ')' after library name");
+    }
+
+    if (!expectConsume(TokenKind::LBrace, "expected '{' to open extern block"))
+        return ParseResult<DeclNode*>::error();
+
+    std::vector<DeclNode*> fns;
+    while (!check(TokenKind::RBrace) && !atEnd()) {
+        auto decorators = parseDecorators();
+        if (!check(TokenKind::KW_fn)) {
+            expectedError("'fn' declaration in extern block");
+            synchronize();
+            continue;
+        }
+        advance(); // fn
+        auto fn = parseFnDecl(false, false, vis == Visibility::Unspecified ? Visibility::Pub : vis);
+        if (!fn.ok()) { synchronize(); continue; }
+        auto* f = fn.get();
+        f->isExtern  = true;
+        f->externAbi = abi;
+        f->linkName  = f->name;
+        for (auto* d : decorators) f->decorators.push_back(d);
+        fns.push_back(f);
+    }
+    expectConsume(TokenKind::RBrace, "expected '}' to close extern block");
+
+    if (fns.empty()) {
+        diags_.report(DiagID::PARSE_UnexpectedToken, loc, "extern block declares no functions");
+        return ParseResult<DeclNode*>::error();
+    }
+    for (size_t i = 1; i < fns.size(); ++i) pendingDecls_.push_back(fns[i]);
+    return ParseResult<DeclNode*>(fns.front());
+}
+
+// ── Conditional compilation (RULE CT9, CT10) ──────────────────────────────────
+//   #if <cond> { decls } [elif|#elif <cond> { decls }]* [else|#else { decls }]
+// Every branch is parsed (so syntax errors are always reported) but only the branch
+// whose condition holds survives; the others never reach type checking.
+
+std::optional<ComptimeEnv::Value> Parser::evalComptime(ExprNode* e) {
+    using V = ComptimeEnv::Value;
+    auto fail = [&]() -> std::optional<V> { return std::nullopt; };
+    if (!e) return fail();
+
+    switch (e->kind()) {
+    case ASTNodeKind::BoolLitExpr:   return V(e->as<BoolLitExpr>()->value);
+    case ASTNodeKind::IntLitExpr:    return V(static_cast<int64_t>(e->as<IntLitExpr>()->value));
+    case ASTNodeKind::StringLitExpr: return V(std::string(e->as<StringLitExpr>()->value));
+    case ASTNodeKind::IdentExpr: {
+        const auto* v = ComptimeEnv::global().find(e->as<IdentExpr>()->name);
+        if (!v) return fail();
+        return *v;
+    }
+    case ASTNodeKind::UnaryExpr: {
+        auto* u = e->as<UnaryExpr>();
+        if (u->op != TokenKind::Bang) return fail();
+        auto inner = evalComptime(u->operand);
+        if (!inner || !std::holds_alternative<bool>(*inner)) return fail();
+        return V(!std::get<bool>(*inner));
+    }
+    case ASTNodeKind::BinaryExpr: {
+        auto* b = e->as<BinaryExpr>();
+        auto l = evalComptime(b->left);
+        if (!l) return fail();
+        if (b->op == TokenKind::AmpAmp || b->op == TokenKind::PipePipe) {
+            if (!std::holds_alternative<bool>(*l)) return fail();
+            const bool lv = std::get<bool>(*l);
+            if (b->op == TokenKind::AmpAmp && !lv) return V(false);   // short-circuit
+            if (b->op == TokenKind::PipePipe && lv) return V(true);
+            auto r = evalComptime(b->right);
+            if (!r || !std::holds_alternative<bool>(*r)) return fail();
+            return V(std::get<bool>(*r));
+        }
+        auto r = evalComptime(b->right);
+        if (!r || l->index() != r->index()) return fail();
+        if (b->op == TokenKind::Eq)    return V(*l == *r);
+        if (b->op == TokenKind::NotEq) return V(*l != *r);
+        if (std::holds_alternative<int64_t>(*l)) {
+            const int64_t x = std::get<int64_t>(*l), y = std::get<int64_t>(*r);
+            switch (b->op) {
+            case TokenKind::Less:      return V(x <  y);
+            case TokenKind::LessEq:    return V(x <= y);
+            case TokenKind::Greater:   return V(x >  y);
+            case TokenKind::GreaterEq: return V(x >= y);
+            default: break;
+            }
+        }
+        return fail();
+    }
+    default: return fail();
+    }
+}
+
+ParseResult<DeclNode*> Parser::parseCondCompile(Visibility vis) {
+    auto loc = currentLoc();
+    std::vector<DeclNode*> selected;
+    bool taken = false;
+    bool first = true;
+
+    while (true) {
+        bool isElse = false;
+        bool cond   = false;
+
+        if (check(TokenKind::Hash)) advance();           // '#' of #if / #elif / #else
+        if (first) {
+            if (!match(TokenKind::KW_if)) { expectedError("'if' after '#'"); return ParseResult<DeclNode*>::error(); }
+        } else if (match(TokenKind::KW_elif)) {
+            // elif <cond>
+        } else if (match(TokenKind::KW_else)) {
+            if (match(TokenKind::KW_if)) { /* else if <cond> */ } else isElse = true;
+        } else {
+            break;
+        }
+
+        if (!isElse) {
+            auto condLoc = currentLoc();
+            auto expr = parseHeaderExpr();
+            if (!expr.ok()) return ParseResult<DeclNode*>::error();
+            auto value = evalComptime(expr.get());
+            if (!value || !std::holds_alternative<bool>(*value)) {
+                diags_.report(DiagID::PARSE_UnexpectedToken, condLoc,
+                              "cannot evaluate '#if' condition at compile time "
+                              "(it must use #OS, #ARCH, #DEBUG, #RELEASE, #TARGET, -D names and literals)");
+                return ParseResult<DeclNode*>::error();
+            }
+            cond = std::get<bool>(*value);
+        }
+
+        if (!expectConsume(TokenKind::LBrace, "expected '{' after #if condition"))
+            return ParseResult<DeclNode*>::error();
+        const bool keep = !taken && (isElse || cond);
+        while (!check(TokenKind::RBrace) && !atEnd()) {
+            auto decorators = parseDecorators();
+            auto d = parseTopLevelDecl();
+            if (!d.ok()) { synchronize(); continue; }
+            attachDecorators(d.get(), decorators);
+            if (keep) selected.push_back(d.get());
+        }
+        if (!expectConsume(TokenKind::RBrace, "expected '}' to close #if branch"))
+            return ParseResult<DeclNode*>::error();
+        if (keep) taken = true;
+        first = false;
+        if (isElse) break;
+
+        // Another branch only if the next tokens continue the chain.
+        const bool chained =
+            check(TokenKind::KW_elif) || check(TokenKind::KW_else) ||
+            (check(TokenKind::Hash) &&
+             (peek(1).kind() == TokenKind::KW_elif || peek(1).kind() == TokenKind::KW_else));
+        if (!chained) break;
+    }
+    (void)vis;
+
+    if (selected.empty()) return ParseResult<DeclNode*>(ctx_.make<EmptyDecl>(loc));
+    for (size_t i = 1; i < selected.size(); ++i) pendingDecls_.push_back(selected[i]);
+    return ParseResult<DeclNode*>(selected.front());
+}
+
 // ── Function declaration ──────────────────────────────────────────────────────
 
 ParseResult<FnDecl*> Parser::parseFnDecl(bool isAsync, bool isGenerator, Visibility vis) {
     auto loc = currentLoc();
 
-    if (!check(TokenKind::Identifier)) {
+    if (!check(TokenKind::Identifier) && !check(TokenKind::KW_init) && !check(TokenKind::KW_deinit)) {
         expectedError("function name");
         return ParseResult<FnDecl*>::error();
     }
@@ -85,8 +331,11 @@ ParseResult<FnDecl*> Parser::parseFnDecl(bool isAsync, bool isGenerator, Visibil
         param->type          = p.type;
         param->defaultValue  = p.defVal;
         param->isSelf        = p.isSelf;
+        param->isRefSelf     = p.isBorrow;
+        param->isMutableBorrow = p.isMut;
         param->isVariadic    = p.isVariadic;
         param->isMutableBorrow = p.isMut;
+        param->pattern         = p.pattern;
         fn->params.push_back(param);
     }
 
@@ -163,6 +412,7 @@ ParseResult<StructDecl*> Parser::parseStructDecl(Visibility vis) {
         auto member = parseMemberDecl(/*inClass=*/false, /*inTrait=*/false, /*inInterface=*/false);
         if (member.ok()) {
             decl->members.push_back(member.get());
+            match(TokenKind::Comma); // optional field separator
         } else {
             synchronize({TokenKind::RBrace});
         }
@@ -228,6 +478,7 @@ ParseResult<ClassDecl*> Parser::parseClassDecl(Visibility vis) {
         auto member = parseMemberDecl(/*inClass=*/true, false, false);
         if (member.ok()) {
             decl->members.push_back(member.get());
+            match(TokenKind::Comma); // optional field separator
         } else {
             synchronize({TokenKind::RBrace});
         }
@@ -306,21 +557,19 @@ ParseResult<EnumVariantDecl*> Parser::parseEnumVariant() {
     v->name = ctx_.intern(current().text());
     advance();
 
-    // Data variant: Variant(field1: T, field2: T)
+    // Data variant: Variant(T1, T2)  or  Variant(name1: T1, name2: T2)
     if (match(TokenKind::LParen)) {
         while (!check(TokenKind::RParen) && !atEnd()) {
-            auto params = parseParamList(); // reuse param parsing logic
-            // Actually parse field by field
             auto ploc = currentLoc();
             auto* p = ctx_.make<Param>(ploc);
-            if (check(TokenKind::Identifier)) {
+            if (check(TokenKind::Identifier) && peek().kind() == TokenKind::Colon) {
                 p->name = ctx_.intern(current().text());
                 advance();
-                if (match(TokenKind::Colon)) {
-                    auto t = parseType();
-                    if (t.ok()) p->type = t.get();
-                }
+                advance(); // :
             }
+            auto t = parseType();
+            if (!t.ok()) { synchronize({TokenKind::RParen, TokenKind::Comma}); break; }
+            p->type = t.get();
             v->dataFields.push_back(p);
             if (!match(TokenKind::Comma)) break;
         }
@@ -570,6 +819,9 @@ ParseResult<FnDecl*> Parser::parseMemberFn(Visibility vis, bool isStatic,
         param->type         = p.type;
         param->defaultValue = p.defVal;
         param->isSelf       = p.isSelf;
+        param->isRefSelf    = p.isBorrow;
+        param->isMutableBorrow = p.isMut;
+        param->pattern = p.pattern;
         param->isVariadic   = p.isVariadic;
         fn->params.push_back(param);
     }
@@ -616,6 +868,9 @@ ParseResult<InitDecl*> Parser::parseInitDecl(Visibility vis) {
         param->name = ctx_.intern(p.name);
         param->type = p.type;
         param->isSelf = p.isSelf;
+        param->isRefSelf = p.isBorrow;
+        param->isMutableBorrow = p.isMut;
+        param->pattern = p.pattern;
         decl->params.push_back(param);
     }
 
@@ -700,7 +955,7 @@ ParseResult<PropDecl*> Parser::parsePropDecl(Visibility vis, bool isStatic) {
     while (!check(TokenKind::RBrace) && !atEnd()) {
         if (check(TokenKind::Identifier) && current().text() == "get") {
             advance();
-            if (match(TokenKind::FatArrow)) {
+            if (match(TokenKind::FatArrow) && !check(TokenKind::LBrace)) {
                 auto expr = parseExpr();
                 if (expr.ok()) decl->getter = expr.get();
             } else if (check(TokenKind::LBrace)) {
@@ -716,7 +971,7 @@ ParseResult<PropDecl*> Parser::parsePropDecl(Visibility vis, bool isStatic) {
                 expectConsume(TokenKind::RParen);
                 decl->setterParam = p;
             }
-            if (match(TokenKind::FatArrow)) {
+            if (match(TokenKind::FatArrow) && !check(TokenKind::LBrace)) {
                 auto expr = parseExpr();
                 if (expr.ok()) decl->setter = expr.get();
             } else if (check(TokenKind::LBrace)) {
@@ -840,25 +1095,26 @@ ParseResult<DistinctDecl*> Parser::parseDistinctDecl(Visibility vis) {
     return ParseResult<DistinctDecl*>(decl);
 }
 
-ParseResult<VarDecl*> Parser::parseVarDecl(Visibility vis) {
+ParseResult<VarDecl*> Parser::parseVarDecl(Visibility vis, bool isLet) {
     auto loc = currentLoc();
-    bool isMutable = true;
-    bool isLet     = false;
 
-    // Determine mutability from keyword context
-    // Called after 'var' or 'let' has been consumed in parseTopLevelDecl
-    // We use vis to distinguish (hacky but workable at this level)
+    auto* decl = ctx_.make<VarDecl>(loc);
+    decl->vis       = (vis == Visibility::Unspecified) ? Visibility::Priv : vis;
+    decl->isMutable = !isLet;
+    decl->isLet     = isLet;
 
-    if (!check(TokenKind::Identifier)) {
+    if (check(TokenKind::LParen) || check(TokenKind::LBrace)) {
+        // let (a, b) := expr  /  let { x, y } := expr   — destructuring
+        auto pat = parsePatternAtom();
+        if (!pat.ok()) return ParseResult<VarDecl*>::error();
+        decl->pattern = pat.get();
+    } else if (check(TokenKind::Identifier)) {
+        decl->name = ctx_.intern(current().text());
+        advance();
+    } else {
         expectedError("variable name");
         return ParseResult<VarDecl*>::error();
     }
-
-    auto* decl = ctx_.make<VarDecl>(loc);
-    decl->name      = ctx_.intern(current().text());
-    decl->vis       = (vis == Visibility::Unspecified) ? Visibility::Priv : vis;
-    decl->isMutable = isMutable;
-    advance();
 
     if (match(TokenKind::Colon)) {
         auto t = parseType();

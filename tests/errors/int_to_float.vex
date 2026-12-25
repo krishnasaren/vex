@@ -1,0 +1,6 @@
+// error[3]: no implicit int -> float conversion
+fn main() {
+    let f: float = 1 + 2
+    let n: int = 4
+    let g: float = n
+}

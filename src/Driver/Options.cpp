@@ -78,6 +78,8 @@ void printHelp(const char* program) {
 
         "Warnings:\n"
         "  -Werror                Treat warnings as errors\n"
+        "  -ferror-limit=<N>      Stop after N errors (0 = unlimited, default 20)\n"
+        "  -D <NAME[=value]>      Define a compile-time variable (#NAME, #if)\n"
         "  -w                     Suppress warnings\n"
         "  --no-color             Disable colored diagnostics\n\n"
 
@@ -437,6 +439,28 @@ DriverOptions parseOptions(
 
         if (arg == "-w") {
             opts.quietDiags = true;
+            continue;
+        }
+
+        if (arg == "-D" || (arg.size() > 2 && arg.rfind("-D", 0) == 0)) {
+            std::string def;
+            if (arg == "-D") {
+                std::string_view value;
+                if (!getValue(i, argc, argv, arg, value, exitCode)) {
+                    shouldExit = true;
+                    return opts;
+                }
+                def = std::string(value);
+            } else {
+                def = std::string(arg.substr(2));
+            }
+            opts.defines.push_back(std::move(def));
+            continue;
+        }
+
+        if (arg.rfind("-ferror-limit=", 0) == 0) {
+            const std::string num(arg.substr(14));
+            opts.errorLimit = static_cast<uint32_t>(std::strtoul(num.c_str(), nullptr, 10));
             continue;
         }
 

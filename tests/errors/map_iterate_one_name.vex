@@ -1,0 +1,5 @@
+// error[4]: iterate a map with two names
+fn main() {
+    let m: [str:int] = ["a": 1]
+    for e in m { }
+}

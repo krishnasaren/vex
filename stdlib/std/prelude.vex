@@ -1,0 +1,11 @@
+// std::prelude — names every module can use without importing them.
+//
+// `Result<T, E>` is the primary error-handling type (RULE ERR2).  The `?` operator, the
+// `Ok(...)` / `Err(...)` constructors and the methods unwrap / unwrapOr / expect / isOk / isErr /
+// ok / err are understood by the compiler itself so that ownership of the payload is handled
+// precisely.
+
+pub enum Result<T, E> {
+    Ok(T)
+    Err(E)
+}

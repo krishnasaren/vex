@@ -88,7 +88,11 @@ enum class DiagID : uint32_t {
     TYPE_WrongArgCount,         // wrong number of arguments
     TYPE_AmbiguousOverload,     // overload resolution is ambiguous
     TYPE_NoMatchingOverload,    // no overload matches the argument types
-    TYPE_CannotCallAny,         // method called directly on `any` type
+    TYPE_CannotCallAny,
+    TYPE_UnknownMember,         // no field, method or variant with that name
+    TYPE_NotMutable,            // assignment / &mut borrow of an immutable binding
+    TYPE_Unsupported,           // language feature the compiler does not implement yet
+    TYPE_MissingReturn,         // control reaches the end of a non-void function         // method called directly on `any` type
 
     // ── Borrow Checker (BORROW_*) ─────────────────────────────────────────────
     BORROW_UseAfterMove,        // value was moved, cannot use

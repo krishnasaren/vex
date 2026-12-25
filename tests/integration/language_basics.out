@@ -1,0 +1,13 @@
+total = 45
+n = 4
+n = 3
+n = 1
+n = 0
+fib(10) = 55
+sum = 7
+scaled = (6, 8)
+origin = (0, 0)
+green blue
+circle 12.0 rect 7.0
+pi = 3.14 hex = ff padded =    42|
+ok = true

@@ -1,0 +1,53 @@
+import std::io
+
+enum Color { Red, Green, Blue }
+
+fn main() {
+    var ages: [str:int] = [:]
+    ages["ann"] = 31
+    ages["bob"] = 27
+    ages["ann"] += 1
+    io.println(f"ann={ages["ann"]} bob={ages["bob"]} n={ages.len()}")
+    ages.insert("cy", 40)
+    ages.insert("bob", 28)
+    io.println(f"bob={ages.get("bob") ?? -1} zed={ages.get("zed") ?? -1} has={ages.contains("cy")}")
+    let gone := ages.remove("cy")
+    io.println(f"removed={gone ?? -1} n={ages.len()} has={ages.contains("cy")}")
+
+    var total := 0
+    var names: []str = []
+    for name, age in ages {
+        total += age
+        names.push(name)
+    }
+    io.println(f"total={total} count={names.len()}")
+
+    let lit := ["x": 1, "y": 2, "z": 3]
+    var sum := 0
+    for k, v in lit {
+        sum += v
+    }
+    io.println(f"sum={sum} keys={lit.keys().len()} values={lit.values().len()}")
+
+    var seen: {}int = {}
+    for n in [3, 1, 3, 2, 1, 3] {
+        seen.add(n)
+    }
+    io.println(f"unique={seen.len()} has2={seen.contains(2)} has9={seen.contains(9)}")
+    io.println(f"{seen.remove(1)} {seen.remove(1)} left={seen.len()}")
+
+    let tags: {}str = {"a", "b", "a"}
+    io.println(f"tags={tags.len()}")
+
+    var byColor: [Color:int] = [:]
+    byColor[Color.Red] = 1
+    byColor[Color.Blue] = 5
+    io.println(f"red={byColor[Color.Red]} blue={byColor[Color.Blue]} green={byColor.get(Color.Green) ?? 0}")
+
+    var groups: [str:[]int] = [:]
+    groups["a"] = [1, 2]
+    groups["b"] = []
+    io.println(f"groups={groups.len()}")
+    ages.clear()
+    io.println(f"cleared={ages.len()} {ages.isEmpty()}")
+}

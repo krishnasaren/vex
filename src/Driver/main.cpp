@@ -106,6 +106,7 @@ static ModuleDecl* parseImportedModule(VexContext& context,
     Lexer lexer(*source, fileID, context.srcMgr(), context.diags());
     auto tokens = lexer.lexAll();
     if (context.diags().hasErrors()) return nullptr;
+    ComptimeEnv::global().configure(context.opts());
     Parser parser(std::move(tokens), astContext, context.srcMgr(), context.diags());
     auto* module = parser.parseModule(fs::path(path).stem().string());
     if (!module || context.diags().hasErrors()) return nullptr;
@@ -358,6 +359,7 @@ static int compileFile(
         Lexer lexer(*source, fileID, context.srcMgr(), context.diags());
         auto tokens = lexer.lexAll();
         if (context.diags().hasErrors()) return 1;
+        ComptimeEnv::global().configure(context.opts());
         Parser parser(std::move(tokens), session.astContext,
                       context.srcMgr(), context.diags());
         module = parser.parseModule(fs::path(inputFile).stem().string());
@@ -373,7 +375,7 @@ static int compileFile(
         FileManager fileManager;
         ImportResolver resolver(context.diags(), fileManager);
         fs::path root = context.opts().projectRoot.empty()
-            ? fs::absolute(fs::path(inputFile)).parent_path()
+            ? ImportResolver::findProjectRoot(fs::absolute(fs::path(inputFile)).parent_path())
             : fs::path(context.opts().projectRoot);
         root = fs::weakly_canonical(root);
         resolver.addStdlibPath((root / "stdlib").string());
@@ -430,64 +432,25 @@ static int compileFile(
 
 
     // --------------------------------------------------------
-    // Phase 5: VEX IR generation
-    // --------------------------------------------------------
-
-    if (options.verbose)
-        std::fprintf(stderr, "vexc: generating VEX IR\n");
-
-    IRGen irgen(context.diags());
-
-    auto irModule = irgen.generate(module);
-    const std::string moduleName(module->name);
-
-    if (!irModule) {
-        std::fprintf(stderr,
-            "vexc: error: IR generation failed for '%s'\n",
-            inputFile.c_str());
-        return 1;
-    }
-
-    if (options.dumpIR) {
-        std::fprintf(stderr,
-            "\n; ===== VEX IR: %s =====\n",
-            moduleName.c_str());
-
-        irModule->dump(std::cerr);
-    }
-
-    if (options.stopAfter == PipelineStage::IRGen)
-        return 0;
-
-
-    // --------------------------------------------------------
-    // VEX IR output
-    // --------------------------------------------------------
-
-    if (options.outputKind == OutputKind::VexIR) {
-        irModule->dump(std::cout);
-        std::cout.flush();
-        return 0;
-    }
-
-
-    // --------------------------------------------------------
-    // Phase 6: LLVM code generation
+    // Phase 5: LLVM code generation (typed AST -> LLVM IR)
     // --------------------------------------------------------
 
     if (options.verbose)
         std::fprintf(stderr, "vexc: generating LLVM IR\n");
 
+    const std::string moduleName(module->name);
     CodeGen codegen(context.diags(), options);
 
-    auto llvmModule = codegen.lower(*irModule);
+    auto llvmModule = codegen.lowerProgram(sema.program(), context.srcMgr(), moduleName);
 
     if (!llvmModule) {
-        std::fprintf(stderr,
-            "vexc: error: LLVM code generation failed for '%s'\n",
-            inputFile.c_str());
+        if (!context.diags().hasErrors())
+            std::fprintf(stderr, "vexc: error: code generation failed for '%s'\n", inputFile.c_str());
         return 1;
     }
+
+    if (options.stopAfter == PipelineStage::IRGen)
+        return 0;
 
     // --------------------------------------------------------
     // Verify LLVM IR
@@ -617,6 +580,8 @@ int main(int argc, char** argv) {
     // Pass driver warning configuration to compiler context.
     job.compilerOptions.warningsAsErrors =
         options.warningsAsErrors;
+    job.compilerOptions.errorLimit = options.errorLimit;
+    job.compilerOptions.defines    = options.defines;
 
 
     // --------------------------------------------------------

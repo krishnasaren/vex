@@ -58,6 +58,8 @@ struct DriverOptions {
     bool msan  = false;
 
     bool warningsAsErrors = false;
+    uint32_t errorLimit = 20;          // -ferror-limit=N (0 = unlimited)
+    std::vector<std::string> defines;  // -D NAME[=value]
     bool staticLink = true;
     bool useRuntime = true;
     bool linkOnly = false;

@@ -1,0 +1,2 @@
+// error[2]: this closure borrows the variable 'a' of the enclosing lambda
+fn main() { let nested := |a: int| -> |b: int| -> a + b }

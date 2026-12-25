@@ -55,6 +55,7 @@ private:
 // vex/CodeGen/CodeGen.h  — Top-level code generation driver
 // ============================================================================
 #include "vex/IR/IRModule.h"
+#include "vex/Sema/Checker.h"
 #include "vex/Driver/Options.h"
 #include "vex/Core/DiagnosticEngine.h"
 #include "llvm/IR/Module.h"
@@ -63,6 +64,8 @@ private:
 
 namespace vex {
 
+class SourceManager;
+
 class CodeGen {
 public:
     CodeGen(DiagnosticEngine& diags, const DriverOptions& opts)
@@ -70,6 +73,10 @@ public:
 
     // Lower a VEX IR module to an LLVM module
     std::unique_ptr<llvm::Module> lower(IRModule& vexMod);
+
+    // Whole-program lowering of the type-checked program (replaces the VEX IR path).
+    std::unique_ptr<llvm::Module> lowerProgram(sema::Program& program, const SourceManager& sources,
+                                               std::string_view moduleName);
 
     // Emit object file from LLVM module
     bool emitObjectFile(llvm::Module& mod, std::string_view path);

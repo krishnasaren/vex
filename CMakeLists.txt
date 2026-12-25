@@ -350,6 +350,16 @@ set(VEX_SEMA_SOURCES
   src/Sema/NameResolver.cpp
   src/Sema/NameLookup.cpp
   src/Sema/TypeChecker.cpp
+  src/Sema/Types.cpp
+  src/Sema/Check/Checker.cpp
+  src/Sema/Check/CheckExpr.cpp
+  src/Sema/Check/CheckCall.cpp
+  src/Sema/Check/CheckStmt.cpp
+  src/Sema/Check/CheckBuiltin.cpp
+  src/Sema/Check/MoveCheck.cpp
+  src/Sema/Check/CheckGeneric.cpp
+  src/Sema/Check/CheckErr.cpp
+  src/Sema/Check/CheckLambda.cpp
   src/Sema/TypeInference.cpp
   src/Sema/BorrowChecker.cpp
   src/Sema/MoveChecker.cpp
@@ -399,6 +409,7 @@ set(VEX_IR_SOURCES
 
 set(VEX_CODEGEN_SOURCES
   src/CodeGen/CodeGen.cpp
+  src/CodeGen/Gen/Gen.cpp
   src/CodeGen/LLVMEmitter.cpp
   src/CodeGen/LLVMContext.cpp
   src/CodeGen/LLVMTypeMapper.cpp
@@ -523,6 +534,7 @@ if(VEX_BUILD_LINKER)
   )
   target_link_libraries(vexlinker
     PUBLIC vexcore ${VEX_LLVM_LIBS} ${VEX_LLD_LIBS}
+    PRIVATE ZLIB::ZLIB
   )
   target_compile_definitions(vexlinker PRIVATE VEX_HAS_LLD=1 ${VEX_LLD_DRIVER_DEFINITIONS})
   target_compile_features(vexlinker PUBLIC cxx_std_20)

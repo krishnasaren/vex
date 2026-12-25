@@ -202,22 +202,11 @@ bool Sema::run(ModuleDecl* mod) {
         if (!deco.run(mod)) return false;
     }
 
-    // Phase 2: name resolution
-    if (!resolveNames(mod)) return false;
-
-    // Phase 3: type checking + inference
-    if (!checkTypes(mod)) return false;
-
-    if (!validateAsyncAndGeneratorContexts(ctx_, mod)) return false;
-
-    // Phase 4: exhaustiveness
-    if (!checkExhaustiveness(mod)) return false;
-
-    // Phase 5: borrow / ownership / move checking
-    if (!checkBorrows(mod)) return false;
-
-    // Phase 6: visibility
-    if (!checkVisibility(mod)) return false;
+    // Phase 2: name resolution, type checking, implicit conversions, exhaustiveness
+    {
+        sema::Checker checker(ctx_.diags(), ctx_.astCtx(), *program_, ctx_.vexCtx().srcMgr());
+        if (!checker.run(mod)) return false;
+    }
 
     // Phase 7: comptime evaluation
     if (!evaluateComptime(mod)) return false;

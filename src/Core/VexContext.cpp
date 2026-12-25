@@ -10,6 +10,7 @@ VexContext::VexContext(DiagnosticConsumer& consumer, CompilerOptions opts)
 {
     if (opts_.warningsAsErrors)
         diagEngine_.setWarningsAsErrors(true);
+    diagEngine_.setErrorLimit(opts_.errorLimit == 0 ? UINT32_MAX : opts_.errorLimit);
 }
 
 } // namespace vex

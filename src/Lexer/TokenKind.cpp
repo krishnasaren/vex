@@ -35,7 +35,6 @@ std::string_view tokenKindName(TokenKind k) {
     case TokenKind::KW_do:          return "'do'";
     case TokenKind::KW_loop:        return "'loop'";
     case TokenKind::KW_in:          return "'in'";
-    case TokenKind::KW_step:        return "'step'";
     case TokenKind::KW_skip:        return "'skip'";
     case TokenKind::KW_stop:        return "'stop'";
     case TokenKind::KW_return:      return "'return'";
@@ -70,7 +69,6 @@ std::string_view tokenKindName(TokenKind k) {
     case TokenKind::KW_unsafe:      return "'unsafe'";
     case TokenKind::KW_extern:      return "'extern'";
     case TokenKind::KW_import:      return "'import'";
-    case TokenKind::KW_from:        return "'from'";
     case TokenKind::KW_type:        return "'type'";
     case TokenKind::KW_distinct:    return "'distinct'";
     case TokenKind::KW_comptime:    return "'comptime'";
@@ -82,7 +80,6 @@ std::string_view tokenKindName(TokenKind k) {
     case TokenKind::KW_assert:      return "'assert'";
     case TokenKind::KW_assertEq:    return "'assertEq'";
     case TokenKind::KW_select:      return "'select'";
-    case TokenKind::KW_timeout:     return "'timeout'";
     case TokenKind::KW_asm:         return "'asm'";
     case TokenKind::KW_inline:      return "'inline'";
     case TokenKind::KW_where:       return "'where'";

@@ -1,0 +1,6 @@
+// error[5]: cannot move a non-Copy value out of a field or element
+struct Holder { items: []int }
+fn main() {
+    let h := Holder { items: [1] }
+    let taken := h.items
+}

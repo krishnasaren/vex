@@ -18,6 +18,9 @@
 #include <stddef.h>
 #include <string.h>
 #include <stdlib.h>
+#include <stdatomic.h>
+#include <stdio.h>
+#include <unistd.h>
 
 #if defined(_WIN32)
     #include <malloc.h>
@@ -26,6 +29,30 @@
 #else
     #error "VEX allocator: unsupported platform"
 #endif
+
+/* ── allocation accounting ────────────────────────────────────────────────────
+ * Every allocation is counted.  With VEX_LEAK_CHECK=1 in the environment, the process
+ * reports (and exits with status 99) if allocations are still live at exit; the test suite
+ * uses this to prove programs free everything they allocate. */
+static _Atomic long long vex_live_allocs;
+static atomic_flag       vex_leak_hook = ATOMIC_FLAG_INIT;
+
+static void vex_leak_report(void)
+{
+    long long n = atomic_load(&vex_live_allocs);
+    fflush(NULL);
+    if (n != 0) {
+        fprintf(stderr, "vex: leak check: %lld allocation(s) still live at exit\n", n);
+        _exit(99);
+    }
+}
+
+static void vex_account_alloc(void)
+{
+    atomic_fetch_add_explicit(&vex_live_allocs, 1, memory_order_relaxed);
+    if (!atomic_flag_test_and_set(&vex_leak_hook) && getenv("VEX_LEAK_CHECK"))
+        atexit(vex_leak_report);
+}
 
 static size_t vex_normalize_alignment(size_t alignment)
 {
@@ -77,6 +104,7 @@ static void* vex_platform_alloc(size_t size, size_t alignment)
 
 #endif
 
+    vex_account_alloc();
     return ptr;
 }
 
@@ -84,6 +112,7 @@ static void vex_platform_free(void* ptr)
 {
     if (!ptr)
         return;
+    atomic_fetch_sub_explicit(&vex_live_allocs, 1, memory_order_relaxed);
 
 #if defined(_WIN32)
     _aligned_free(ptr);
